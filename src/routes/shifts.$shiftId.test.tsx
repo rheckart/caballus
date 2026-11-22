@@ -60,6 +60,8 @@ function item(overrides: Record<string, unknown> = {}) {
     assignedToVolunteerId: null,
     assignedToVolunteerName: null,
     taskPosition: null,
+    note: null,
+    addedByName: null,
     ...overrides,
   }
 }
@@ -191,6 +193,30 @@ describe('opening a Shift', () => {
     expect(await screen.findByRole('heading', { name: 'Apollo' })).toBeTruthy()
     expect(screen.getByText(/Feed per the current Feed Schedule\./)).toBeTruthy()
     expect(screen.getByText(/needs Medication Authority/)).toBeTruthy()
+  })
+
+  it("shows a hand-added Item's note beneath the Task's instruction (#137)", async () => {
+    stubApi({
+      '/shifts/shift-1': checklistBody({
+        items: [
+          item({
+            id: 'dar-1',
+            kind: 'task',
+            subjectKind: 'rescue',
+            horseId: null,
+            horseName: null,
+            instructionText: 'Local DAR.',
+            note: '14 Mill Lane',
+            addedByName: 'Mike',
+          }),
+        ],
+      }),
+    })
+    renderAt('shift-1')
+
+    expect(await screen.findByText('14 Mill Lane')).toBeTruthy()
+    expect(screen.getByText(/Local DAR\./)).toBeTruthy()
+    expect(screen.getByText('Added by hand by Mike')).toBeTruthy()
   })
 
   it("puts a horse's standing Alerts above her work, in full (ADR 0024)", async () => {

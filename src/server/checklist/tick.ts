@@ -120,6 +120,7 @@ async function resolveItem(
       horseId: items.horseId,
       spaceId: items.spaceId,
       toleranceCount: tasks.toleranceCount,
+      addedBy: items.addedBy,
     })
     .from(items)
     .leftJoin(tasks, eq(tasks.id, items.taskId))
@@ -138,7 +139,9 @@ async function resolveItem(
     taskId: item.taskId,
     horseId: item.horseId,
     spaceId: item.spaceId,
-    toleranceCount: item.toleranceCount,
+    // A hand-added Item is a one-off, never an occurrence of the recurring
+    // work, so no tolerance applies to it (#137).
+    toleranceCount: item.addedBy === null ? item.toleranceCount : null,
     late: shift.closedAt !== null,
   })
 }
@@ -197,7 +200,9 @@ export async function priorConsecutiveSkips(
   const priorRows = await db
     .select({ id: items.id, materializedAt: items.materializedAt })
     .from(items)
-    .where(and(eq(items.taskId, item.taskId), subjectMatch))
+    // Hand-added Items are one-offs (#137): the second dead animal call this
+    // morning is not a skipped occurrence of the first.
+    .where(and(eq(items.taskId, item.taskId), subjectMatch, isNull(items.addedBy)))
     .orderBy(desc(items.materializedAt))
     .limit(item.toleranceCount + 1)
 

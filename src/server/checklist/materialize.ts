@@ -304,6 +304,10 @@ export interface ChecklistItem {
   readonly assignedToVolunteerName: string | null
   /** The Item's Task's place in the list, read now (#136); null for Feed and Medicate. */
   readonly taskPosition: number | null
+  /** The note for this occurrence, on a hand-added Item alone (#137). */
+  readonly note: string | null
+  /** Who added this Item by hand, or null for one materialization derived. */
+  readonly addedByName: string | null
 }
 
 export interface Checklist {
@@ -368,14 +372,17 @@ export async function checklistForShift(
     ),
     namesOf(
       db,
-      allRows.flatMap((row) =>
-        row.assignedToVolunteerId === null ? [] : [row.assignedToVolunteerId],
-      ),
+      allRows.flatMap((row) => [
+        ...(row.assignedToVolunteerId === null ? [] : [row.assignedToVolunteerId]),
+        ...(row.addedBy === null ? [] : [row.addedBy]),
+      ]),
     ),
     overdueFor(db, allRows),
   ])
 
-  const materialized = ownRows.length > 0
+  // A hand-added Item is not the day being fixed (#137): `materialized` stays
+  // the honest answer about whether a run has happened.
+  const materialized = ownRows.some((row) => row.addedBy === null)
 
   return {
     materialized,
@@ -414,9 +421,12 @@ async function overdueFor(
     readonly horseId: string | null
     readonly spaceId: string | null
     readonly toleranceCount: number | null
+    readonly addedBy: string | null
   }[],
 ): Promise<ReadonlyMap<string, boolean>> {
-  const candidates = rows.filter((row) => row.taskId !== null && row.toleranceCount !== null)
+  const candidates = rows.filter(
+    (row) => row.taskId !== null && row.toleranceCount !== null && row.addedBy === null,
+  )
   const entries = await Promise.all(
     candidates.map(async (row) => {
       const priorSkips = await priorConsecutiveSkips(db, row)
@@ -506,6 +516,8 @@ const SELECTED = {
   toleranceCount: tasksTable.toleranceCount,
   taskPosition: tasksTable.position,
   assignedToVolunteerId: items.assignedToVolunteerId,
+  addedBy: items.addedBy,
+  note: items.note,
 }
 
 function view(
@@ -529,6 +541,8 @@ function view(
     readonly toleranceCount: number | null
     readonly taskPosition: number | null
     readonly assignedToVolunteerId: string | null
+    readonly addedBy: string | null
+    readonly note: string | null
   },
   stallNames: ReadonlyMap<string, string>,
   outcomes: ReadonlyMap<string, LatestOutcome>,
@@ -577,5 +591,7 @@ function view(
         ? null
         : (assignedNames.get(row.assignedToVolunteerId) ?? null),
     taskPosition: row.taskPosition,
+    note: row.note,
+    addedByName: row.addedBy === null ? null : (assignedNames.get(row.addedBy) ?? null),
   }
 }

@@ -45,6 +45,7 @@ import { applyEmailChange, mintEmailChangeCode, type ChangeRefusal } from '../au
 import { sendEmail } from '../email'
 import { homePage } from '../home/page'
 import { changeSetting, settingsHere, settingsIn } from '../organisation/settings'
+import { addItemByHand } from '../checklist/hand'
 import { notUsedSentence } from '../../shared/settings'
 import { auditLog, peopleList, unstaffedScopes } from '../roster/people'
 import {
@@ -2271,6 +2272,22 @@ export function buildApi(
       })
       if (!outcome.ok) return tickRefusal(outcome.because)
       return json({ itemOutcomeId: outcome.value.id }, 201)
+    },
+  )
+
+  /**
+   * An Item added by hand to one Shift, with a note (#137) — `roster` or
+   * `horse_care`, the Pop-up's door as ADR 0031 widens it.
+   */
+  api.mutation(
+    '/items/hand',
+    anyDomainScope(['roster', 'horse_care']),
+    async (input, { context, db }) => {
+      const actor = actorOf(context)
+      const added = await addItemByHand(db, context.orgId, actor.volunteerId, input)
+      if (added.ok) return json({ itemId: added.itemId }, 201)
+      const missing = added.because.endsWith('_not_found')
+      return json({ error: added.because }, missing ? 404 : 409)
     },
   )
 

@@ -211,6 +211,13 @@
       "when": 1795317290898,
       "tag": "0029_the_boss_is_a_pinned_contact",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795317603227,
+      "tag": "0030_an_item_added_by_hand",
+      "breakpoints": true
     }
   ]
 }

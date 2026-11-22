@@ -1318,6 +1318,13 @@ const checklistItem = z.object({
    * comes first on its horse's card.
    */
   taskPosition: z.number().int().nullable(),
+  /**
+   * The note for this occurrence — an address, say — shown beneath the Task's
+   * instruction, on an Item added by hand (#137). Never a chore's name.
+   */
+  note: z.string().nullable(),
+  /** Who added this Item by hand, or null for one materialization derived. */
+  addedByName: z.string().nullable(),
 })
 
 /** One entry in a Shift's own handover log, curated by Shift Authority (`CONTEXT.md`'s Shift Notes; ADR 0013, #45). */
@@ -2892,6 +2899,27 @@ export const contract = {
      * the same write, resolved inside `assignItem`: naming yourself needs only
      * to be rostered, naming somebody else needs Shift Authority.
      */
+    /**
+     * Adds an Item by hand to one dated Shift (#137, ADR 0031): a catalogue
+     * Task, a subject its kind allows (none for the whole Organisation), and
+     * an optional note for this occurrence. The Pop-up's door widened to
+     * `horse_care` as ADR 0031 says — `roster` or `horse_care`. The same Task
+     * may be added twice; a closed Shift is refused.
+     *
+     * `neverQueued`, on `/shifts/edit`'s precedent: an instruction is not
+     * true until the people doing the work can read it (ADR 0018).
+     */
+    '/items/hand': {
+      feature: null,
+      accepts: z.object({
+        shiftId: z.uuid(),
+        taskId: z.uuid(),
+        subjectId: z.uuid().nullish(),
+        note: z.string().max(500).nullish(),
+      }),
+      answers: z.object({ itemId: z.string() }),
+      neverQueued: true,
+    },
     '/items/assign': {
       feature: null,
       accepts: z.object({

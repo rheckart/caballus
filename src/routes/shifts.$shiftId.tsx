@@ -406,6 +406,16 @@ function ItemLine({
         />
         <span className="min-w-0">
           <strong>{KIND_LABEL[item.kind]}</strong> — {item.instructionText}
+          {/* The note for this occurrence, beneath the Task's own instruction
+              — an address, never a chore's name (#137). */}
+          {item.note !== null && (
+            <span className="block font-medium text-foreground">{item.note}</span>
+          )}
+          {item.addedByName !== null && (
+            <span className="block text-sm text-muted-foreground">
+              Added by hand by {item.addedByName}
+            </span>
+          )}
           {item.requiresMedicationAuthority && asksMedicationAuthority && (
             <em> (needs Medication Authority)</em>
           )}
@@ -687,6 +697,151 @@ function ReportSection({
   )
 }
 
+type Tasks = Answers<typeof contract, '/tasks'>['tasks']
+
+/**
+ * Adding an Item by hand to this Shift, with a note (#137, ADR 0031) — for a
+ * holder of `roster` or `horse_care`, the door a Pop-up already is. It names a
+ * catalogue Task and never a chore of its own; the same Task may be added
+ * twice. Online only, like the write (`neverQueued`): an instruction is not
+ * true until the people doing the work can read it.
+ */
+function AddByHand({
+  shiftId,
+  onChanged,
+}: {
+  readonly shiftId: string
+  readonly onChanged: () => void
+}) {
+  const [tasks, setTasks] = useState<Tasks | null>(null)
+  const [subjects, setSubjects] = useState<{
+    horse: readonly { id: string; name: string }[]
+    space: readonly { id: string; name: string }[]
+  }>({ horse: [], space: [] })
+  const [taskId, setTaskId] = useState('')
+  const [subjectId, setSubjectId] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  useEffect(() => {
+    let current = true
+    Promise.all([client.get('/tasks'), client.get('/spaces')])
+      .then(async ([catalogue, spaces]) => {
+        const needsHorses = catalogue.tasks.some((task) => task.subjectKind === 'horse')
+        const horses = needsHorses ? (await client.get('/horses')).horses : []
+        if (!current) return
+        setTasks(catalogue.tasks)
+        setSubjects({
+          horse: horses.filter((horse) => horse.departedOn === null),
+          space: spaces.spaces.filter((space) => space.retiredOn === null),
+        })
+      })
+      .catch((error: unknown) => {
+        if (current) setProblem(refusalText(error))
+      })
+    return () => {
+      current = false
+    }
+  }, [])
+
+  const task = tasks?.find((candidate) => candidate.id === taskId) ?? null
+  const choices = task === null || task.subjectKind === 'rescue' ? [] : subjects[task.subjectKind]
+
+  const submit = useCallback(
+    async (event: FormEvent) => {
+      event.preventDefault()
+      setBusy(true)
+      setProblem(null)
+      try {
+        await client.post('/items/hand', {
+          shiftId,
+          taskId,
+          subjectId: subjectId === '' ? null : subjectId,
+          note: note.trim() === '' ? null : note,
+        })
+        setNote('')
+        onChanged()
+      } catch (error: unknown) {
+        setProblem(refusalText(error))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [shiftId, taskId, subjectId, note, onChanged],
+  )
+
+  const select = 'h-11 max-w-96 rounded-md border border-border bg-background px-2 text-foreground'
+
+  return (
+    <section className={CARD}>
+      <h2 className="m-0 mb-3">Add work to this Shift</h2>
+      <form className="grid gap-3" onSubmit={(event) => void submit(event)}>
+        <label className="grid gap-1 text-sm font-medium text-foreground">
+          Task
+          <select
+            className={select}
+            value={taskId}
+            onChange={(event) => {
+              setTaskId(event.target.value)
+              setSubjectId('')
+            }}
+          >
+            <option value="">Pick a Task</option>
+            {(tasks ?? []).map((candidate) => (
+              <option key={candidate.id} value={candidate.id}>
+                {candidate.instructionText}
+              </option>
+            ))}
+          </select>
+        </label>
+        {task !== null && task.subjectKind !== 'rescue' && (
+          <label className="grid gap-1 text-sm font-medium text-foreground">
+            {task.subjectKind === 'horse' ? 'Horse' : 'Space'}
+            <select
+              className={select}
+              value={subjectId}
+              onChange={(event) => setSubjectId(event.target.value)}
+            >
+              <option value="">Pick one</option>
+              {choices.map((choice) => (
+                <option key={choice.id} value={choice.id}>
+                  {choice.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="grid gap-1 text-sm font-medium text-foreground">
+          Note for this one (optional)
+          <Input
+            className="max-w-96"
+            value={note}
+            maxLength={500}
+            placeholder="14 Mill Lane"
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </label>
+        <div>
+          <Button
+            type="submit"
+            disabled={busy || task === null || (task.subjectKind !== 'rescue' && subjectId === '')}
+          >
+            Add
+          </Button>
+        </div>
+      </form>
+      {problem !== null && (
+        <AlertBox variant="destructive" className="mt-3">
+          <AlertTitle>
+            <Refusal>{problem}</Refusal>
+          </AlertTitle>
+        </AlertBox>
+      )}
+    </section>
+  )
+}
+
 /**
  * The close gate: blockers computed by the one pure function the write
  * itself checks, folding in this phone's own Unsent count beside the two the
@@ -779,6 +934,7 @@ export function ShiftChecklist() {
   // flickers without its warning.
   const [asksMedicationAuthority, setAsksMedicationAuthority] = useState(true)
   const [usesAttendance, setUsesAttendance] = useState(true)
+  const [addsByHand, setAddsByHand] = useState(false)
   const queue = useTickQueue()
 
   const load = useCallback(async () => {
@@ -805,6 +961,7 @@ export function ShiftChecklist() {
         setMyVolunteerId(me.volunteerId)
         setAsksMedicationAuthority(me.settings.medication_authority)
         setUsesAttendance(me.settings.attendance)
+        setAddsByHand(me.domainScopes.includes('roster') || me.domainScopes.includes('horse_care'))
       })
       .catch((error: unknown) => report(error, { where: 'shift-checklist-me' }))
     return () => {
@@ -1005,6 +1162,10 @@ export function ShiftChecklist() {
             </section>
           )}
         </>
+      )}
+
+      {addsByHand && checklist.closedAt === null && (
+        <AddByHand shiftId={shiftId} onChanged={() => void load()} />
       )}
 
       {!usesAttendance && checklist.closedAt === null && (

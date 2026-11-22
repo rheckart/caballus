@@ -133,6 +133,8 @@ const REFUSALS: Record<string, string> = {
   not_on_this_shift: 'That report was not recorded on this Shift.',
   relative_may_not_attest: 'A parent, guardian or relative may not attest for this volunteer.',
   attestation_relationship_required: 'Say whether the Supervising Adult is a relative.',
+  subject_kind_mismatch: 'That Task is about a different kind of subject. Pick one it covers.',
+  task_not_found: 'That Task is gone.',
   setting_unchanged: 'That Setting is already that way — nothing to change.',
 }
 

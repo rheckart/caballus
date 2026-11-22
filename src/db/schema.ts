@@ -1667,9 +1667,25 @@ export const items = pgTable(
     assignedToVolunteerId: uuid('assigned_to_volunteer_id').references(() => volunteers.id),
     assignedAt: timestamp('assigned_at', { withTimezone: true }),
     assignedBy: uuid('assigned_by').references(() => volunteers.id),
+    /**
+     * Who added this Item **by hand** to one dated Shift (#137, ADR 0031), or
+     * null for every Item materialization derived. A hand-added Item still
+     * names a catalogue Task, so the catalogue stays the only source of
+     * Tasks; its `materialization_key` is `hand:<id>`, unique per addition and
+     * outside the space `itemKey` ever produces, so the same Task added twice
+     * is two Items and a later materialization run neither duplicates nor
+     * removes it (a run only ever inserts, on conflict doing nothing).
+     */
+    addedBy: uuid('added_by').references(() => volunteers.id),
+    /**
+     * The note for this occurrence — _14 Mill Lane_ — part of what the Item
+     * says to do and never a chore's name. Only a hand-added Item carries one.
+     */
+    note: text('note'),
   },
   (table) => [
     uniqueIndex('items_materialization_key').on(table.orgId, table.materializationKey),
+    check('items_note_is_by_hand', sql`${table.note} is null or ${table.addedBy} is not null`),
     // The read a Shift's checklist makes: its own Items, plus the day's.
     index('items_shift').on(table.orgId, table.shiftId),
     index('items_day').on(table.orgId, table.day),
