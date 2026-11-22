@@ -2403,6 +2403,16 @@ export function buildApi(
       const actor = actorOf(context)
       const added = await addItemByHand(db, context.orgId, actor.volunteerId, input)
       if (added.ok) return json({ itemId: added.itemId }, 201)
+      if (added.because === 'horse_records_not_used') {
+        return json(
+          {
+            error: 'feature_not_used',
+            feature: 'horse_records',
+            message: notUsedSentence('horse_records'),
+          },
+          403,
+        )
+      }
       const missing = added.because.endsWith('_not_found')
       return json({ error: added.because }, missing ? 404 : 409)
     },
@@ -2482,6 +2492,19 @@ export function buildApi(
    */
   api.mutation('/thresholds', domainScope('horse_care'), async (input, { context, db }) => {
     const actor = actorOf(context)
+    // The per-horse half of Weather needs horse records (ADR 0031); the
+    // Organisation-wide numbers do not, so the contract's `weather` gate is not
+    // the whole of it.
+    if (input.horseId !== null && !(await settingsHere(db)).horse_records) {
+      return json(
+        {
+          error: 'feature_not_used',
+          feature: 'horse_records',
+          message: notUsedSentence('horse_records'),
+        },
+        403,
+      )
+    }
     const outcome = await publishThreshold(db, context.orgId, actor.volunteerId, {
       horseId: input.horseId,
       kind: input.kind,

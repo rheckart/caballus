@@ -140,6 +140,7 @@ const REFUSALS: Record<string, string> = {
   credential_required: 'Give an email address or a mobile number — they sign in with one of them.',
   email_required_for_role:
     'They have no email address, and a role is reached by email. Add their address first.',
+  pop_up_authors_its_own: 'A Pop-up writes its own list. Add work to a scheduled Shift instead.',
   setting_unchanged: 'That Setting is already that way — nothing to change.',
   shift_type_not_found: 'That Shift type is not one this organisation has.',
   shift_type_retired: 'That Shift type is Retired. Use one still in use, or add a new one.',

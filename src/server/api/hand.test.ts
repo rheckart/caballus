@@ -307,4 +307,47 @@ describe.skipIf(!reachable)('An Item added by hand, through the API', () => {
 
     expect(refused).toEqual({ status: 409, body: { error: 'subject_kind_mismatch' } })
   })
+
+  it('refuses a horse-subject Task while horse records are off (#132)', async () => {
+    const shiftId = await todaysShift()
+    const desk = await horseCareHolder()
+    const task = await post(desk, '/tasks', {
+      subjectKind: 'horse',
+      priority: 'essential',
+      period: 'shift',
+      requiresMedicationAuthority: false,
+      closing: false,
+      instructionText: 'Pick hooves.',
+    })
+    await owner`update orgs set uses_board = false, uses_medication_authority = false,
+      uses_horse_records = false where id = ${HAND_BARN}`
+    try {
+      const refused = await post(await coordinator(), '/items/hand', {
+        shiftId,
+        taskId: task.body.taskId as string,
+        subjectId: newIdempotencyKey(),
+      })
+
+      expect(refused.status).toBe(403)
+      expect(refused.body.error).toBe('feature_not_used')
+    } finally {
+      await owner`update orgs set uses_board = true, uses_medication_authority = true,
+        uses_horse_records = true where id = ${HAND_BARN}`
+    }
+  })
+
+  it('refuses a Pop-up, which writes its own list', async () => {
+    const [popUp] = await owner`
+      insert into shifts (id, org_id, day, shift_type, start_time, target_headcount, staffing_mode, purpose)
+      values (gen_random_uuid(), ${HAND_BARN}, ${day()}, null, '14:00', 2, 'sign_up', 'Hose down')
+      returning id
+    `
+
+    const refused = await post(await coordinator(), '/items/hand', {
+      shiftId: String(popUp?.id),
+      taskId: await darTask(),
+    })
+
+    expect(refused).toEqual({ status: 409, body: { error: 'pop_up_authors_its_own' } })
+  })
 })

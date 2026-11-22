@@ -27,10 +27,15 @@ import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { horses, items, shifts, spaces, tasks } from '../../db/schema'
+import { settingsHere } from '../organisation/settings'
 
 export type HandRefusal =
   | 'shift_not_found'
   | 'shift_already_closed'
+  /** A Pop-up authors its own list (ADR 0013), and its checklist is never read. */
+  | 'pop_up_authors_its_own'
+  /** A horse-subject Task at an Organisation that does not keep horse records (ADR 0031). */
+  | 'horse_records_not_used'
   | 'task_not_found'
   | 'horse_not_found'
   | 'space_not_found'
@@ -57,12 +62,20 @@ export async function addItemByHand(
   },
 ): Promise<HandAdded> {
   const [shift] = await db
-    .select({ id: shifts.id, day: shifts.day, closedAt: shifts.closedAt })
+    .select({
+      id: shifts.id,
+      day: shifts.day,
+      closedAt: shifts.closedAt,
+      shiftType: shifts.shiftType,
+    })
     .from(shifts)
     .where(eq(shifts.id, adding.shiftId))
     .limit(1)
   if (shift === undefined) return { ok: false, because: 'shift_not_found' }
   if (shift.closedAt !== null) return { ok: false, because: 'shift_already_closed' }
+  // A Pop-up is the one Shift with no Type, and no screen reads its checklist,
+  // so an Item added to one would be work nobody is shown.
+  if (shift.shiftType === null) return { ok: false, because: 'pop_up_authors_its_own' }
 
   const [task] = await db
     .select({
@@ -83,6 +96,11 @@ export async function addItemByHand(
   let spaceId: string | null = null
   switch (task.subjectKind) {
     case 'horse': {
+      // Materialization makes no per-horse Item with horse records off (#132),
+      // and neither may this door.
+      if (!(await settingsHere(db)).horse_records) {
+        return { ok: false, because: 'horse_records_not_used' }
+      }
       if (subjectId === null) return { ok: false, because: 'subject_kind_mismatch' }
       const [horse] = await db
         .select({ id: horses.id })

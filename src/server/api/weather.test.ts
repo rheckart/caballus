@@ -418,6 +418,26 @@ describe.skipIf(!reachable)('weather, through the API', () => {
       expect(refused.body.error).toBe('horse_not_found')
     })
 
+    it('refuses a per-horse number while horse records are off, and keeps the barn default (ADR 0031)', async () => {
+      const api = await holder()
+      await owner`update orgs set uses_board = false, uses_medication_authority = false,
+        uses_horse_records = false where id = ${FIELD_BARN}`
+      try {
+        const refused = await post(api, '/thresholds', {
+          horseId: '11111111-1111-4111-8111-111111111111',
+          kind: 'sheet',
+          stance: 'overridden',
+          value: 50,
+          validFrom: day(),
+        })
+        expect(refused.status).toBe(403)
+        expect(refused.body.error).toBe('feature_not_used')
+      } finally {
+        await owner`update orgs set uses_board = true, uses_medication_authority = true,
+          uses_horse_records = true where id = ${FIELD_BARN}`
+      }
+    })
+
     it('lets every Volunteer read the numbers and only horse_care set them', async () => {
       const desk = await holder()
       await publishPanel(desk)
