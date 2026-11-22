@@ -38,6 +38,7 @@ const TASKS = {
       toleranceCount: null,
       closing: false,
       instructionText: 'Muck the stalls.',
+      position: 1,
     },
   ],
 }
@@ -112,6 +113,34 @@ describe('the Tasks screen', () => {
       horseId: null,
       stance: 'assigned',
     })
+  })
+
+  it('moves a Task down the list, which is the order every Work Surface reads (#136)', async () => {
+    const posted: unknown[] = []
+    const second = {
+      ...TASKS.tasks[0],
+      id: 'sweep',
+      instructionText: 'Sweep the barn.',
+      position: 2,
+    }
+    stubApi({
+      '/tasks': { tasks: [...TASKS.tasks, second] },
+      '/task-assignments': ASSIGNMENTS,
+      '/tasks/position': (init: RequestInit) => {
+        posted.push(JSON.parse(String(init.body)) as unknown)
+        return new Response(null, { status: 204 })
+      },
+    })
+    renderTasks()
+
+    const up = await screen.findByRole('button', { name: 'Move “Muck the stalls.” up' })
+    expect(up).toHaveProperty('disabled', true)
+    fireEvent.click(screen.getByRole('button', { name: 'Move “Muck the stalls.” down' }))
+
+    await waitFor(() => {
+      expect(posted.length).toBe(1)
+    })
+    expect(posted[0]).toMatchObject({ taskId: 'muck', position: 2 })
   })
 
   it('adds a Task with exactly the fields the rescue may choose among', async () => {

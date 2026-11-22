@@ -45,9 +45,11 @@ export interface TaskRecord {
   readonly toleranceCount: number | null
   readonly closing: boolean
   readonly instructionText: string
+  /** Its place in the list the Organisation set (#136). */
+  readonly position: number
 }
 
-/** The whole catalogue, in a stable order for a screen to render. */
+/** The whole catalogue, in the order the Organisation set (#136). */
 export async function taskList(db: OrgScopedDatabase): Promise<readonly TaskRecord[]> {
   const rows = await db
     .select({
@@ -61,10 +63,11 @@ export async function taskList(db: OrgScopedDatabase): Promise<readonly TaskReco
       toleranceCount: tasks.toleranceCount,
       closing: tasks.closing,
       instructionText: tasks.instructionText,
+      position: tasks.position,
       createdAt: tasks.createdAt,
     })
     .from(tasks)
-    .orderBy(tasks.createdAt)
+    .orderBy(tasks.position, tasks.createdAt, tasks.id)
 
   return rows.flatMap((row): TaskRecord[] => {
     if (!isTaskSubjectKind(row.subjectKind) || !isTaskPriority(row.priority)) return []
@@ -82,6 +85,7 @@ export async function taskList(db: OrgScopedDatabase): Promise<readonly TaskReco
         toleranceCount: row.toleranceCount,
         closing: row.closing,
         instructionText: row.instructionText,
+        position: row.position,
       },
     ]
   })

@@ -43,6 +43,7 @@ import {
   type ShiftOccurrence,
   type TaskCatalog,
 } from '../../shared/materialization'
+import { inTaskOrder } from '../../shared/prep-queue'
 import { instant, type DayString, type Instant } from '../../shared/time'
 import { conditionsScoped, isConditionName, type ConditionName } from '../../shared/weather'
 import { currentTaskAssignments, taskList, type TaskAssignmentRow } from './assignments'
@@ -301,6 +302,8 @@ export interface ChecklistItem {
   readonly overdue: boolean
   readonly assignedToVolunteerId: string | null
   readonly assignedToVolunteerName: string | null
+  /** The Item's Task's place in the list, read now (#136); null for Feed and Medicate. */
+  readonly taskPosition: number | null
 }
 
 export interface Checklist {
@@ -376,8 +379,12 @@ export async function checklistForShift(
 
   return {
     materialized,
-    items: ownRows.map((row) => view(row, stallNames, outcomes, assignedNames, overdueById)),
-    prepOwed: prepRows.map((row) => view(row, stallNames, outcomes, assignedNames, overdueById)),
+    items: inTaskOrder(
+      ownRows.map((row) => view(row, stallNames, outcomes, assignedNames, overdueById)),
+    ),
+    prepOwed: inTaskOrder(
+      prepRows.map((row) => view(row, stallNames, outcomes, assignedNames, overdueById)),
+    ),
   }
 }
 
@@ -497,6 +504,7 @@ const SELECTED = {
   conditionName: items.conditionName,
   taskId: items.taskId,
   toleranceCount: tasksTable.toleranceCount,
+  taskPosition: tasksTable.position,
   assignedToVolunteerId: items.assignedToVolunteerId,
 }
 
@@ -519,6 +527,7 @@ function view(
     readonly conditionName: string | null
     readonly taskId: string | null
     readonly toleranceCount: number | null
+    readonly taskPosition: number | null
     readonly assignedToVolunteerId: string | null
   },
   stallNames: ReadonlyMap<string, string>,
@@ -567,5 +576,6 @@ function view(
       row.assignedToVolunteerId === null
         ? null
         : (assignedNames.get(row.assignedToVolunteerId) ?? null),
+    taskPosition: row.taskPosition,
   }
 }

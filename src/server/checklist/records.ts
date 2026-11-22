@@ -13,7 +13,7 @@
  * a mistyped instruction is a correction rather than a new plan somebody
  * executed under the old one.
  */
-import { eq } from 'drizzle-orm'
+import { asc, eq, max } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
@@ -47,6 +47,9 @@ export async function createTask(
 ): Promise<Recorded<{ id: string }>> {
   const id = uuidv7()
   const instructionText = details.instructionText.trim()
+  // A new Task goes to the end of the list; the Organisation moves it from
+  // there (#136).
+  const [last] = await db.select({ position: max(tasks.position) }).from(tasks)
   await db.insert(tasks).values({
     id,
     orgId,
@@ -59,6 +62,7 @@ export async function createTask(
     toleranceCount: details.toleranceCount ?? null,
     closing: details.closing,
     instructionText,
+    position: (last?.position ?? 0) + 1,
     createdBy: actorVolunteerId,
   })
 
@@ -153,6 +157,55 @@ export async function editTask(
     await db.update(tasks).set(next).where(eq(tasks.id, about.taskId))
   }
   await audit(db, orgId, actorVolunteerId, entries)
+
+  return recorded(null)
+}
+
+/**
+ * Moves one Task to a place in the list, and renumbers the rest densely
+ * around it (#136, ADR 0031).
+ *
+ * Current state with an audit entry for the Task that moved — the others
+ * shift by one because of it, and that entry is what explains them. A place
+ * past the end is the end. The order is read from the Task whenever a Shift is
+ * shown, never fixed into an Item, so this moves today's Work Surface too.
+ */
+export async function moveTask(
+  db: OrgScopedDatabase,
+  orgId: OrgId,
+  actorVolunteerId: string,
+  about: { readonly taskId: string; readonly position: number },
+): Promise<Recorded> {
+  const listed = await db
+    .select({ id: tasks.id, position: tasks.position })
+    .from(tasks)
+    .orderBy(asc(tasks.position), asc(tasks.createdAt), asc(tasks.id))
+  const from = listed.findIndex((task) => task.id === about.taskId)
+  const moving = listed[from]
+  if (moving === undefined) return refused('task_not_found')
+
+  const to = Math.min(Math.max(about.position, 1), listed.length) - 1
+  const order = listed.filter((task) => task.id !== about.taskId)
+  order.splice(to, 0, moving)
+
+  for (const [index, task] of order.entries()) {
+    if (task.position === index + 1) continue
+    await db
+      .update(tasks)
+      .set({ position: index + 1 })
+      .where(eq(tasks.id, task.id))
+  }
+  if (moving.position !== to + 1) {
+    await audit(db, orgId, actorVolunteerId, [
+      {
+        entity: 'task',
+        entityId: about.taskId,
+        field: 'position',
+        before: String(moving.position),
+        after: String(to + 1),
+      },
+    ])
+  }
 
   return recorded(null)
 }

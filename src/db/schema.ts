@@ -1520,6 +1520,14 @@ export const tasks = pgTable(
     closing: boolean('closing').notNull().default(false),
     /** Generic instruction text, shown first on every Item this Task produces. */
     instructionText: text('instruction_text').notNull(),
+    /**
+     * The Task's place in the order the Organisation wants its work listed
+     * (ADR 0031, #136), 1-based and dense. Read at display time and never
+     * copied onto an Item, so a reorder moves today's Work Surface too. Not
+     * unique in the database: a reorder renumbers every Task in one
+     * transaction, and a unique index would refuse the intermediate state.
+     */
+    position: integer('position').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     createdBy: uuid('created_by').references(() => volunteers.id),
   },

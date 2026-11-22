@@ -150,7 +150,7 @@ import {
   subjectsFor,
   taskList,
 } from '../checklist/assignments'
-import { createTask, editTask } from '../checklist/records'
+import { createTask, editTask, moveTask } from '../checklist/records'
 import { checklistForShift, materializeDayFor, type Checklist } from '../checklist/materialize'
 import type { Refusal as ChecklistRefusal } from '../checklist/outcome'
 import {
@@ -2165,6 +2165,13 @@ export function buildApi(
   api.mutation('/tasks/edit', domainScope('horse_care'), async (input, { context, db }) => {
     const actor = actorOf(context)
     const outcome = await editTask(db, context.orgId, actor.volunteerId, input)
+    return outcome.ok ? noContent() : checklistRefusal(outcome.because)
+  })
+
+  /** A Task's place in the list, under `horse_care` like the rest of the catalogue (#136). */
+  api.mutation('/tasks/position', domainScope('horse_care'), async (input, { context, db }) => {
+    const actor = actorOf(context)
+    const outcome = await moveTask(db, context.orgId, actor.volunteerId, input)
     return outcome.ok ? noContent() : checklistRefusal(outcome.because)
   })
 

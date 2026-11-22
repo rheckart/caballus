@@ -33,6 +33,7 @@ import {
 import { Refusal } from '../../components/refusal'
 import { Alert, AlertTitle } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
+import { Button } from '../../components/ui/button'
 import { Checkbox } from '../../components/ui/checkbox'
 import { Input } from '../../components/ui/input'
 import {
@@ -186,6 +187,7 @@ function Tasks() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead scope="col">Place</TableHead>
               <TableHead scope="col">Instruction</TableHead>
               <TableHead scope="col">About</TableHead>
               <TableHead scope="col">Priority</TableHead>
@@ -194,8 +196,47 @@ function Tasks() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {tasks.tasks.map((task) => (
+            {tasks.tasks.map((task, index) => (
               <TableRow key={task.id}>
+                {/* The order the Organisation wants its work listed in — every
+                    Shift's Work Surface reads it, today's included (#136). */}
+                <TableCell>
+                  <div className="flex items-center gap-1">
+                    <span className="min-w-6 tabular-nums">{task.position}</span>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Move “${task.instructionText}” up`}
+                      disabled={index === 0}
+                      onClick={() => {
+                        void act(() =>
+                          client.post('/tasks/position', {
+                            taskId: task.id,
+                            position: task.position - 1,
+                          }),
+                        )
+                      }}
+                    >
+                      ↑
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Move “${task.instructionText}” down`}
+                      disabled={index === tasks.tasks.length - 1}
+                      onClick={() => {
+                        void act(() =>
+                          client.post('/tasks/position', {
+                            taskId: task.id,
+                            position: task.position + 1,
+                          }),
+                        )
+                      }}
+                    >
+                      ↓
+                    </Button>
+                  </div>
+                </TableCell>
                 <TableCell>
                   {task.instructionText}
                   {/* Without Weather there is nothing to evaluate a Condition

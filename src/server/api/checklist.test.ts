@@ -230,6 +230,67 @@ describe.skipIf(!reachable)('Tasks, Task Assignments and Items, through the API'
     })
   })
 
+  describe("A Task's place in the list (#136)", () => {
+    async function chore(desk: ReturnType<typeof apiAs>, instructionText: string): Promise<string> {
+      const created = await post(desk, '/tasks', {
+        subjectKind: 'rescue',
+        priority: 'essential',
+        period: 'day',
+        requiresMedicationAuthority: false,
+        closing: false,
+        instructionText,
+      })
+      expect(created.status).toBe(201)
+      return created.body.taskId as string
+    }
+
+    it('numbers new Tasks in the order they were made', async () => {
+      const desk = await holder()
+      await chore(desk, 'Water horses.')
+      await chore(desk, 'Water cattle.')
+
+      const listed = taskList.parse((await get(desk, '/tasks')).body)
+      expect(listed.tasks.map((task) => [task.position, task.instructionText])).toEqual([
+        [1, 'Water horses.'],
+        [2, 'Water cattle.'],
+      ])
+    })
+
+    it("moves today's already-materialized Work Surface when the desk reorders, with an audit entry", async () => {
+      const desk = await holder()
+      const shiftId = await todaysShift()
+      await chore(desk, 'Water horses.')
+      await chore(desk, 'Water cattle.')
+      const pigs = await chore(desk, 'Feed pigs.')
+      expect((await post(desk, '/items/materialization')).status).toBe(200)
+
+      const moved = await post(desk, '/tasks/position', { taskId: pigs, position: 1 })
+      expect(moved.status).toBe(204)
+
+      const checklist = shiftChecklist.parse((await get(desk, `/shifts/${shiftId}`)).body)
+      expect(checklist.items.map((item) => item.instructionText)).toEqual([
+        'Feed pigs.',
+        'Water horses.',
+        'Water cattle.',
+      ])
+      const listed = taskList.parse((await get(desk, '/tasks')).body)
+      expect(listed.tasks.map((task) => task.position)).toEqual([1, 2, 3])
+      const [entry] = await owner`
+        select field, before, after from audit_entries
+        where org_id = ${FIELD_BARN} and entity = 'task' and field = 'position'
+      `
+      expect(entry).toEqual({ field: 'position', before: '3', after: '1' })
+    })
+
+    it('refuses a reorder without horse_care', async () => {
+      const pigs = await chore(await holder(), 'Feed pigs.')
+
+      const moved = await post(await reader(), '/tasks/position', { taskId: pigs, position: 1 })
+
+      expect(moved.status).toBe(403)
+    })
+  })
+
   describe('Task Assignments', () => {
     async function muckTask(api: ReturnType<typeof apiAs>): Promise<string> {
       const created = await post(api, '/tasks', {
@@ -526,9 +587,9 @@ describe.skipIf(!reachable)('Tasks, Task Assignments and Items, through the API'
       `
       await owner`
         insert into tasks
-          (id, org_id, subject_kind, priority, period, requires_medication_authority, closing, instruction_text)
+          (id, org_id, subject_kind, priority, period, requires_medication_authority, closing, instruction_text, position)
         values (gen_random_uuid(), ${elsewhere}, 'rescue', 'discretionary', 'day', false, false,
-                'A task from another rescue entirely')
+                'A task from another rescue entirely', 1)
       `
 
       const listed = taskList.parse((await get(await reader(), '/tasks')).body)

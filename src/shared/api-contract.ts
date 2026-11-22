@@ -1221,6 +1221,8 @@ export const task = z.object({
   toleranceCount: z.number().nullable(),
   closing: z.boolean(),
   instructionText: z.string(),
+  /** Its place in the order the Organisation wants its work listed, 1-based (#136). */
+  position: z.number().int(),
 })
 
 export const taskList = z.object({ tasks: z.array(task) })
@@ -1307,6 +1309,13 @@ const checklistItem = z.object({
   /** A hint at who is expected to do this Item — never a gate (ADR 0013, #45). */
   assignedToVolunteerId: z.string().nullable(),
   assignedToVolunteerName: z.string().nullable(),
+  /**
+   * The place of this Item's Task in the Organisation's list, read from the
+   * Task now rather than fixed at materialization, so a reorder moves today's
+   * list too (#136). `null` for a Feed or Medicate Item, which has no Task and
+   * comes first on its horse's card.
+   */
+  taskPosition: z.number().int().nullable(),
 })
 
 /** One entry in a Shift's own handover log, curated by Shift Authority (`CONTEXT.md`'s Shift Notes; ADR 0013, #45). */
@@ -2661,6 +2670,16 @@ export const contract = {
         instructionText: z.string().min(1).max(2000).optional(),
         reason,
       }),
+      answers: z.void(),
+    },
+    /**
+     * Moves one Task to a place in the list, under `horse_care` like the rest
+     * of the catalogue (#136, ADR 0031). Current state with an audit entry; the
+     * rest renumber around it. A place past the end is the end.
+     */
+    '/tasks/position': {
+      feature: null,
+      accepts: z.object({ taskId: z.uuid(), position: z.number().int().positive() }),
       answers: z.void(),
     },
     /**

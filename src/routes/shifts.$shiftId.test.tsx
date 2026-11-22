@@ -59,6 +59,7 @@ function item(overrides: Record<string, unknown> = {}) {
     overdue: false,
     assignedToVolunteerId: null,
     assignedToVolunteerName: null,
+    taskPosition: null,
     ...overrides,
   }
 }
