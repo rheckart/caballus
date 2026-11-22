@@ -191,6 +191,24 @@ describe.skipIf(!reachable)('the Board, through the API', () => {
   }
 
   describe('who may read it', () => {
+    it('refuses a correct kiosk token in words where the Organisation does not use the Board (#132)', async () => {
+      await owner`update orgs set uses_board = false where id = ${FIELD_BARN}`
+      try {
+        const read = await get(apiAsItself(), '/board', { [KIOSK_TOKEN_HEADER]: TOKEN })
+
+        expect(read).toEqual({
+          status: 403,
+          body: {
+            error: 'feature_not_used',
+            feature: 'board',
+            message: 'This organisation does not use the Board.',
+          },
+        })
+      } finally {
+        await owner`update orgs set uses_board = true where id = ${FIELD_BARN}`
+      }
+    })
+
     it('answers the barn tablet, which presents a token and is nobody', async () => {
       const grid = await boardAsTablet()
       expect(grid.sections).toEqual([])

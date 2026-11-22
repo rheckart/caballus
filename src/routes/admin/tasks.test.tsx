@@ -10,6 +10,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { stubApi } from '../../test/api-stub'
+import { RESCUE_SHAPE } from '../../shared/settings'
 import { renderRoutes } from '../../test/route-harness'
 import { Route } from './tasks'
 
@@ -144,6 +145,45 @@ describe('the Tasks screen', () => {
       period: 'shift',
       requiresMedicationAuthority: false,
       closing: false,
+    })
+  })
+
+  describe('at an Organisation without Weather or horse records (ADR 0031)', () => {
+    const me = {
+      volunteerId: 'mike',
+      name: 'Mike',
+      email: 'mike@farm.test',
+      mobile: null,
+      smsConsentAt: null,
+      smsStoppedAt: null,
+      domainScopes: ['horse_care'],
+      settings: {
+        ...RESCUE_SHAPE,
+        weather: false,
+        horse_records: false,
+        board: false,
+        medication_authority: false,
+      },
+    }
+
+    it('says beside a Condition-gated Task that the gate is not evaluated', async () => {
+      const gated = { tasks: [{ ...TASKS.tasks[0], conditionName: 'staying_in' }] }
+      stubApi({ '/tasks': gated, '/task-assignments': ASSIGNMENTS, '/me': me })
+      renderTasks()
+
+      expect(await screen.findByText(/Gated on Staying In, which is not evaluated/)).toBeTruthy()
+    })
+
+    it('does not offer a horse as what a new Task is about', async () => {
+      stubApi({ '/tasks': TASKS, '/task-assignments': ASSIGNMENTS, '/me': me })
+      renderTasks()
+      await screen.findAllByText('Muck the stalls.')
+      fireEvent.click(await screen.findByRole('button', { name: 'Add a Task' }))
+
+      expect(await screen.findByRole('radio', { name: 'the rescue' })).toBeTruthy()
+      await waitFor(() => {
+        expect(screen.queryByRole('radio', { name: 'a horse' })).toBeNull()
+      })
     })
   })
 })

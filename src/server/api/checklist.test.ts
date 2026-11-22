@@ -100,6 +100,11 @@ describe.skipIf(!reachable)('Tasks, Task Assignments and Items, through the API'
 
   afterEach(async () => {
     await wipe({ keepOrg: true })
+    await owner`
+      update orgs set uses_horse_records = true, uses_board = true,
+        uses_medication_authority = true, uses_weather = true
+      where id = ${FIELD_BARN}
+    `
   })
 
   afterAll(async () => {
@@ -287,6 +292,76 @@ describe.skipIf(!reachable)('Tasks, Task Assignments and Items, through the API'
       })
       expect(refused.status).toBe(409)
       expect(refused.body.error).toBe('subject_kind_mismatch')
+    })
+  })
+
+  describe('Features switched off (#132, ADR 0031)', () => {
+    async function task(
+      desk: ReturnType<typeof apiAs>,
+      subjectKind: 'horse' | 'space' | 'rescue',
+      instructionText: string,
+      conditionName: string | null = null,
+    ): Promise<void> {
+      const created = await post(desk, '/tasks', {
+        subjectKind,
+        priority: 'essential',
+        period: 'day',
+        requiresMedicationAuthority: false,
+        closing: false,
+        instructionText,
+        conditionName,
+      })
+      expect(created.status).toBe(201)
+    }
+
+    it('makes Items only from Organisation-wide and Space Tasks without horse records', async () => {
+      const desk = await holder()
+      const shiftId = await todaysShift()
+      const horseId = await seedHorse(desk, 'Dawson')
+      await seedSpace(desk, 'Field C')
+      const grain = await seedProduct(desk, 'Senior', 'feed')
+      await post(desk, '/feed-schedules', {
+        horseId,
+        shiftType: 'feed_am',
+        validFrom: '2020-01-01',
+        lines: [{ productId: grain, amount: '2 scoops', route: 'in_feed' }],
+      })
+      await task(desk, 'rescue', 'Feed the pigs.')
+      await task(desk, 'space', 'Water the field.')
+      await task(desk, 'horse', 'Groom.')
+      await owner`
+        update orgs set uses_board = false, uses_medication_authority = false,
+          uses_horse_records = false
+        where id = ${FIELD_BARN}
+      `
+
+      expect((await post(desk, '/items/materialization')).status).toBe(200)
+
+      const checklist = shiftChecklist.parse((await get(desk, `/shifts/${shiftId}`)).body)
+      expect(checklist.items.map((item) => item.subjectKind).sort()).toEqual(['rescue', 'space'])
+    })
+
+    it('materializes a Condition-gated Task as though ungated without Weather', async () => {
+      const desk = await holder()
+      const shiftId = await todaysShift()
+      await task(desk, 'rescue', 'Close the barn doors.', 'staying_in')
+      await owner`update orgs set uses_weather = false where id = ${FIELD_BARN}`
+
+      expect((await post(desk, '/items/materialization')).status).toBe(200)
+
+      const checklist = shiftChecklist.parse((await get(desk, `/shifts/${shiftId}`)).body)
+      expect(checklist.items.map((item) => item.instructionText)).toEqual(['Close the barn doors.'])
+    })
+
+    it('leaves a Condition-gated Task unmade on a day with no Reading while Weather is on', async () => {
+      const desk = await holder()
+      const shiftId = await todaysShift()
+      await task(desk, 'rescue', 'Close the barn doors.', 'staying_in')
+
+      await post(desk, '/items/materialization')
+
+      const checklist = shiftChecklist.parse((await get(desk, `/shifts/${shiftId}`)).body)
+      expect(checklist.items).toEqual([])
     })
   })
 

@@ -360,6 +360,33 @@ describe('a Task with a Condition gate', () => {
   })
 })
 
+describe('an Organisation without horse records (ADR 0031)', () => {
+  const task = (id: string, subjectKind: TaskCatalog['subjectKind']): TaskCatalog => ({
+    id,
+    subjectKind,
+    priority: 'essential',
+    period: 'day',
+    requiresMedicationAuthority: false,
+    conditionName: null,
+    prepForShiftType: null,
+    closing: false,
+    instructionText: id,
+  })
+
+  it('makes Items only from Tasks covering the whole Organisation or a Space', () => {
+    const made = materializeDay(
+      of({
+        horses: [],
+        feedLines: [],
+        tasks: [task('feed-pigs', 'rescue'), task('muck', 'space'), task('groom', 'horse')],
+      }),
+    )
+
+    expect(new Set(made.map((item) => item.subjectKind))).toEqual(new Set(['rescue', 'space']))
+    expect(made.some((item) => item.kind !== 'task')).toBe(false)
+  })
+})
+
 describe('Prep', () => {
   const SOAK: TaskCatalog = {
     id: 'soak-lunch',

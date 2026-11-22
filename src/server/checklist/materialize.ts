@@ -31,6 +31,7 @@ import {
   volunteers,
 } from '../../db/schema'
 import { currentFeedSchedulesByHorse } from '../horses/feed-schedules'
+import { settingsHere } from '../organisation/settings'
 import { resolveConditions, windowFor, type HourReading } from '../../shared/conditions'
 import { isShiftType, type ShiftType } from '../../shared/feed-schedule'
 import { isItemOutcome, isOverdue, type ItemOutcome } from '../../shared/item-outcomes'
@@ -168,14 +169,24 @@ export async function materializeDayFor(
   day: DayString,
   timeZone: string,
 ): Promise<MaterializationResult> {
+  const settings = await settingsHere(db)
   const [shiftRows, taskRows, assignmentRows, horseRows, spaceRows, feedByHorse] =
     await Promise.all([
       shiftsOfDay(db, day),
       taskList(db),
       currentTaskAssignments(db, day),
-      db.select({ id: horses.id }).from(horses).where(isNull(horses.departedOn)),
+      // Without horse records there are no horses to make per-horse Items for
+      // (ADR 0031): no Feed, no Medicate, no horse-subject Task — even at an
+      // Organisation that had horses before it switched the Feature off,
+      // because switching it off is the deliberate act that says so. The rows
+      // stay; nothing recorded under a Feature is deleted.
+      settings.horse_records
+        ? db.select({ id: horses.id }).from(horses).where(isNull(horses.departedOn))
+        : Promise.resolve([]),
       db.select({ id: spaces.id }).from(spaces),
-      currentFeedSchedulesByHorse(db, day),
+      settings.horse_records
+        ? currentFeedSchedulesByHorse(db, day)
+        : Promise.resolve(new Map<string, never[]>()),
     ])
 
   const shiftOccurrences: readonly ShiftOccurrence[] = shiftRows.map((row) => ({
@@ -192,17 +203,25 @@ export async function materializeDayFor(
     }
   }
 
-  const tasks: readonly TaskCatalog[] = taskRows
+  // Without Weather there is no Reading to evaluate a Condition against, so a
+  // Condition-gated Task materializes **as though it had no gate** (ADR 0031)
+  // — never as `holds: null`, which would leave the work undecided every day
+  // forever. The Task desk says so beside it.
+  const tasks: readonly TaskCatalog[] = settings.weather
+    ? taskRows
+    : taskRows.map((task) => ({ ...task, conditionName: null }))
 
   const assignments: TaskAssignmentRow[] = [...assignmentRows]
 
-  const conditionAnswers = await conditionAnswersForDay(
-    db,
-    day,
-    timeZone,
-    shiftRows,
-    horseRows.map((row) => row.id),
-  )
+  const conditionAnswers = settings.weather
+    ? await conditionAnswersForDay(
+        db,
+        day,
+        timeZone,
+        shiftRows,
+        horseRows.map((row) => row.id),
+      )
+    : []
 
   const materialized = materializeDay({
     day,

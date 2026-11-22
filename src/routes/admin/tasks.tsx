@@ -57,6 +57,7 @@ import { refusalText } from '../../shared/refusals'
 import { TASK_PERIODS, TASK_PRIORITIES, TASK_SUBJECT_KINDS } from '../../shared/materialization'
 import type { Answers, contract } from '../../shared/api-contract'
 import { SHIFT_TYPE_LABEL } from '../../shared/shifts'
+import { RESCUE_SHAPE, type Settings } from '../../shared/settings'
 
 export const Route = createFileRoute('/admin/tasks')({
   component: Tasks,
@@ -72,6 +73,15 @@ const SUBJECT_KIND_LABEL: Record<Task['subjectKind'], string> = {
   horse: 'a horse',
   space: 'a Space',
   rescue: 'the rescue',
+}
+
+/** What a Condition is called beside a Task gated on it. */
+const CONDITION_WORDS: Record<NonNullable<Task['conditionName']>, string> = {
+  blanket_weather: 'Blanket Weather',
+  sheet_weather: 'Sheet Weather',
+  staying_in: 'Staying In',
+  fly_sheet_weather: 'Fly Sheet Weather',
+  cold_and_wet: 'Cold and Wet',
 }
 
 const PRIORITY_LABEL: Record<Task['priority'], string> = {
@@ -102,14 +112,21 @@ function Tasks() {
   const [assignments, setAssignments] = useState<AssignmentList | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  // Today's shape until `/me` says otherwise: what this changes is what is
+  // offered and what is explained, never what the server takes (ADR 0031).
+  const [settings, setSettings] = useState<Settings>(RESCUE_SHAPE)
 
   const load = useCallback(async () => {
-    const [listedTasks, listedAssignments] = await Promise.all([
+    const [listedTasks, listedAssignments, me] = await Promise.all([
       client.get('/tasks'),
       client.get('/task-assignments'),
+      // Never what stops the catalogue rendering: a missing `/me` leaves
+      // today's shape, and the server still decides.
+      client.get('/me').catch(() => null),
     ])
     setTasks(listedTasks)
     setAssignments(listedAssignments)
+    if (me !== null) setSettings(me.settings)
   }, [])
 
   useEffect(() => {
@@ -179,7 +196,18 @@ function Tasks() {
           <TableBody>
             {tasks.tasks.map((task) => (
               <TableRow key={task.id}>
-                <TableCell>{task.instructionText}</TableCell>
+                <TableCell>
+                  {task.instructionText}
+                  {/* Without Weather there is nothing to evaluate a Condition
+                      against, so the Task is made as though ungated — said
+                      here rather than left silently ungated (ADR 0031). */}
+                  {task.conditionName !== null && !settings.weather && (
+                    <p className="m-0 mt-1 text-sm text-muted-foreground">
+                      Gated on {CONDITION_WORDS[task.conditionName]}, which is not evaluated: this
+                      organisation does not use Weather, so it is on the list every time.
+                    </p>
+                  )}
+                </TableCell>
                 <TableCell>{SUBJECT_KIND_LABEL[task.subjectKind]}</TableCell>
                 <TableCell>
                   <Badge variant={task.priority === 'essential' ? 'orange' : 'purple'}>
@@ -226,6 +254,7 @@ function Tasks() {
         >
           <NewTask
             act={act}
+            horseRecords={settings.horse_records}
             onSaved={() => {
               setAdding(false)
             }}
@@ -243,9 +272,12 @@ function Tasks() {
  */
 function NewTask({
   act,
+  horseRecords,
   onSaved,
 }: {
   act: (work: () => Promise<unknown>) => Promise<boolean>
+  /** Without horse records there is no horse for a Task to be about (ADR 0031). */
+  horseRecords: boolean
   onSaved: () => void
 }) {
   const { pending, saved, save } = useSaving()
@@ -294,11 +326,13 @@ function NewTask({
           <Choice
             legend="About"
             name="subjectKind"
-            defaultValue="horse"
-            options={TASK_SUBJECT_KINDS.map((kind) => ({
-              value: kind,
-              label: SUBJECT_KIND_LABEL[kind],
-            }))}
+            defaultValue={horseRecords ? 'horse' : 'rescue'}
+            options={TASK_SUBJECT_KINDS.filter((kind) => horseRecords || kind !== 'horse').map(
+              (kind) => ({
+                value: kind,
+                label: SUBJECT_KIND_LABEL[kind],
+              }),
+            )}
           />
         </div>
         <div className="min-w-0">

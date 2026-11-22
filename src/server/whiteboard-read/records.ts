@@ -51,6 +51,7 @@ import {
   type WhiteboardRecord,
 } from '../../shared/whiteboard'
 import { createContact, createStandingRule } from '../contacts/records'
+import { settingsHere } from '../organisation/settings'
 import { publishFeedSchedule } from '../horses/feed-schedules'
 import { assignHorseSpace, createHorse, createSpaces } from '../horses/records'
 import { createProduct } from '../products/records'
@@ -69,6 +70,7 @@ const SHIFT_TYPE_LABEL: Record<ShiftType, string> = {
 
 /** What a Whiteboard Read refuses with. Its own union, the way weather's is its own. */
 export type Refusal =
+  | 'horse_records_not_used'
   /** Nobody has given this deployment a model key; it fails closed rather than obscurely. */
   | 'whiteboard_reader_not_set'
   /** The model did not answer, or declined. Nothing is written. */
@@ -111,6 +113,18 @@ export async function recordWhiteboardRead(
   const needed = scopesForPanel(input.panel)
   if (!needed.every((scope) => actor.domainScopes.includes(scope))) {
     return { ok: false, because: 'not_authorized_for_panel' }
+  }
+
+  // This write reaches `createHorse` and `publishFeedSchedule` without passing
+  // through `mutation`'s Feature gate — the route belongs to no Feature,
+  // because three of its four panels write nothing about a horse — so the one
+  // panel that does is refused here, before the paid call (ADR 0031, #132).
+  if (
+    PANEL_RECORDS[input.panel].some((record) => record === 'horse' || record === 'feed_schedule')
+  ) {
+    if (!(await settingsHere(db)).horse_records) {
+      return { ok: false, because: 'horse_records_not_used' }
+    }
   }
 
   const reader = whiteboardReader()

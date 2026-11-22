@@ -248,6 +248,40 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
     })
   })
 
+  describe('without horse records (#132, ADR 0031)', () => {
+    it('refuses the grid panel in words before reading it, and still reads the phone numbers', async () => {
+      let read = 0
+      setWhiteboardReader(() => {
+        read += 1
+        return Promise.resolve(GRID)
+      })
+      await owner`
+        update orgs set uses_board = false, uses_medication_authority = false,
+          uses_horse_records = false
+        where id = ${FIELD_BARN}
+      `
+      try {
+        const api = await holder(['horse_care', 'roster'])
+
+        const sent = await shoot(api, 'grid')
+        expect(sent.status).toBe(403)
+        expect(sent.body).toEqual({
+          error: 'feature_not_used',
+          feature: 'horse_records',
+          message: 'This organisation does not use horse records.',
+        })
+        expect(read).toBe(0)
+        expect((await shoot(api, 'contacts')).status).toBe(201)
+      } finally {
+        await owner`
+          update orgs set uses_horse_records = true, uses_board = true,
+            uses_medication_authority = true
+          where id = ${FIELD_BARN}
+        `
+      }
+    })
+  })
+
   describe('with no key set', () => {
     it('refuses in words rather than failing obscurely', async () => {
       // `null` is exactly what an unset OPENROUTER_API_KEY resolves to.

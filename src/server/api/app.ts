@@ -44,7 +44,8 @@ import { askedTooOften } from '../auth/code-budget'
 import { applyEmailChange, mintEmailChangeCode, type ChangeRefusal } from '../auth/email-change'
 import { sendEmail } from '../email'
 import { homePage } from '../home/page'
-import { changeSetting, settingsIn } from '../organisation/settings'
+import { changeSetting, settingsHere, settingsIn } from '../organisation/settings'
+import { notUsedSentence } from '../../shared/settings'
 import { auditLog, peopleList, unstaffedScopes } from '../roster/people'
 import {
   grantRoles,
@@ -434,6 +435,16 @@ export function buildApi(
    * becomes true by retrying under the same key (ADR 0020).
    */
   function whiteboardRefusal(because: WhiteboardRefusal) {
+    if (because === 'horse_records_not_used') {
+      return json(
+        {
+          error: 'feature_not_used',
+          feature: 'horse_records',
+          message: notUsedSentence('horse_records'),
+        },
+        403,
+      )
+    }
     return json({ error: because }, 409)
   }
 
@@ -1276,10 +1287,22 @@ export function buildApi(
    * (ADR 0022).
    */
   api.route('GET', '/board', board(), async ({ context }) => {
+    // The one read a switched-off Feature refuses (ADR 0031, #132). A read
+    // otherwise still answers because what was recorded is history, but the
+    // Board records nothing — it is the kiosk itself — so at an Organisation
+    // that does not use it, a correct kiosk token is refused in words, and so
+    // is a person who typed the path. The Board screen says the sentence.
     const grid = await forOrg(context.orgId).run(async (db) => {
+      if (!(await settingsHere(db)).board) return null
       const on = await dayHere(db)
       return boardGrid(db, on)
     })
+    if (grid === null) {
+      return json(
+        { error: 'feature_not_used', feature: 'board', message: notUsedSentence('board') },
+        403,
+      )
+    }
 
     return json({
       today: grid.today,
