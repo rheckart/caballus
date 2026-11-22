@@ -81,7 +81,8 @@ export interface PersonOnTheFloor {
 
 /** Behind `roster`, with the audit log: contact details, the year, the paper. */
 export interface PersonBehindRoster {
-  readonly email: string
+  /** Null for a Worker created from a mobile alone (#134). */
+  readonly email: string | null
   readonly mobile: string | null
   /**
    * **SMS Consent**, and the STOP against it (ADR 0028, #77).

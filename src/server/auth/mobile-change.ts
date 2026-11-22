@@ -49,6 +49,8 @@ export type MobileRefusal =
   | 'mobile_taken'
   | 'sms_not_sent'
   | 'wrong_code'
+  /** Giving up the only credential there is (#134): add an address first. */
+  | 'last_credential'
 
 export interface MobileChanged {
   readonly from: string | null
@@ -145,6 +147,10 @@ export async function applyMobileChange(
  * — the address is still there and still signs them in — and asking a volunteer
  * to prove they hold a handset before they may stop giving it to us is the
  * wrong way round.
+ *
+ * **Refused when it is the only credential** (#134, ADR 0031). ADR 0029 never
+ * needed this, because an address was always there; a Worker created from a
+ * mobile alone would be locked out by it, so they add an address first.
  */
 export async function removeOwnMobile(
   db: OrgScopedDatabase,
@@ -152,12 +158,13 @@ export async function removeOwnMobile(
   volunteerId: string,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly because: MobileRefusal }> {
   const [mine] = await db
-    .select({ mobile: volunteers.mobile })
+    .select({ mobile: volunteers.mobile, email: volunteers.email })
     .from(volunteers)
     .where(and(eq(volunteers.id, volunteerId), isNull(volunteers.removedAt)))
     .limit(1)
   if (mine === undefined) return { ok: false, because: 'volunteer_not_found' }
   if (mine.mobile === null) return { ok: true }
+  if (mine.email === null) return { ok: false, because: 'last_credential' }
 
   await db.update(volunteers).set({ mobile: null }).where(eq(volunteers.id, volunteerId))
   await audit(db, orgId, volunteerId, [

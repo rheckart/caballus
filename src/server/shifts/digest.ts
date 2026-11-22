@@ -82,7 +82,7 @@ export async function sendStaffingDigest(
   const recipients = people
     .filter((person) => person.domainScopes.includes('roster'))
     .map((person) => person.behindRoster?.email)
-    .filter((email): email is string => email !== undefined)
+    .filter((email): email is string => typeof email === 'string')
 
   const message = {
     subject: `${clock.organisation}: shifts for ${from} and ${until}`,

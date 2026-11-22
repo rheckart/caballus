@@ -227,7 +227,7 @@ export const me = z.object({
    * people's* details from a reader without `roster`; it was never about your
    * own, which you read on your own screen and now edit there.
    */
-  email: z.string(),
+  email: z.string().nullable(),
   mobile: z.string().nullable(),
   /**
    * Your own texting state, in the two facts it is actually made of (#82).
@@ -288,7 +288,7 @@ export const person = z.object({
   consentIsHistorical: z.boolean(),
   behindRoster: z
     .object({
-      email: z.string(),
+      email: z.string().nullable(),
       mobile: z.string().nullable(),
       /**
        * **SMS Consent** and the STOP against it, in epoch milliseconds (ADR
@@ -1923,7 +1923,12 @@ export const contract = {
       feature: null,
       accepts: z.object({
         name: z.string().min(1).max(200),
-        email: z.string().min(1).max(320),
+        /**
+         * An address, a mobile, or both — at least one, refused in words as
+         * `credential_required` when neither is given (#134, ADR 0031). A paid
+         * farm hand may have a phone and no inbox they read.
+         */
+        email: z.string().max(320).nullish(),
         mobile: z.string().max(50).nullish(),
         /**
          * **SMS Consent, and required rather than optional** (ADR 0028, #77).

@@ -691,7 +691,8 @@ function NewVolunteer({
           act(() =>
             client.post('/volunteers', {
               name: String(data.get('name') ?? ''),
-              email: String(data.get('email') ?? ''),
+              // One of the two, or both (#134): the server refuses neither.
+              email: String(data.get('email') ?? '').trim() || null,
               mobile: String(data.get('mobile') ?? '') || null,
               smsConsent,
             }),
@@ -701,9 +702,10 @@ function NewVolunteer({
         })
       }}
     >
-      {/* A name and an email address is the whole of it: no Account, no code,
-          no login (ADR 0008). They are rosterable once the three gates hold,
-          and a Candidate until then. */}
+      {/* A name and an email address or a mobile is the whole of it: no
+          Account, no code, no login (ADR 0008). A paid farm hand may have a
+          phone and no inbox (#134), and signs in by text. They are rosterable
+          once the Organisation's gates hold, and a Candidate until then. */}
       <Fields>
         <Field label="Name" htmlFor="new-name">
           <Input id="new-name" name="name" required maxLength={200} autoFocus />
@@ -711,7 +713,7 @@ function NewVolunteer({
         <Field
           label="Email address"
           htmlFor="new-email"
-          hint="Where the six-digit sign-in code will go."
+          hint="Where the six-digit sign-in code will go. Leave it empty for somebody who signs in by text — they need a mobile then, and an address before they can hold a role."
         >
           <Input
             id="new-email"
@@ -719,7 +721,6 @@ function NewVolunteer({
             type="email"
             inputMode="email"
             autoComplete="off"
-            required
             maxLength={320}
             aria-describedby="new-email-hint"
           />
@@ -904,7 +905,7 @@ function DetailsTab({
   return (
     <>
       <ul className="m-0 mb-4 list-none p-0">
-        <li className={RECORD_ROW}>Email: {behind.email}</li>
+        <li className={RECORD_ROW}>Email: {behind.email ?? '—'}</li>
         <li className={RECORD_ROW}>Mobile: {behind.mobile ?? '—'}</li>
         <li className={RECORD_ROW}>
           Date of birth: {behind.dateOfBirth ?? 'not established'}

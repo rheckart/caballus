@@ -262,12 +262,18 @@ export const volunteers = pgTable(
       .references(() => orgs.id),
     name: text('name').notNull(),
     /**
-     * Required at invite and lower-cased on the way in (ADR 0009): it is the
-     * precondition for having an account at all, since the credential is a
-     * code sent to it. Comparison is exact, so normalisation happens once, in
-     * `src/server/auth/volunteers.ts`, rather than at every call site.
+     * Lower-cased on the way in (ADR 0009), and comparison is exact, so
+     * normalisation happens once, in `src/server/auth/volunteers.ts`, rather
+     * than at every call site.
+     *
+     * **Nullable since #134** (ADR 0031's amendment to ADR 0029): a paid farm
+     * hand may have a phone and no inbox they read, so a Worker may be created
+     * from a mobile alone and sign in by text. `volunteers_a_credential` keeps
+     * at least one of the two, and a Role needs an address because
+     * Escalations, close notes, the digest and Reorders reach Scope holders by
+     * email (`src/server/roster/grants.ts`).
      */
-    email: text('email').notNull(),
+    email: text('email'),
     /**
      * **A credential, as of ADR 0029, and no longer decoration.**
      *
@@ -384,6 +390,11 @@ export const volunteers = pgTable(
     uniqueIndex('volunteers_mobile_in_org')
       .on(table.orgId, table.mobile)
       .where(sql`removed_at is null`),
+    // A Worker always keeps a credential (#134): an address, a mobile, or both.
+    check(
+      'volunteers_a_credential',
+      sql`${table.email} is not null or ${table.mobile} is not null`,
+    ),
     inScope('volunteers_in_scope'),
   ],
 ).enableRLS()

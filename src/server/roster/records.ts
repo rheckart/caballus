@@ -71,7 +71,8 @@ export function normaliseEmail(raw: string): string {
 
 export interface NewVolunteer {
   readonly name: string
-  readonly email: string
+  /** An address, or null for a Worker created from a mobile alone (#134). */
+  readonly email?: string | null
   readonly mobile?: string | null
   /**
    * **SMS Consent, taken at invite** (ADR 0028). Optional here and required at
@@ -96,8 +97,9 @@ export async function createVolunteerIn(
   orgId: OrgId,
   actorVolunteerId: string | null,
   details: NewVolunteer,
-): Promise<Recorded<{ id: string; name: string; email: string }>> {
-  const email = normaliseEmail(details.email)
+): Promise<Recorded<{ id: string; name: string; email: string | null }>> {
+  const typed = details.email?.trim() ?? ''
+  const email = typed === '' ? null : normaliseEmail(typed)
   const name = details.name.trim()
   // One spelling, because a code sent here signs somebody in now (ADR 0029).
   // Something that cannot be read as a number is refused rather than stored
@@ -106,17 +108,21 @@ export async function createVolunteerIn(
   const raw = details.mobile ?? ''
   const mobile = raw.trim() === '' ? null : normaliseMobile(raw)
   if (mobile === null && raw.trim() !== '') return refused('mobile_invalid')
+  // At least one credential, or nobody could ever sign in as them (#134).
+  if (email === null && mobile === null) return refused('credential_required')
 
   // Checked rather than caught, so that the Coordinator gets *that address is
   // already somebody's* instead of a raw unique violation for an action the app
   // would then have no way to explain. The index is still the thing that holds:
   // this is the message, not the guarantee.
-  const [taken] = await db
-    .select({ id: volunteers.id })
-    .from(volunteers)
-    .where(and(eq(volunteers.email, email), isNull(volunteers.removedAt)))
-    .limit(1)
-  if (taken !== undefined) return refused('email_taken')
+  if (email !== null) {
+    const [taken] = await db
+      .select({ id: volunteers.id })
+      .from(volunteers)
+      .where(and(eq(volunteers.email, email), isNull(volunteers.removedAt)))
+      .limit(1)
+    if (taken !== undefined) return refused('email_taken')
+  }
 
   if (mobile !== null) {
     // The same pre-flight for the same reason, now that

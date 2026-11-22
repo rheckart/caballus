@@ -760,10 +760,14 @@ export function buildApi(
       )
       if (!changed.ok) return contactDetailsRefusal(changed.because)
 
-      try {
-        await sendEmail(emailChangedNotice(changed.value.from, changed.value.to))
-      } catch {
-        log('warn', 'email_change_notice_not_sent', { volunteerId: actor.volunteerId })
+      // No old address to tell when this was the Worker's first (#134).
+      const from = changed.value.from
+      if (from !== null) {
+        try {
+          await sendEmail(emailChangedNotice(from, changed.value.to))
+        } catch {
+          log('warn', 'email_change_notice_not_sent', { volunteerId: actor.volunteerId })
+        }
       }
 
       return json({ sessionsEnded: changed.value.sessionsEnded })

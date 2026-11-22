@@ -51,7 +51,7 @@ type Me = Answers<typeof contract, '/me'>
 type EmailStep =
   | { readonly step: 'idle' }
   | { readonly step: 'asking'; readonly email: string }
-  | { readonly step: 'changed'; readonly sessionsEnded: number }
+  | { readonly step: 'changed'; readonly sessionsEnded: number; readonly hadOne: boolean }
 
 /** The same three steps for the number (#78) — one fewer fact to report. */
 type MobileStep =
@@ -201,7 +201,9 @@ function MyDetails() {
             </Fields>
             <Actions>
               <Button type="submit">Text me a code</Button>
-              {me.mobile !== null && (
+              {/* Not offered while the number is the only way in (#134): the
+                  server refuses it too, and says to add an address first. */}
+              {me.mobile !== null && me.email !== null && (
                 <Button
                   type="button"
                   variant="outline"
@@ -314,14 +316,24 @@ function MyDetails() {
 
       <section className="mb-4 rounded-lg border border-border bg-background p-4 sm:p-6">
         <h2 className="m-0">Sign-in address</h2>
-        <p className="text-sm text-muted-foreground">
-          You sign in at <strong>{me.email}</strong>. Changing it takes a code sent to the new
-          address — until you enter that code, nothing changes and the old address still works.
-        </p>
+        {me.email === null ? (
+          // A Worker created from a mobile alone (#134): adding an address
+          // still takes a code sent to it, and there is no old one to tell.
+          <p className="text-sm text-muted-foreground">
+            You have no email address yet, and sign in by text. Adding one takes a code sent to it —
+            and lets you remove your number, or be given a role.
+          </p>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            You sign in at <strong>{me.email}</strong>. Changing it takes a code sent to the new
+            address — until you enter that code, nothing changes and the old address still works.
+          </p>
+        )}
 
         {email.step === 'changed' && (
           <p role="status">
-            Your address is now <strong>{me.email}</strong>. We told the old one.
+            Your address is now <strong>{me.email}</strong>.
+            {email.hadOne && ' We told the old one.'}
             {email.sessionsEnded > 0 &&
               ` ${String(email.sessionsEnded)} other device${email.sessionsEnded === 1 ? ' was' : 's were'} signed out.`}
           </p>
@@ -362,7 +374,11 @@ function MyDetails() {
                   // otherwise leave the screen asking for a code that can
                   // only ever answer *already used* — with the address in
                   // fact moved and every other session already ended.
-                  setEmail({ step: 'changed', sessionsEnded: answered.sessionsEnded })
+                  setEmail({
+                    step: 'changed',
+                    sessionsEnded: answered.sessionsEnded,
+                    hadOne: me.email !== null,
+                  })
                   void load().catch(() => {
                     setProblem(
                       'Your address changed, but this screen could not reload. Pull to refresh.',

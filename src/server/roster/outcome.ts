@@ -16,6 +16,10 @@
 
 export type Refusal =
   | 'volunteer_not_found'
+  /** Neither an address nor a mobile: a Worker always keeps a credential (#134). */
+  | 'credential_required'
+  /** A Role needs an address, because reports reach Scope holders by email (#134). */
+  | 'email_required_for_role'
   | 'email_taken'
   /** A number two live Volunteers would then share — it is a credential now. */
   | 'mobile_taken'

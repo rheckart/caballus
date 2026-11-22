@@ -150,7 +150,8 @@ export async function mintEmailChangeCode(
 export type ChangeRefusal = CodeRefusal | 'no_code' | 'wrong_code' | 'account_not_claimed'
 
 export interface EmailChanged {
-  readonly from: string
+  /** Null for a Worker adding their first address (#134): nobody to tell. */
+  readonly from: string | null
   readonly to: string
   /** How many other devices were signed out with it (ADR 0008, ADR 0027). */
   readonly sessionsEnded: number

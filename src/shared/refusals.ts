@@ -135,6 +135,11 @@ const REFUSALS: Record<string, string> = {
   attestation_relationship_required: 'Say whether the Supervising Adult is a relative.',
   subject_kind_mismatch: 'That Task is about a different kind of subject. Pick one it covers.',
   task_not_found: 'That Task is gone.',
+  last_credential:
+    'That number is the only way you sign in. Add an email address first, then you can remove it.',
+  credential_required: 'Give an email address or a mobile number — they sign in with one of them.',
+  email_required_for_role:
+    'They have no email address, and a role is reached by email. Add their address first.',
   setting_unchanged: 'That Setting is already that way — nothing to change.',
 }
 

@@ -218,6 +218,13 @@
       "when": 1795317603227,
       "tag": "0030_an_item_added_by_hand",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795317883168,
+      "tag": "0031_a_worker_with_only_a_mobile",
+      "breakpoints": true
     }
   ]
 }

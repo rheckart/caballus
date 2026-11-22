@@ -28,7 +28,8 @@ import type { Role } from '../api/authorization'
 export interface Volunteer {
   readonly id: string
   readonly name: string
-  readonly email: string
+  /** Null for a Worker created from a mobile alone (#134). */
+  readonly email: string | null
   readonly mobile: string | null
 }
 
@@ -62,12 +63,13 @@ export interface NewVolunteer {
  * nowhere to put one.
  */
 export async function createVolunteer(orgId: OrgId, details: NewVolunteer): Promise<Volunteer> {
-  const email = normaliseEmail(details.email)
+  const email =
+    details.email === undefined || details.email === null ? null : normaliseEmail(details.email)
   const outcome = await forOrg(orgId).run((db) =>
     createVolunteerIn(db, orgId, null, { ...details, email }),
   )
   if (!outcome.ok) {
-    throw new Error(`The volunteer for ${email} was not created: ${outcome.because}`)
+    throw new Error(`The volunteer ${details.name} was not created: ${outcome.because}`)
   }
   return {
     id: outcome.value.id,
@@ -87,7 +89,10 @@ export async function createVolunteer(orgId: OrgId, details: NewVolunteer): Prom
  * leaves a volunteer standing in a barn waiting for a code that a mistyped
  * character guaranteed would never arrive.
  */
-export async function volunteerByEmail(orgId: OrgId, rawEmail: string): Promise<Volunteer | null> {
+export async function volunteerByEmail(
+  orgId: OrgId,
+  rawEmail: string,
+): Promise<(Volunteer & { readonly email: string }) | null> {
   const email = normaliseEmail(rawEmail)
   const [found] = await forOrg(orgId).run((db) =>
     db
@@ -103,7 +108,9 @@ export async function volunteerByEmail(orgId: OrgId, rawEmail: string): Promise<
   return {
     id: found.id,
     name: found.name,
-    email: found.email,
+    // Found by this address, so it is the address — said once here rather
+    // than at every caller that knows the row was matched on it.
+    email: found.email ?? email,
     mobile: found.mobile,
   }
 }
