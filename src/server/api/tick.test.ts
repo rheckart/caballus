@@ -234,6 +234,35 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
     return item.id
   }
 
+  it('lets a Worker with only a mobile number be rostered and tick (#134)', async () => {
+    const shiftId = await todaysShift()
+    await sweepTask()
+    await materialize()
+    // Signing in by text is `src/server/api/me.test.ts`'s; this is the rest of
+    // the acceptance — the same Worker, with no address at all, on a Shift.
+    const [row] = await owner`
+      insert into volunteers (id, org_id, name, email, mobile, date_of_birth, oriented_on)
+      values (gen_random_uuid(), ${FIELD_BARN}, 'Mike Farmhand', null, '+14105550177',
+              '1980-05-04', ${day()})
+      returning id
+    `
+    const mike = String(row?.id)
+    await owner`
+      insert into release_signatures
+        (id, org_id, volunteer_id, release_version_id, signed_on, by_parent, recorded_by)
+      values (gen_random_uuid(), ${FIELD_BARN}, ${mike}, ${await releaseVersion()}, ${day()},
+              false, ${mike})
+    `
+    await rosterOnto(shiftId, mike)
+
+    const ticked = await post(apiAs(mike, []), '/items/done', {
+      shiftId,
+      itemId: await sweepItemId(shiftId),
+    })
+
+    expect(ticked.status).toBe(201)
+  })
+
   it('ticks an Item Done, credited to the actor who ticked it', async () => {
     const shiftId = await todaysShift()
     await sweepTask()

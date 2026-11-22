@@ -131,20 +131,15 @@ function Volunteers() {
   // navigation, and the server refuses a write to an off Feature on its own.
   const [settings, setSettings] = useState<Settings>(RESCUE_SHAPE)
 
-  useEffect(() => {
-    client
-      .get('/me')
-      .then((me) => {
-        setSettings(me.settings)
-      })
-      .catch(() => undefined)
-  }, [])
-
   const load = useCallback(async () => {
-    const [listed, published] = await Promise.all([
+    // `/me` with the list rather than after it, so a column the Organisation
+    // does not use is never drawn and then taken away (#60).
+    const [listed, published, me] = await Promise.all([
       client.get('/volunteers'),
       client.get('/release-versions'),
+      client.get('/me').catch(() => null),
     ])
+    if (me !== null) setSettings(me.settings)
     setPeople(listed)
     setVersions(published)
   }, [])

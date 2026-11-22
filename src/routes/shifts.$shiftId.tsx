@@ -939,8 +939,10 @@ export function ShiftChecklist() {
   const [checklist, setChecklist] = useState<Checklist | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [myVolunteerId, setMyVolunteerId] = useState<string | null>(null)
-  // Today's shape until `/me` answers, so a rescue's Medicate line never
-  // flickers without its warning.
+  // Today's shape if `/me` cannot be read at all; the checklist is not drawn
+  // until it has answered or failed, so neither a rescue's Medicate warning
+  // nor a farm's missing sign-in flickers in and out (#60's half-loaded rule).
+  const [meAnswered, setMeAnswered] = useState(false)
   const [asksMedicationAuthority, setAsksMedicationAuthority] = useState(true)
   const [usesAttendance, setUsesAttendance] = useState(true)
   const [addsByHand, setAddsByHand] = useState(false)
@@ -971,8 +973,12 @@ export function ShiftChecklist() {
         setAsksMedicationAuthority(me.settings.medication_authority)
         setUsesAttendance(me.settings.attendance)
         setAddsByHand(me.domainScopes.includes('roster') || me.domainScopes.includes('horse_care'))
+        setMeAnswered(true)
       })
-      .catch((error: unknown) => report(error, { where: 'shift-checklist-me' }))
+      .catch((error: unknown) => {
+        report(error, { where: 'shift-checklist-me' })
+        if (current) setMeAnswered(true)
+      })
     return () => {
       current = false
     }
@@ -1022,7 +1028,7 @@ export function ShiftChecklist() {
     )
   }
 
-  if (checklist === null || shiftId === undefined) {
+  if (checklist === null || !meAnswered || shiftId === undefined) {
     return (
       <main>
         <Loading what="the checklist" />

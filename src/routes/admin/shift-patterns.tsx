@@ -154,30 +154,20 @@ function ShiftPatterns() {
   const [problem, setProblem] = useState<string | null>(null)
   const [said, setSaid] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  // Whether Lead and Co-Lead are offered at all (ADR 0031). Today's shape
-  // until `/me` answers, and on its own read so a slow one never holds up the
-  // schedule: the server takes any position either way.
+  // Whether Lead and Co-Lead are offered at all (ADR 0031). Read with the
+  // schedule rather than after it, so the positions never appear and then go
+  // (#60's half-loaded rule); today's shape if `/me` alone fails, since the
+  // server takes or refuses a position on its own either way.
   const [usesLeads, setUsesLeads] = useState(true)
 
-  useEffect(() => {
-    let current = true
-    client
-      .get('/me')
-      .then((me) => {
-        if (current) setUsesLeads(me.settings.leads)
-      })
-      .catch(() => undefined)
-    return () => {
-      current = false
-    }
-  }, [])
-
   const load = useCallback(async () => {
-    const [listedPatterns, listedShifts, listedPeople] = await Promise.all([
+    const [listedPatterns, listedShifts, listedPeople, me] = await Promise.all([
       client.get('/shift-patterns'),
       client.get('/shifts'),
       client.get('/volunteers'),
+      client.get('/me').catch(() => null),
     ])
+    if (me !== null) setUsesLeads(me.settings.leads)
     setPatterns(listedPatterns)
     setSchedule(listedShifts)
     setPeople(listedPeople)
