@@ -39,7 +39,11 @@ import { isTimeZone } from '../time'
 import type { Coordinates } from '../weather/providers'
 import { applyShape } from '../organisation/settings'
 import { SHAPES, type Shape } from '../../shared/settings'
+import { ROLE_NAMES } from '../../shared/roles'
 import { createVolunteer, grantRole, recordFoundingRelease, volunteerByEmail } from './volunteers'
+
+/** The Roles a first officer may be made, both of which carry every Domain Scope. */
+export type FirstOfficer = 'president' | 'owner'
 
 export interface FirstMember {
   readonly orgId: OrgId
@@ -71,6 +75,11 @@ export async function bootstrap(details: {
    * entry. Nothing afterwards remembers which shape it was.
    */
   readonly shape?: Shape
+  /**
+   * The first officer's Role: President, the default, or Owner — the same
+   * Scopes under the word a farm uses (ADR 0031).
+   */
+  readonly role?: FirstOfficer
 }): Promise<FirstMember> {
   if (!isTimeZone(details.timeZone)) {
     throw new Error(
@@ -97,7 +106,7 @@ export async function bootstrap(details: {
   // President holding all seven scopes by enumeration, `grants` among them, so
   // this hands over the ability to make everybody else without inventing a
   // privilege that only one person has.
-  await grantRole(details.orgId, volunteer.id, 'president')
+  await grantRole(details.orgId, volunteer.id, details.role ?? 'president')
 
   // Holding `grants` is not enough to be rostered: ADR 0017's release gate is
   // a hard block with no override, and the founding President is the only
@@ -164,7 +173,8 @@ export async function runBootstrap(argv: readonly string[]): Promise<void> {
       return
     }
 
-    const { organisation, timeZone, name, email, barn, shape } = parsed
+    const { organisation, timeZone, name, email, barn, shape, role } = parsed
+    const title = ROLE_NAMES[role ?? 'president']
     const orgId = (parsed.org ?? newOrganisationId()) as OrgId
     const member = await bootstrap({
       orgId,
@@ -174,12 +184,13 @@ export async function runBootstrap(argv: readonly string[]): Promise<void> {
       email,
       ...(barn === null ? {} : { barn }),
       ...(shape === null ? {} : { shape }),
+      ...(role === null ? {} : { role }),
     })
     process.stdout.write(
       member.created
-        ? `Created ${organisation} and its first President, ${name} <${email}>.\n` +
+        ? `Created ${organisation} and its first ${title}, ${name} <${email}>.\n` +
             `They sign in with a code like anybody else; nothing here made them an account.\n`
-        : `${name} <${email}> was already a volunteer here, and now holds President.\n`,
+        : `${name} <${email}> was already a volunteer here, and now holds ${title}.\n`,
     )
     if (shape !== null && !member.organisationCreated) {
       process.stdout.write(
@@ -199,12 +210,13 @@ export async function runBootstrap(argv: readonly string[]): Promise<void> {
 }
 
 const USAGE =
-  'Usage: npm run bootstrap -- [--org <id>] [--barn <lat>,<lon>] [--shape rescue|farm] "<organisation>" <IANA/Zone> "<name>" <email>\n' +
+  'Usage: npm run bootstrap -- [--org <id>] [--barn <lat>,<lon>] [--shape rescue|farm] [--role president|owner] "<organisation>" <IANA/Zone> "<name>" <email>\n' +
   '       npm run bootstrap -- --org <id> --barn <lat>,<lon>\n' +
   '\nWithout --org a new organisation is created; with it, that one is finished or re-granted.\n' +
   'The second form only places the barn, for a rescue that already exists.\n' +
   "--shape sets a new organisation's starting Settings: rescue (everything on, the default)\n" +
-  'or farm (every Feature off). It never changes an organisation that already exists.\n'
+  'or farm (every Feature off). It never changes an organisation that already exists.\n' +
+  '--role makes the first officer a President (the default) or an Owner; both hold every scope.\n'
 
 /** What the operator adds to `RESCUES`, so the rescue is reachable at a host. */
 function rescuesEntry(orgId: string): string {
@@ -220,6 +232,7 @@ type Parsed =
       readonly org: string | null
       readonly barn: Coordinates | null
       readonly shape: Shape | null
+      readonly role: FirstOfficer | null
       readonly organisation: string
       readonly timeZone: string
       readonly name: string
@@ -233,6 +246,7 @@ function parseArguments(argv: readonly string[]): Parsed | null {
   let org: string | null = null
   let barn: Coordinates | null = null
   let shape: Shape | null = null
+  let role: FirstOfficer | null = null
   for (let at = 0; at < argv.length; at += 1) {
     const argument = argv[at] ?? ''
     if (argument === '--org') {
@@ -245,6 +259,11 @@ function parseArguments(argv: readonly string[]): Parsed | null {
       if (value === null) return null
       barn = value
       at += 1
+    } else if (argument === '--role') {
+      const value = argv[at + 1]
+      if (value !== 'president' && value !== 'owner') return null
+      role = value
+      at += 1
     } else if (argument === '--shape') {
       const value = argv[at + 1]
       if (value !== 'rescue' && value !== 'farm') return null
@@ -254,7 +273,7 @@ function parseArguments(argv: readonly string[]): Parsed | null {
       positional.push(argument)
     }
   }
-  if (positional.length === 0 && org !== null && barn !== null && shape === null) {
+  if (positional.length === 0 && org !== null && barn !== null && shape === null && role === null) {
     return { kind: 'barn', org, barn }
   }
 
@@ -268,7 +287,7 @@ function parseArguments(argv: readonly string[]): Parsed | null {
   ) {
     return null
   }
-  return { kind: 'rescue', org, barn, shape, organisation, timeZone, name, email }
+  return { kind: 'rescue', org, barn, shape, role, organisation, timeZone, name, email }
 }
 
 /** `39.4143,-77.4105`: decimal degrees, latitude first, on the globe. */

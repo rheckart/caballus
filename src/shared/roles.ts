@@ -31,6 +31,10 @@ export const ROLE_SCOPES = {
   // and enumeration buys deliberateness: when `medical` arrives, somebody has
   // to decide whether the President reads diagnoses.
   president: DOMAIN_SCOPES,
+  // A farm's owner is not its President, in the way a farm hand is not a
+  // Volunteer (ADR 0031). Every Scope, enumerated the same way, and still a
+  // constant rather than a Role each Organisation writes for itself.
+  owner: DOMAIN_SCOPES,
   board_member: DOMAIN_SCOPES,
   head_of_horse_welfare: ['horse_care'],
   head_of_maintenance: ['maintenance'],
@@ -55,6 +59,7 @@ export type Role = keyof typeof ROLE_SCOPES
  */
 export const ROLES = [
   'president',
+  'owner',
   'board_member',
   'head_of_horse_welfare',
   'head_of_maintenance',
@@ -83,6 +88,7 @@ void everyRoleIsListed
  */
 export const ROLE_NAMES: Readonly<Record<Role, string>> = {
   president: 'President',
+  owner: 'Owner',
   board_member: 'Board Member',
   head_of_horse_welfare: 'Head of Horse Welfare',
   head_of_maintenance: 'Head of Maintenance',

@@ -234,6 +234,29 @@ describe.skipIf(!reachable)('bootstrap', () => {
       })
     })
 
+    it('makes the first officer an Owner under --role owner (ADR 0031)', async () => {
+      await runBootstrap([
+        '--org',
+        FRONT_BARN,
+        '--role',
+        'owner',
+        'Front Barn Farm',
+        'America/New_York',
+        'Mike Dar',
+        'mike@farm.test',
+      ])
+
+      expect(written).toContain('Created Front Barn Farm and its first Owner, Mike Dar')
+      const roles = await owner`select role from volunteer_roles where org_id = ${FRONT_BARN}`
+      expect(roles.map((row) => row.role)).toEqual(['owner'])
+    })
+
+    it('refuses a first officer who is not a President or an Owner', async () => {
+      await runBootstrap(['--role', 'treasurer', 'A', 'America/New_York', 'B', 'b@barn.test'])
+
+      expect(process.exitCode).toBe(2)
+    })
+
     it('refuses a shape it does not know', async () => {
       await runBootstrap(['--shape', 'ranch', 'A', 'America/New_York', 'B', 'b@barn.test'])
 
