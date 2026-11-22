@@ -1697,6 +1697,57 @@ export const homePage = z.object({
 
 const reorderId = z.uuid()
 
+/**
+ * One Item of a past Shift, as History shows it (#140): what it said to do,
+ * and its latest outcome with who recorded it and whether it was late.
+ */
+const historyItem = z.object({
+  id: z.string(),
+  kind: itemKind,
+  subjectKind: taskSubjectKind,
+  horseName: z.string().nullable(),
+  horseStallName: z.string().nullable(),
+  spaceName: z.string().nullable(),
+  instructionText: z.string(),
+  /** The note for this occurrence, on a hand-added Item alone (#137). */
+  note: z.string().nullable(),
+  addedByName: z.string().nullable(),
+  taskPosition: z.number().int().nullable(),
+  /** `null` is blank — nobody recorded anything, which is itself the record. */
+  outcome: itemOutcome.nullable(),
+  outcomeReason: z.string().nullable(),
+  /** Epoch milliseconds. */
+  outcomeAt: z.number().nullable(),
+  outcomeByName: z.string().nullable(),
+  outcomeLate: z.boolean(),
+})
+
+/**
+ * Past Shifts and their outcomes, a week at a time, newest first (#140).
+ *
+ * `older` is the `through` of the next page back — the newest earlier day that
+ * has a Shift to show — or `null` when there is nothing older.
+ */
+export const history = z.object({
+  from: dayOfTheOrganisation,
+  through: dayOfTheOrganisation,
+  shifts: z.array(
+    z.object({
+      id: z.string(),
+      day: dayOfTheOrganisation,
+      shiftType: anyShiftType,
+      startTime: z.string(),
+      /** Epoch milliseconds, or null for a past Shift nobody closed. */
+      closedAt: z.number().nullable(),
+      closedByName: z.string().nullable(),
+      /** The viewer was rostered on it, and `roster` did not remove them. */
+      yours: z.boolean(),
+      items: z.array(historyItem),
+    }),
+  ),
+  older: dayOfTheOrganisation.nullable(),
+})
+
 export const contract = {
   reads: {
     '/day': { feature: null, answers: day },
@@ -1751,6 +1802,13 @@ export const contract = {
     '/supplies': { feature: 'supplies', answers: suppliesForecast },
     /** Every Reorder, on the floor — a holder's own open ones are this same read, filtered (ADR 0019). */
     '/reorders': { feature: 'supplies', answers: reorderList },
+    /**
+     * History: past Shifts and their outcomes, on the floor (#140, ADR 0010).
+     * `whose` is `all` or `mine`; `through` is the newest day of the page, or
+     * `latest` for today. Two path segments rather than a query string, because
+     * the typed client interpolates a path's params and has no query (ADR 0021).
+     */
+    '/history/:whose/:through': { feature: null, answers: history },
   },
   writes: {
     /**

@@ -108,6 +108,7 @@ export const DESTINATIONS = [
     scopes: ['roster'],
   },
   { to: '/escalations', label: 'Escalations', group: 'general', feature: null, scopes: [] },
+  { to: '/history', label: 'History', group: 'general', feature: null, scopes: [] },
 
   {
     to: '/admin/volunteers',

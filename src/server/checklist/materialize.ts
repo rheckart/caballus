@@ -437,7 +437,7 @@ async function overdueFor(
 }
 
 /** Every horse's own stall, by horse id — the Board's own `stall` kind (ADR 0002). */
-async function stallNamesFor(db: OrgScopedDatabase): Promise<ReadonlyMap<string, string>> {
+export async function stallNamesFor(db: OrgScopedDatabase): Promise<ReadonlyMap<string, string>> {
   const rows = await db
     .select({ horseId: horseSpaceAssignments.horseId, stallName: spaces.name })
     .from(horseSpaceAssignments)
@@ -447,7 +447,7 @@ async function stallNamesFor(db: OrgScopedDatabase): Promise<ReadonlyMap<string,
   return new Map(rows.map((row) => [row.horseId, row.stallName]))
 }
 
-interface LatestOutcome {
+export interface LatestOutcome {
   readonly outcome: ItemOutcome
   readonly reason: string | null
   readonly at: Instant
@@ -460,7 +460,7 @@ interface LatestOutcome {
  * 0013 makes an Item's current outcome the newest of its append-only series,
  * never a value overwritten in place.
  */
-async function outcomesFor(
+export async function outcomesFor(
   db: OrgScopedDatabase,
   itemIds: readonly string[],
 ): Promise<ReadonlyMap<string, LatestOutcome>> {

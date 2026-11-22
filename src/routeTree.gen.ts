@@ -14,6 +14,7 @@ import { Route as AttendanceRouteImport } from './routes/attendance'
 import { Route as BoardRouteImport } from './routes/board'
 import { Route as ContactsRouteImport } from './routes/contacts'
 import { Route as EscalationsRouteImport } from './routes/escalations'
+import { Route as HistoryRouteImport } from './routes/history'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MeRouteImport } from './routes/me'
 import { Route as PrivacyRouteImport } from './routes/privacy'
@@ -61,6 +62,11 @@ const ContactsRoute = ContactsRouteImport.update({
 const EscalationsRoute = EscalationsRouteImport.update({
   id: '/escalations',
   path: '/escalations',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HistoryRoute = HistoryRouteImport.update({
+  id: '/history',
+  path: '/history',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -185,6 +191,7 @@ export interface FileRoutesByFullPath {
   '/board': typeof BoardRoute
   '/contacts': typeof ContactsRoute
   '/escalations': typeof EscalationsRoute
+  '/history': typeof HistoryRoute
   '/login': typeof LoginRoute
   '/me': typeof MeRoute
   '/privacy': typeof PrivacyRoute
@@ -215,6 +222,7 @@ export interface FileRoutesByTo {
   '/board': typeof BoardRoute
   '/contacts': typeof ContactsRoute
   '/escalations': typeof EscalationsRoute
+  '/history': typeof HistoryRoute
   '/login': typeof LoginRoute
   '/me': typeof MeRoute
   '/privacy': typeof PrivacyRoute
@@ -246,6 +254,7 @@ export interface FileRoutesById {
   '/board': typeof BoardRoute
   '/contacts': typeof ContactsRoute
   '/escalations': typeof EscalationsRoute
+  '/history': typeof HistoryRoute
   '/login': typeof LoginRoute
   '/me': typeof MeRoute
   '/privacy': typeof PrivacyRoute
@@ -278,6 +287,7 @@ export interface FileRouteTypes {
     | '/board'
     | '/contacts'
     | '/escalations'
+    | '/history'
     | '/login'
     | '/me'
     | '/privacy'
@@ -308,6 +318,7 @@ export interface FileRouteTypes {
     | '/board'
     | '/contacts'
     | '/escalations'
+    | '/history'
     | '/login'
     | '/me'
     | '/privacy'
@@ -338,6 +349,7 @@ export interface FileRouteTypes {
     | '/board'
     | '/contacts'
     | '/escalations'
+    | '/history'
     | '/login'
     | '/me'
     | '/privacy'
@@ -369,6 +381,7 @@ export interface RootRouteChildren {
   BoardRoute: typeof BoardRoute
   ContactsRoute: typeof ContactsRoute
   EscalationsRoute: typeof EscalationsRoute
+  HistoryRoute: typeof HistoryRoute
   LoginRoute: typeof LoginRoute
   MeRoute: typeof MeRoute
   PrivacyRoute: typeof PrivacyRoute
@@ -428,6 +441,13 @@ declare module '@tanstack/react-router' {
       path: '/escalations'
       fullPath: '/escalations'
       preLoaderRoute: typeof EscalationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/history': {
+      id: '/history'
+      path: '/history'
+      fullPath: '/history'
+      preLoaderRoute: typeof HistoryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -611,6 +631,7 @@ const rootRouteChildren: RootRouteChildren = {
   BoardRoute: BoardRoute,
   ContactsRoute: ContactsRoute,
   EscalationsRoute: EscalationsRoute,
+  HistoryRoute: HistoryRoute,
   LoginRoute: LoginRoute,
   MeRoute: MeRoute,
   PrivacyRoute: PrivacyRoute,

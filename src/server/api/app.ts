@@ -26,7 +26,7 @@ import { eq } from 'drizzle-orm'
 import { forOrg, type OrgScopedDatabase } from '../../db/for-org'
 import { orgs, volunteers } from '../../db/schema'
 import type { contract } from '../../shared/api-contract'
-import { type DayString } from '../../shared/time'
+import { isDayString, type DayString } from '../../shared/time'
 import {
   DOMAIN_SCOPES,
   anyDomainScope,
@@ -44,6 +44,7 @@ import { askedTooOften } from '../auth/code-budget'
 import { applyEmailChange, mintEmailChangeCode, type ChangeRefusal } from '../auth/email-change'
 import { sendEmail } from '../email'
 import { homePage } from '../home/page'
+import { shiftHistory } from '../shifts/history'
 import { changeSetting, settingsHere, settingsIn } from '../organisation/settings'
 import { addItemByHand } from '../checklist/hand'
 import { notUsedSentence } from '../../shared/settings'
@@ -550,6 +551,32 @@ export function buildApi(
    * no server work to do it, and that is exactly the half-loaded screen #60
    * refused on the Board.
    */
+  /**
+   * History: past Shifts and their outcomes, a week at a time (#140). On the
+   * floor, because the Boss checking the pigs were fed and a Worker looking
+   * back at their own week read the same record (ADR 0010).
+   */
+  api.route('GET', '/history/:whose/:through', readEverything(), async ({ context, params }) => {
+    const actor = actorOf(context)
+    const whose = params.whose
+    const through = params.through ?? ''
+    if ((whose !== 'all' && whose !== 'mine') || (through !== 'latest' && !isDayString(through))) {
+      return json({ error: 'invalid_request' }, 400)
+    }
+    return forOrg(context.orgId).run(async (db) => {
+      const clock = await clockHere(db)
+      return json(
+        await shiftHistory(db, {
+          viewer: actor.volunteerId,
+          mine: whose === 'mine',
+          through: through === 'latest' ? clock.today : through,
+          today: clock.today,
+          timeZone: clock.timeZone,
+        }),
+      )
+    })
+  })
+
   api.route('GET', '/home', readEverything(), async ({ context }) => {
     const actor = actorOf(context)
 

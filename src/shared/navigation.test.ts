@@ -90,6 +90,7 @@ describe('what a person is offered', () => {
       '/supplies',
       '/contacts',
       '/escalations',
+      '/history',
     ])
   })
 
