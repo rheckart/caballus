@@ -590,6 +590,76 @@ function ShiftNotes({
 }
 
 /**
+ * Reporting something seen, from the Shift itself — offered only at an
+ * Organisation that does not use Attendance, where there is no sign-in
+ * screen to record one from and the Observation attaches to this Shift
+ * instead (ADR 0031). The person who saw the leaning fence post never loses
+ * the way to say so; it reaches this Shift's close like any other.
+ */
+function ReportSection({
+  shiftId,
+  onChanged,
+}: {
+  readonly shiftId: string
+  readonly onChanged: () => void
+}) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  const submit = useCallback(
+    async (event: FormEvent) => {
+      event.preventDefault()
+      setBusy(true)
+      setProblem(null)
+      try {
+        await client.post('/observations', { shiftId, text })
+        setText('')
+        onChanged()
+      } catch (error: unknown) {
+        setProblem(refusalText(error))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [shiftId, text, onChanged],
+  )
+
+  return (
+    <section className={CARD}>
+      <h2 className="m-0 mb-3">Report something</h2>
+      <form onSubmit={(event) => void submit(event)}>
+        <label
+          htmlFor="observation-text"
+          className="mb-1 block text-sm font-medium text-foreground"
+        >
+          What did you see?
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id="observation-text"
+            className="max-w-96 flex-1 basis-52"
+            value={text}
+            maxLength={2000}
+            onChange={(event) => setText(event.target.value)}
+          />
+          <Button type="submit" disabled={busy || text.trim() === ''}>
+            Record
+          </Button>
+        </div>
+      </form>
+      {problem !== null && (
+        <AlertBox variant="destructive" className="mt-3">
+          <AlertTitle>
+            <Refusal>{problem}</Refusal>
+          </AlertTitle>
+        </AlertBox>
+      )}
+    </section>
+  )
+}
+
+/**
  * The close gate: blockers computed by the one pure function the write
  * itself checks, folding in this phone's own Unsent count beside the two the
  * server already read (ADR 0013, ADR 0014, #45).
@@ -598,21 +668,26 @@ function CloseSection({
   checklist,
   shiftId,
   unsentCount,
+  usesAttendance,
   onClosed,
 }: {
   readonly checklist: Checklist
   readonly shiftId: string
   readonly unsentCount: number
+  readonly usesAttendance: boolean
   readonly onClosed: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
 
-  const blockers = closeBlockers({
-    unsentCount,
-    openAttendanceCount: checklist.openAttendanceCount,
-    undispositionedObservationCount: checklist.undispositionedObservationCount,
-  })
+  const blockers = closeBlockers(
+    {
+      unsentCount,
+      openAttendanceCount: checklist.openAttendanceCount,
+      undispositionedObservationCount: checklist.undispositionedObservationCount,
+    },
+    { attendance: usesAttendance },
+  )
 
   const close = useCallback(async () => {
     setBusy(true)
@@ -675,6 +750,7 @@ export function ShiftChecklist() {
   // Today's shape until `/me` answers, so a rescue's Medicate line never
   // flickers without its warning.
   const [asksMedicationAuthority, setAsksMedicationAuthority] = useState(true)
+  const [usesAttendance, setUsesAttendance] = useState(true)
   const queue = useTickQueue()
 
   const load = useCallback(async () => {
@@ -700,6 +776,7 @@ export function ShiftChecklist() {
         if (!current) return
         setMyVolunteerId(me.volunteerId)
         setAsksMedicationAuthority(me.settings.medication_authority)
+        setUsesAttendance(me.settings.attendance)
       })
       .catch((error: unknown) => report(error, { where: 'shift-checklist-me' }))
     return () => {
@@ -900,10 +977,15 @@ export function ShiftChecklist() {
         </>
       )}
 
+      {!usesAttendance && checklist.closedAt === null && (
+        <ReportSection shiftId={shiftId} onChanged={() => void load()} />
+      )}
+
       <CloseSection
         checklist={checklist}
         shiftId={shiftId}
         unsentCount={queue.pendingCount}
+        usesAttendance={usesAttendance}
         onClosed={() => void load()}
       />
     </main>

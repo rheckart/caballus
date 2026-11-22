@@ -27,15 +27,26 @@ export interface CloseBlockerCounts {
   readonly undispositionedObservationCount: number
 }
 
+/** The one Setting close reads (ADR 0031). */
+export interface CloseSettings {
+  readonly attendance: boolean
+}
+
 /**
  * The concrete blockers, in the order the close screen states them — the
  * order ADR 0013's own sentence lists them in. Empty means the Shift may
  * close.
  */
-export function closeBlockers(counts: CloseBlockerCounts): readonly CloseBlocker[] {
+export function closeBlockers(
+  counts: CloseBlockerCounts,
+  settings: CloseSettings,
+): readonly CloseBlocker[] {
   const blockers: CloseBlocker[] = []
   if (counts.unsentCount > 0) blockers.push({ kind: 'unsent_work', count: counts.unsentCount })
-  if (counts.openAttendanceCount > 0) {
+  // An Organisation that does not use Attendance has no Open blocker (ADR
+  // 0031): nobody signs in, so a row left open from before it was switched
+  // off is history and not somebody still in the barn.
+  if (settings.attendance && counts.openAttendanceCount > 0) {
     blockers.push({ kind: 'open_attendance', count: counts.openAttendanceCount })
   }
   if (counts.undispositionedObservationCount > 0) {
@@ -48,6 +59,6 @@ export function closeBlockers(counts: CloseBlockerCounts): readonly CloseBlocker
 }
 
 /** Whether a Shift may close at all — the same test the screen's own button state runs. */
-export function mayClose(counts: CloseBlockerCounts): boolean {
-  return closeBlockers(counts).length === 0
+export function mayClose(counts: CloseBlockerCounts, settings: CloseSettings): boolean {
+  return closeBlockers(counts, settings).length === 0
 }

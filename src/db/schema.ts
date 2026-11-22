@@ -1884,9 +1884,15 @@ export const observations = pgTable(
     orgId: uuid('org_id')
       .notNull()
       .references(() => orgs.id),
-    attendanceId: uuid('attendance_id')
-      .notNull()
-      .references(() => attendance.id),
+    /**
+     * What the Observation is anchored to: the recorder's own Attendance, or —
+     * at an Organisation that does not use Attendance (ADR 0031) — the Shift
+     * the recorder is rostered on. **Exactly one of the two**, held by
+     * `observations_one_anchor`: an Attendance already names its Shift, so
+     * carrying both would be two statements of one fact free to disagree.
+     */
+    attendanceId: uuid('attendance_id').references(() => attendance.id),
+    shiftId: uuid('shift_id').references(() => shifts.id),
     text: text('text').notNull(),
     /** One of `OBSERVATION_SUBJECT_KINDS` in `src/shared/observations.ts`, or null for none. */
     subjectKind: text('subject_kind'),
@@ -1916,6 +1922,12 @@ export const observations = pgTable(
     // A Shift's or a Visit's own Observations, and the Visit sign-out gate's
     // own read.
     index('observations_attendance').on(table.orgId, table.attendanceId),
+    // A Shift's own Observations where there is no Attendance to go through.
+    index('observations_shift').on(table.orgId, table.shiftId),
+    check(
+      'observations_one_anchor',
+      sql`(${table.attendanceId} is null) <> (${table.shiftId} is null)`,
+    ),
     // A horse's Timeline (#74). `subjectId` carries no foreign key, because an
     // Observation names a Space, a Product or *a record that is wrong* as
     // readily as a horse (ADR 0014) — so the pair is what a subject is, and it

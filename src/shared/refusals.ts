@@ -96,6 +96,9 @@ const REFUSALS: Record<string, string> = {
   subject_label_required: 'Say what record you mean.',
   subject_not_found: 'That is gone.',
   attendance_not_found: 'Sign in first — there is nothing open to attach this to.',
+  shift_required:
+    'Record it from the Shift you are on — without sign-in, a report belongs to a Shift.',
+  recorder_not_rostered: 'You are not on this Shift, so there is nothing to attach this to.',
   on_behalf_requires_shift: 'Naming somebody else only works on a Shift, never a Visit.',
   not_shift_authority: 'You need to be leading this Shift to record on somebody else’s behalf.',
   observer_not_rostered: 'They are not on this Shift.',

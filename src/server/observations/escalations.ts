@@ -15,6 +15,7 @@
  * volunteer* is checked there rather than declared on the route.
  */
 import { eq } from 'drizzle-orm'
+import { observationShift } from './records'
 import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
@@ -47,10 +48,10 @@ export async function loadObservationForEscalation(
       text: observations.text,
       observedBy: observations.observedBy,
       dispositionedAt: observations.dispositionedAt,
-      shiftId: attendance.shiftId,
+      shiftId: observationShift,
     })
     .from(observations)
-    .innerJoin(attendance, eq(attendance.id, observations.attendanceId))
+    .leftJoin(attendance, eq(attendance.id, observations.attendanceId))
     .where(eq(observations.id, observationId))
     .limit(1)
   return row ?? null

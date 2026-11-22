@@ -89,7 +89,7 @@ describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
 
   afterEach(async () => {
     await wipe({ keepOrg: true })
-    await owner`update orgs set uses_leads = true where id = ${FIELD_BARN}`
+    await owner`update orgs set uses_leads = true, uses_attendance = true where id = ${FIELD_BARN}`
   })
 
   afterAll(async () => {
@@ -637,6 +637,84 @@ describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
       expect(rows).toHaveLength(1)
       expect(rows[0]?.enabled).toBe(true)
       expect(Number(rows[0]?.policies)).toBe(1)
+    })
+  })
+
+  describe('without Attendance, an Observation attaches to its Shift (#131, ADR 0031)', () => {
+    async function withoutAttendance(): Promise<void> {
+      await owner`update orgs set uses_attendance = false where id = ${FIELD_BARN}`
+    }
+
+    it('takes a rostered Worker’s Observation on the Shift, and it reaches that Shift’s close', async () => {
+      const shiftId = await todaysShift()
+      const mike = await volunteer('Mike Hand')
+      await rosterOnto(shiftId, mike, 'lead')
+      await withoutAttendance()
+      const asMike = apiAs(mike, [])
+
+      const recorded = await post(asMike, '/observations', {
+        shiftId,
+        text: 'The fence post by the road gate is leaning.',
+      })
+      expect(recorded.status).toBe(201)
+      const [row] = await owner`
+        select attendance_id, shift_id from observations where id = ${String(recorded.body.observationId)}
+      `
+      expect(row).toEqual({ attendance_id: null, shift_id: shiftId })
+
+      const checklist = shiftChecklist.parse((await get(asMike, `/shifts/${shiftId}`)).body)
+      expect(checklist.undispositionedObservationCount).toBe(1)
+      expect((await post(asMike, '/shifts/close', { shiftId })).body).toEqual({
+        error: 'close_blocked',
+      })
+
+      const noted = await post(asMike, '/observations/disposition', {
+        shiftId,
+        observationId: String(recorded.body.observationId),
+        disposition: 'noted_no_action',
+      })
+      expect(noted.status).toBe(204)
+      expect((await post(asMike, '/shifts/close', { shiftId })).status).toBe(200)
+    })
+
+    it('closes a Shift that has no Attendance rows, and ignores one left open from before', async () => {
+      const shiftId = await todaysShift()
+      const mike = await volunteer('Mike Hand')
+      await rosterOnto(shiftId, mike, 'lead')
+      await owner`
+        insert into attendance (id, org_id, volunteer_id, shift_id, arrived_at, category, arrived_recorded_by)
+        values (gen_random_uuid(), ${FIELD_BARN}, ${mike}, ${shiftId}, now(), 'shift', ${mike})
+      `
+      await withoutAttendance()
+
+      const closed = await post(apiAs(mike, []), '/shifts/close', { shiftId })
+
+      expect(closed.status).toBe(200)
+    })
+
+    it('refuses a recorder on no Shift, and one not rostered on the Shift named', async () => {
+      const shiftId = await todaysShift()
+      const stranger = await volunteer('Sam Stranger')
+      await withoutAttendance()
+      const asStranger = apiAs(stranger, [])
+
+      expect((await post(asStranger, '/observations', { text: 'A loose board.' })).body).toEqual({
+        error: 'shift_required',
+      })
+      expect(
+        (await post(asStranger, '/observations', { shiftId, text: 'A loose board.' })).body,
+      ).toEqual({ error: 'recorder_not_rostered' })
+    })
+
+    it('still attaches to Attendance while the Organisation uses it', async () => {
+      const shiftId = await todaysShift()
+      const beth = await volunteer('Beth Ann')
+      await rosterOnto(shiftId, beth)
+      const asBeth = apiAs(beth, [])
+
+      expect(
+        (await post(asBeth, '/observations', { shiftId, text: 'A loose board.' })).body,
+      ).toEqual({ error: 'attendance_not_found' })
     })
   })
 })

@@ -93,7 +93,8 @@ export async function observationsFor(
 
   return rows.map((row) => ({
     id: row.id,
-    attendanceId: row.attendanceId,
+    // Filtered by it above, so never null here; the column is nullable since #131.
+    attendanceId: row.attendanceId ?? attendanceId,
     text: row.text,
     subjectKind:
       row.subjectKind !== null && isObservationSubjectKind(row.subjectKind)

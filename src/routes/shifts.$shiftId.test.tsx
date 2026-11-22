@@ -17,6 +17,7 @@ import { API_BASE } from '../shared/api-client'
 import { answeredNothing, stubApi } from '../test/api-stub'
 import { renderRoutes } from '../test/route-harness'
 import { ShiftChecklist } from './shifts.$shiftId'
+import { RESCUE_SHAPE } from '../shared/settings'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -422,6 +423,26 @@ describe('closing a Shift (#45)', () => {
     expect(await screen.findByText(/Somebody still signed in \(1\)/)).toBeTruthy()
     expect(screen.getByText(/A report with no decision yet \(2\)/)).toBeTruthy()
     expect(screen.queryByText('Close Shift')).toBeNull()
+  })
+
+  it('offers reporting from the Shift, and no signed-in blocker, without Attendance (ADR 0031)', async () => {
+    stubApi({
+      '/shifts/shift-1': checklistBody({ openAttendanceCount: 1 }),
+      '/me': {
+        volunteerId: 'mike',
+        name: 'Mike',
+        email: 'mike@farm.test',
+        mobile: null,
+        smsConsentAt: null,
+        smsStoppedAt: null,
+        domainScopes: [],
+        settings: { ...RESCUE_SHAPE, attendance: false },
+      },
+    })
+    renderAt('shift-1')
+
+    expect(await screen.findByRole('heading', { name: 'Report something' })).toBeTruthy()
+    expect(screen.queryByText(/Somebody still signed in/)).toBeNull()
   })
 
   it('closes the Shift once nothing blocks it', async () => {

@@ -268,7 +268,10 @@ function MyShifts() {
                     {/* Who a Lead can see is standing and rostered but has not
                         signed in — a displayed fact, never a label the app
                         applies to a person (ADR 0012). */}
-                    {member !== undefined &&
+                    {/* Not shown without Attendance: there is no arrival
+                        to compare the roster against (ADR 0031). */}
+                    {me.settings.attendance &&
+                      member !== undefined &&
                       carriesShiftAuthority(member.position, me.settings) &&
                       shift.state === 'in_progress' && <RosteredAbsent shift={shift} />}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -283,17 +286,21 @@ function MyShifts() {
                           </Link>
                         </Button>
                       )}
-                      <AttendanceControl
-                        shiftId={shift.id}
-                        forVolunteer={{
-                          volunteerId: me.volunteerId,
-                          entry: shift.attendance.find(
-                            (entry) => entry.volunteerId === me.volunteerId,
-                          ),
-                        }}
-                        busy={busy}
-                        act={act}
-                      />
+                      {/* Sign-in goes with Attendance (ADR 0031); the server
+                          refuses the write on its own. */}
+                      {me.settings.attendance && (
+                        <AttendanceControl
+                          shiftId={shift.id}
+                          forVolunteer={{
+                            volunteerId: me.volunteerId,
+                            entry: shift.attendance.find(
+                              (entry) => entry.volunteerId === me.volunteerId,
+                            ),
+                          }}
+                          busy={busy}
+                          act={act}
+                        />
+                      )}
                       {/* Short is declared and cleared by whoever carries Shift
                           Authority here, which is what the Lead needs at 5am on
                           the screen they are already looking at (ADR 0011). The

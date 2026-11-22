@@ -14,7 +14,9 @@
  * credited to whoever closed — a visible record in the vocabulary that
  * already exists, and no Observation, no Escalation, no email.
  */
-import { and, eq, gte, inArray, isNull, lte } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNull, lte, or } from 'drizzle-orm'
+
+import { settingsHere } from '../organisation/settings'
 import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
@@ -47,11 +49,18 @@ export async function closeCountsFor(
       .select({ id: attendance.id })
       .from(attendance)
       .where(and(eq(attendance.shiftId, shiftId), isNull(attendance.departedAt))),
+    // Anchored to the Shift directly where there is no Attendance (#131), or
+    // through the recorder's Attendance where there is — one count either way.
     db
       .select({ id: observations.id })
       .from(observations)
-      .innerJoin(attendance, eq(attendance.id, observations.attendanceId))
-      .where(and(eq(attendance.shiftId, shiftId), isNull(observations.dispositionedAt))),
+      .leftJoin(attendance, eq(attendance.id, observations.attendanceId))
+      .where(
+        and(
+          or(eq(observations.shiftId, shiftId), eq(attendance.shiftId, shiftId)),
+          isNull(observations.dispositionedAt),
+        ),
+      ),
   ])
 
   return {
@@ -85,7 +94,7 @@ export async function closeShift(
   if (shift.closedAt !== null) return refused('shift_already_closed')
 
   const counts = await closeCountsFor(db, about.shiftId)
-  const blockers = closeBlockers({ unsentCount: 0, ...counts })
+  const blockers = closeBlockers({ unsentCount: 0, ...counts }, await settingsHere(db))
   if (blockers.length > 0) return refused('close_blocked')
 
   await recordUnmetPrep(
