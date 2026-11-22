@@ -25,7 +25,14 @@ function renderDesk() {
 
 const page = {
   contacts: [
-    { id: 'vet', name: 'Dr. Reyes', number: '410-555-0100', hours: null, purpose: 'The vet' },
+    {
+      id: 'vet',
+      name: 'Dr. Reyes',
+      number: '410-555-0100',
+      hours: null,
+      purpose: 'The vet',
+      pinned: false,
+    },
   ],
   standingRules: [{ id: 'rule-1', text: 'No scissors in fields' }],
 }
@@ -90,5 +97,25 @@ describe('the contacts desk', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
+  })
+
+  it('pins a Contact to every Shift from the desk (#141)', async () => {
+    const user = userEvent.setup()
+    const posted: unknown[] = []
+    stubApi({
+      '/contacts': page,
+      '/contacts/pin': (init: RequestInit) => {
+        posted.push(JSON.parse(String(init.body)))
+        return new Response(null, { status: 204 })
+      },
+    })
+    renderDesk()
+
+    await user.click(await screen.findByRole('button', { name: 'Pin Dr. Reyes to every Shift' }))
+
+    await waitFor(() => {
+      expect(posted).toHaveLength(1)
+    })
+    expect(posted[0]).toMatchObject({ contactId: 'vet', pinned: true })
   })
 })

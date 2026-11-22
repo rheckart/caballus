@@ -115,6 +115,7 @@ describe.skipIf(!reachable)('Tasks, Task Assignments and Items, through the API'
 
   async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
     await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
+    await owner`delete from contacts where org_id = ${FIELD_BARN}`
     await owner`delete from items where org_id = ${FIELD_BARN}`
     await owner`delete from task_assignments where org_id = ${FIELD_BARN}`
     await owner`delete from tasks where org_id = ${FIELD_BARN}`
@@ -280,6 +281,20 @@ describe.skipIf(!reachable)('Tasks, Task Assignments and Items, through the API'
         where org_id = ${FIELD_BARN} and entity = 'task' and field = 'position'
       `
       expect(entry).toEqual({ field: 'position', before: '3', after: '1' })
+    })
+
+    it('carries the pinned Contact on every Shift, and nobody when none is pinned (#141)', async () => {
+      const shiftId = await todaysShift()
+      const desk = await holder()
+      expect(shiftChecklist.parse((await get(desk, `/shifts/${shiftId}`)).body).boss).toBeNull()
+
+      await owner`
+        insert into contacts (id, org_id, name, number, purpose, pinned)
+        values (gen_random_uuid(), ${FIELD_BARN}, 'Mike', '555-0110', 'The Boss', true)
+      `
+
+      const checklist = shiftChecklist.parse((await get(desk, `/shifts/${shiftId}`)).body)
+      expect(checklist.boss).toMatchObject({ name: 'Mike', number: '555-0110', pinned: true })
     })
 
     it('refuses a reorder without horse_care', async () => {

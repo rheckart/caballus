@@ -79,6 +79,34 @@ const LABEL = 'mb-1 block text-sm font-medium text-foreground'
  * is told in words. Once the Shift has closed there is nothing to offer: what
  * was planned stays what was planned.
  */
+/**
+ * The pinned Contact — the Boss — at the top of the Shift, one tap from a
+ * call or a text (#141, ADR 0031). Both are the phone's own apps: `tel:` and
+ * `sms:` hand off, and Caballus sends nothing and records nothing, because it
+ * carries no message between two people.
+ */
+function Boss({ boss }: { readonly boss: NonNullable<Checklist['boss']> }) {
+  return (
+    <section
+      aria-label={`Contact ${boss.name}`}
+      className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3"
+    >
+      <div>
+        <div className="font-medium text-foreground">{boss.name}</div>
+        {boss.hours !== null && <div className="text-sm text-muted-foreground">{boss.hours}</div>}
+      </div>
+      <div className="flex gap-2">
+        <Button asChild variant="outline">
+          <a href={`tel:${boss.number}`}>Call {boss.name}</a>
+        </Button>
+        <Button asChild variant="outline">
+          <a href={`sms:${boss.number}`}>Text {boss.name}</a>
+        </Button>
+      </div>
+    </section>
+  )
+}
+
 function ShiftTiming({
   checklist,
   shiftId,
@@ -867,6 +895,8 @@ export function ShiftChecklist() {
       <p className="mb-4">
         <Link to="/shifts">Back to my shifts</Link>
       </p>
+
+      {checklist.boss !== null && <Boss boss={checklist.boss} />}
 
       {queue.blocked && (
         <AlertBox variant="destructive" className="mb-4">

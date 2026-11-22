@@ -180,12 +180,13 @@ import { notifyClosed, notifyCommented, notifyEscalated } from '../observations/
 import { currentAnnouncements } from '../announcements/list'
 import { createAnnouncement, editAnnouncement } from '../announcements/records'
 import type { Refusal as AnnouncementRefusalKind } from '../announcements/outcome'
-import { contactList, standingRuleList } from '../contacts/list'
+import { contactList, pinnedContact, standingRuleList, type Contact } from '../contacts/list'
 import {
   createContact,
   createStandingRule,
   editContact,
   editStandingRule,
+  pinContact,
 } from '../contacts/records'
 import type { Refusal as ContactRefusalKind } from '../contacts/outcome'
 import { reorderList, suppliesList } from '../supplies/list'
@@ -1407,6 +1408,8 @@ export function buildApi(
        * the stall.
        */
       readonly alerts: readonly Alert[]
+      /** The pinned Contact — the Boss — or null (#141). */
+      readonly boss: Contact | null
     }
 
     const found: Found | null = await forOrg(context.orgId).run(
@@ -1415,11 +1418,12 @@ export function buildApi(
         const shift = await shiftById(db, params.shiftId ?? '')
         if (shift === null || shift.shiftType === 'pop_up') return null
         const shiftType = shift.shiftType
-        const [checklist, counts, notes, alertsBy] = await Promise.all([
+        const [checklist, counts, notes, alertsBy, boss] = await Promise.all([
           checklistForShift(db, { id: shift.id, day: shift.day, shiftType }, clock.timeZone),
           closeCountsFor(db, shift.id),
           shiftNotesFor(db, shift.day, clock.timeZone),
           standingAlertsByHorse(db),
+          pinnedContact(db),
         ])
         // `items` alone, because `arrangePrepQueue` builds the cards from
         // `items` alone: Prep owed renders as a flat list with no horse card
@@ -1440,6 +1444,7 @@ export function buildApi(
           undispositionedObservationCount: counts.undispositionedObservationCount,
           shiftNotes: notes,
           alerts: [...onThisShift].flatMap((horseId) => alertsBy.get(horseId) ?? []),
+          boss,
         }
       },
     )
@@ -1459,6 +1464,7 @@ export function buildApi(
       undispositionedObservationCount: found.undispositionedObservationCount,
       shiftNotes: found.shiftNotes.map((note) => ({ ...note })),
       alerts: found.alerts.map((entry) => ({ ...entry })),
+      boss: found.boss === null ? null : { ...found.boss },
     })
   })
 
@@ -1788,6 +1794,13 @@ export function buildApi(
   api.mutation('/contacts/edit', domainScope('roster'), async (input, { context, db }) => {
     const actor = actorOf(context)
     const outcome = await editContact(db, context.orgId, actor.volunteerId, input)
+    return outcome.ok ? noContent() : contactRefusal(outcome.because)
+  })
+
+  /** Pins the Boss, or unpins them, under `roster` (#141). Pinning another unpins the first. */
+  api.mutation('/contacts/pin', domainScope('roster'), async (input, { context, db }) => {
+    const actor = actorOf(context)
+    const outcome = await pinContact(db, context.orgId, actor.volunteerId, input)
     return outcome.ok ? noContent() : contactRefusal(outcome.because)
   })
 

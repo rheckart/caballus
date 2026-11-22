@@ -79,6 +79,7 @@ function checklistBody(overrides: Record<string, unknown> = {}) {
     undispositionedObservationCount: 0,
     shiftNotes: [],
     alerts: [],
+    boss: null,
     ...overrides,
   }
 }
@@ -138,6 +139,37 @@ describe('opening a Shift', () => {
     renderAt('shift-1')
 
     expect(await screen.findByText('The checklist has not been fixed for today yet.')).toBeTruthy()
+  })
+
+  it('puts the pinned Contact at the top with Call and Text handed to the phone (#141)', async () => {
+    stubApi({
+      '/shifts/shift-1': checklistBody({
+        boss: {
+          id: 'boss',
+          name: 'Mike',
+          number: '+14105550100',
+          hours: 'Until 8pm',
+          purpose: 'The Boss',
+          pinned: true,
+        },
+      }),
+    })
+    renderAt('shift-1')
+
+    const call = await screen.findByRole('link', { name: 'Call Mike' })
+    expect(call.getAttribute('href')).toBe('tel:+14105550100')
+    expect(screen.getByRole('link', { name: 'Text Mike' }).getAttribute('href')).toBe(
+      'sms:+14105550100',
+    )
+    expect(screen.getByText('Until 8pm')).toBeTruthy()
+  })
+
+  it('shows no Contact at all when nobody is pinned', async () => {
+    stubApi({ '/shifts/shift-1': checklistBody({ items: [item()] }) })
+    renderAt('shift-1')
+
+    await screen.findByRole('heading', { name: 'Apollo' })
+    expect(screen.queryByRole('link', { name: /^Call / })).toBeNull()
   })
 
   it('groups Items per horse', async () => {

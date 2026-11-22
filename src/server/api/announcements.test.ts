@@ -305,6 +305,59 @@ describe.skipIf(!reachable)('Announcements and Contacts, through the API', () =>
       ])
     })
 
+    it('pins one Contact as the Boss, and pinning a second unpins the first (#141)', async () => {
+      const roster = await scopeHolder('roster')
+      const first = (
+        await post(roster, '/contacts', { name: 'Mike', number: '555-0110', purpose: 'The Boss' })
+      ).body.contactId as string
+      const second = (
+        await post(roster, '/contacts', { name: 'Jo', number: '555-0111', purpose: 'Foreman' })
+      ).body.contactId as string
+
+      expect((await post(roster, '/contacts/pin', { contactId: first, pinned: true })).status).toBe(
+        204,
+      )
+      expect(
+        (await post(roster, '/contacts/pin', { contactId: second, pinned: true })).status,
+      ).toBe(204)
+
+      const listed = (await get(await reader(), '/contacts')).body.contacts as {
+        name: string
+        pinned: boolean
+      }[]
+      expect(listed.map(({ name, pinned }) => [name, pinned])).toEqual([
+        ['Jo', true],
+        ['Mike', false],
+      ])
+      const audited = await owner`
+        select entity_id, before, after from audit_entries
+        where org_id = ${FIELD_BARN} and entity = 'contact' and field = 'pinned'
+        order by id
+      `
+      expect(audited.map((row) => [row.entity_id, row.before, row.after])).toEqual(
+        expect.arrayContaining([
+          [first, 'false', 'true'],
+          [first, 'true', 'false'],
+          [second, 'false', 'true'],
+        ]),
+      )
+      expect(audited).toHaveLength(3)
+    })
+
+    it('refuses to pin without roster', async () => {
+      const roster = await scopeHolder('roster')
+      const contactId = (
+        await post(roster, '/contacts', { name: 'Mike', number: '555-0110', purpose: 'The Boss' })
+      ).body.contactId as string
+
+      const pinned = await post(await scopeHolder('horse_care'), '/contacts/pin', {
+        contactId,
+        pinned: true,
+      })
+
+      expect(pinned.status).toBe(403)
+    })
+
     it('carries no field an Escalation could resolve to — the read is flat', async () => {
       const roster = await scopeHolder('roster')
       await post(roster, '/contacts', {
@@ -316,7 +369,9 @@ describe.skipIf(!reachable)('Announcements and Contacts, through the API', () =>
       const listed = await get(await reader(), '/contacts')
       const contact = (listed.body.contacts as Record<string, unknown>[])[0]
       expect(Object.keys(contact ?? {}).sort()).toEqual(
-        ['id', 'name', 'number', 'hours', 'purpose'].sort(),
+        // `pinned` says whose buttons sit on the Work Surface (#141), and points
+        // at nothing either.
+        ['id', 'name', 'number', 'hours', 'purpose', 'pinned'].sort(),
       )
     })
 

@@ -487,6 +487,8 @@ export const contact = z.object({
   /** Display text a person reads at 2am, not a modelled availability window (ADR 0014). */
   hours: z.string().nullable(),
   purpose: z.string(),
+  /** The Boss, shown at the top of every Shift's Work Surface (#141). At most one is. */
+  pinned: z.boolean(),
 })
 
 /** A rescue-wide safety rule belonging to no Task and no Space (ADR 0018). */
@@ -1377,6 +1379,13 @@ export const shiftChecklist = z.object({
    * stall.
    */
   alerts: z.array(alert),
+  /**
+   * The pinned Contact — the Boss — with Call and Text beside them on the
+   * Work Surface, or null where nobody is pinned (#141, ADR 0031). On this
+   * read rather than a second one, #60's rule. Caballus sends them nothing
+   * and records nothing: both buttons hand off to the phone's own apps.
+   */
+  boss: contact.nullable(),
 })
 
 /** An optional note on a grant, a revocation or a correction (ADR 0010). */
@@ -2301,6 +2310,16 @@ export const contract = {
         purpose: z.string().min(1).max(500).optional(),
         reason,
       }),
+      answers: z.void(),
+    },
+    /**
+     * Pins a Contact as the Boss, or unpins one, under `roster` (#141, ADR
+     * 0031). Its own write because pinning unpins whoever was pinned before,
+     * a second row; both are audited.
+     */
+    '/contacts/pin': {
+      feature: null,
+      accepts: z.object({ contactId, pinned: z.boolean() }),
       answers: z.void(),
     },
     /** Adds a standing rule — the Reminders panel's residue, under `roster` (ADR 0018). */

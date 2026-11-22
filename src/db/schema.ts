@@ -2094,9 +2094,21 @@ export const contacts = pgTable(
     /** Display text a person reads at 2am, not a modelled availability window (ADR 0014). */
     hours: text('hours'),
     purpose: text('purpose').notNull(),
+    /**
+     * The Boss (#141, ADR 0031): the one Contact shown at the top of every
+     * Shift's Work Surface with Call and Text beside it. At most one per
+     * Organisation, held by the partial unique index below; pinning another
+     * unpins this one in the same transaction.
+     */
+    pinned: boolean('pinned').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  () => [inScope('contacts_in_scope')],
+  (table) => [
+    uniqueIndex('contacts_one_pinned')
+      .on(table.orgId)
+      .where(sql`pinned`),
+    inScope('contacts_in_scope'),
+  ],
 ).enableRLS()
 
 /**

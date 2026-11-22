@@ -204,6 +204,13 @@
       "when": 1795317014847,
       "tag": "0028_a_tasks_place_in_the_list",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795317290898,
+      "tag": "0029_the_boss_is_a_pinned_contact",
+      "breakpoints": true
     }
   ]
 }
