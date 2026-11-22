@@ -44,7 +44,10 @@ describe.skipIf(!reachable)('bootstrap', () => {
     await owner`delete from release_versions where org_id = ${FRONT_BARN}`
     await owner`delete from volunteer_roles where org_id = ${FRONT_BARN}`
     await owner`delete from volunteers where org_id = ${FRONT_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${FRONT_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${FRONT_BARN}`
+      await owner`delete from orgs where id = ${FRONT_BARN}`
+    }
   }
 
   it('grants the founding President a release signature nobody else could ever record', async () => {
@@ -206,6 +209,31 @@ describe.skipIf(!reachable)('bootstrap', () => {
         from orgs where id = ${FRONT_BARN}
       `
       expect(Object.values(org ?? {})).toEqual(Array(10).fill(false))
+      expect(await owner`select id from shift_types where org_id = ${FRONT_BARN}`).toEqual([])
+    })
+
+    it('seeds a rescue with the barn’s three Shift Types and a farm with none (#135)', async () => {
+      const run = (shape: string, org: string) =>
+        runBootstrap([
+          '--org',
+          org,
+          '--shape',
+          shape,
+          `Shaped ${shape}`,
+          'America/New_York',
+          'Grace Whittaker',
+          `grace-${shape}@barn.test`,
+        ])
+      await run('rescue', FRONT_BARN)
+
+      const rescue = await owner`
+        select id, name from shift_types where org_id = ${FRONT_BARN} order by position
+      `
+      expect(rescue.map((row) => ({ id: row.id as string, name: row.name as string }))).toEqual([
+        { id: 'feed_am', name: 'Feed AM' },
+        { id: 'lunch', name: 'Lunch' },
+        { id: 'feed_pm', name: 'Feed PM' },
+      ])
     })
 
     it('starts a rescue with everything on, and never reshapes one that exists', async () => {
@@ -314,6 +342,7 @@ describe.skipIf(!reachable)('bootstrap', () => {
     await owner`delete from release_versions where org_id = ${id}`
     await owner`delete from volunteer_roles where org_id = ${id}`
     await owner`delete from volunteers where org_id = ${id}`
+    await owner`delete from shift_types where org_id = ${id}`
     await owner`delete from orgs where id = ${id}`
   }
 })

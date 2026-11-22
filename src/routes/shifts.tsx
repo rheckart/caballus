@@ -40,7 +40,7 @@ import { client } from '../shared/api-client'
 import { rosteredAbsent } from '../shared/attendance'
 import { refusalText } from '../shared/refusals'
 import type { AssignablePosition } from '../shared/shifts'
-import { carriesShiftAuthority, SHIFT_TYPE_LABEL } from '../shared/shifts'
+import { carriesShiftAuthority, POP_UP, shiftTypeLabel } from '../shared/shifts'
 import { PROMINENT_DAYS, staffingFacts } from '../shared/staffing'
 import { daysBetween } from '../shared/time'
 import type { Answers, contract } from '../shared/api-contract'
@@ -259,7 +259,7 @@ function MyShifts() {
                   >
                     <p className="m-0">
                       <strong className="font-mono">{shift.day}</strong> —{' '}
-                      {SHIFT_TYPE_LABEL[shift.shiftType]} at {shift.startTime}
+                      {shiftTypeLabel(schedule.shiftTypes, shift.shiftType)} at {shift.startTime}
                       {member !== undefined && <> — {POSITION_LABEL[member.position]}</>}
                       {shift.purpose !== null && <> — {shift.purpose}</>}
                       {shift.state === 'in_progress' && <em> — under way</em>}
@@ -279,7 +279,7 @@ function MyShifts() {
                           list, and this ticket does not build that screen
                           (ADR 0013) — so the link is offered only where one
                           might exist. */}
-                      {shift.shiftType !== 'pop_up' && (
+                      {shift.shiftType !== POP_UP && (
                         <Button asChild variant="outline" size="sm">
                           <Link to="/shifts/$shiftId" params={{ shiftId: shift.id }}>
                             Checklist
@@ -416,7 +416,7 @@ function MyShifts() {
                 >
                   <p className="m-0">
                     <strong className="font-mono">{shift.day}</strong> —{' '}
-                    {SHIFT_TYPE_LABEL[shift.shiftType]} at {shift.startTime}
+                    {shiftTypeLabel(schedule.shiftTypes, shift.shiftType)} at {shift.startTime}
                     {shift.purpose !== null && <> — {shift.purpose}</>}
                     <span className="font-mono">
                       {' '}

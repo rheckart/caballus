@@ -18,11 +18,11 @@ import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { tasks } from '../../db/schema'
-import type { ShiftType } from '../../shared/feed-schedule'
 import type { TaskPeriod, TaskPriority, TaskSubjectKind } from '../../shared/materialization'
 import type { ConditionName } from '../../shared/weather'
 import { audit, type AuditEntry } from '../roster/audit'
 import { recorded, refused, type Recorded } from './outcome'
+import { shiftTypeForNewWork } from '../shifts/types'
 
 export { type Recorded, type Refusal } from './outcome'
 
@@ -32,7 +32,7 @@ export interface NewTask {
   readonly period: TaskPeriod
   readonly requiresMedicationAuthority: boolean
   readonly conditionName?: ConditionName | null
-  readonly prepForShiftType?: ShiftType | null
+  readonly prepForShiftType?: string | null
   readonly toleranceCount?: number | null
   readonly closing: boolean
   readonly instructionText: string
@@ -45,6 +45,10 @@ export async function createTask(
   actorVolunteerId: string,
   details: NewTask,
 ): Promise<Recorded<{ id: string }>> {
+  if (details.prepForShiftType !== undefined && details.prepForShiftType !== null) {
+    const named = await shiftTypeForNewWork(db, details.prepForShiftType)
+    if (!named.ok) return refused(named.because)
+  }
   const id = uuidv7()
   const instructionText = details.instructionText.trim()
   // A new Task goes to the end of the list; the Organisation moves it from
@@ -78,7 +82,7 @@ interface TaskEdit {
   readonly priority?: TaskPriority
   readonly requiresMedicationAuthority?: boolean
   readonly conditionName?: ConditionName | null
-  readonly prepForShiftType?: ShiftType | null
+  readonly prepForShiftType?: string | null
   readonly toleranceCount?: number | null
   readonly closing?: boolean
   readonly instructionText?: string
@@ -113,6 +117,14 @@ export async function editTask(
     .where(eq(tasks.id, about.taskId))
     .limit(1)
   if (existing === undefined) return refused('task_not_found')
+  if (
+    about.prepForShiftType !== undefined &&
+    about.prepForShiftType !== null &&
+    about.prepForShiftType !== existing.prepForShiftType
+  ) {
+    const named = await shiftTypeForNewWork(db, about.prepForShiftType)
+    if (!named.ok) return refused(named.because)
+  }
 
   const before = existing
   const after = {

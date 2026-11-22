@@ -13,7 +13,7 @@
 import { z } from 'zod'
 
 import type { DomainScope } from './domain-scopes'
-import { ROUTES, SHIFT_TYPES } from './feed-schedule'
+import { ROUTES } from './feed-schedule'
 import { PRODUCT_KINDS } from './products'
 import { SPACE_KINDS } from './spaces'
 
@@ -146,10 +146,12 @@ export function imageFits(base64: string): boolean {
 /**
  * What a read element has to be to become a record.
  *
- * Built from `SPACE_KINDS`, `PRODUCT_KINDS`, `SHIFT_TYPES` and `ROUTES` — the
- * same four constants `src/shared/api-contract.ts` builds its own `spaceKind`,
- * `productKind`, `shiftType` and `route` from, and the same lengths its writes
- * accept. One vocabulary with two readers is ADR 0021's whole shape; a second
+ * Built from `SPACE_KINDS`, `PRODUCT_KINDS` and `ROUTES` — the same three
+ * constants `src/shared/api-contract.ts` builds its own `spaceKind`,
+ * `productKind` and `route` from, and the same lengths its writes accept. A
+ * Shift Type is the Organisation's own (#135), so a feeding's column is checked
+ * against that Organisation's set in `src/server/whiteboard-read/records.ts`
+ * rather than here. One vocabulary with two readers is ADR 0021's whole shape; a second
  * copy of the kinds here would be the drift it exists to remove.
  *
  * They are applied **per element** rather than to the reading as a whole:
@@ -196,7 +198,7 @@ export const readHorse = z.object({
   blanketSize: z.string().max(100).nullable(),
   height: z.string().max(50).nullable(),
   spaces: z.array(readSpace),
-  feedings: z.array(z.object({ shiftType: z.enum(SHIFT_TYPES), lines: z.array(z.unknown()) })),
+  feedings: z.array(z.object({ shiftType: z.string().min(1), lines: z.array(z.unknown()) })),
 })
 
 export const readContact = z.object({

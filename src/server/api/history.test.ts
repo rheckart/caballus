@@ -14,6 +14,7 @@ import { anonymousContext } from '../request-context'
 import { addDays, today } from '../time'
 import { buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -48,6 +49,7 @@ describe.skipIf(!reachable)('History, through the API', () => {
     await owner`
       insert into orgs (id, name, time_zone) values (${HISTORY_FARM}, 'History Farm', ${ZONE})
     `
+    await seedRescueShiftTypes(owner, HISTORY_FARM)
   })
 
   afterEach(async () => {
@@ -66,7 +68,10 @@ describe.skipIf(!reachable)('History, through the API', () => {
     await owner`delete from shift_roster where org_id = ${HISTORY_FARM}`
     await owner`delete from shifts where org_id = ${HISTORY_FARM}`
     await owner`delete from volunteers where org_id = ${HISTORY_FARM}`
-    if (!keepOrg) await owner`delete from orgs where id = ${HISTORY_FARM}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${HISTORY_FARM}`
+      await owner`delete from orgs where id = ${HISTORY_FARM}`
+    }
   }
 
   async function worker(name: string): Promise<string> {

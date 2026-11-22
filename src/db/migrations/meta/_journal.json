@@ -225,6 +225,13 @@
       "when": 1795317883168,
       "tag": "0031_a_worker_with_only_a_mobile",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795319876562,
+      "tag": "0032_each_organisation_names_its_own_shift_types",
+      "breakpoints": true
     }
   ]
 }

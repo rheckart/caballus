@@ -10,6 +10,9 @@
  */
 
 export type Refusal =
+  /** Not one of this Organisation's Shift Types, or Retired (#135). */
+  | 'shift_type_not_found'
+  | 'shift_type_retired'
   | 'horse_not_found'
   | 'space_not_found'
   | 'space_kind_mismatch'

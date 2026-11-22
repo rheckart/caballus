@@ -21,6 +21,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   numeric,
@@ -954,6 +955,58 @@ export const products = pgTable(
 ).enableRLS()
 
 /**
+ * The Organisation's own Shift Types (`CONTEXT.md`'s Shift Type; ADR 0031,
+ * #135). Feed AM, Feed PM and Lunch were one barn's words written into a
+ * constant; a farm's day may be one morning _Job_. Each Organisation names its
+ * own, and every column that names a Shift Type is a composite foreign key
+ * `(org_id, …)` onto this table, so another Organisation's type cannot be
+ * named even by a handler that forgot to ask.
+ *
+ * **`id` is text.** The three types every rescue already had migrated with
+ * their old values — `feed_am`, `feed_pm`, `lunch` — as their ids, so no stored
+ * value anywhere had to be rewritten; a type created since gets a generated
+ * id. A rename changes `name` in place, which is why every screen joins the
+ * name at read time and nothing ever copies it.
+ *
+ * **Pop-up is not a row.** It is the one kind every Organisation has, defined
+ * by how it is staffed rather than by its name, and a Pop-up Shift's
+ * `shift_type` is null.
+ *
+ * Retired and never deleted, the same act as a Product, a Space or a Departed
+ * horse: refused while a live Pattern or a current Feed Schedule names it
+ * (`src/server/shifts/types.ts`), and once set nothing new may name it.
+ */
+export const shiftTypes = pgTable(
+  'shift_types',
+  {
+    id: text('id').notNull(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => orgs.id),
+    name: text('name').notNull(),
+    /** Its place in the order the Organisation wants its types listed, 1-based. */
+    position: integer('position').notNull(),
+    retiredOn: date('retired_on'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    createdBy: uuid('created_by').references(() => volunteers.id),
+  },
+  (table) => [primaryKey({ columns: [table.orgId, table.id] }), inScope('shift_types_in_scope')],
+).enableRLS()
+
+/** The composite reference a column naming a Shift Type carries (#135). */
+function namesAShiftType(
+  name: string,
+  orgId: AnyPgColumn,
+  shiftType: AnyPgColumn,
+): ReturnType<typeof foreignKey> {
+  return foreignKey({
+    name,
+    columns: [orgId, shiftType],
+    foreignColumns: [shiftTypes.orgId, shiftTypes.id],
+  })
+}
+
+/**
  * One version of a Feed Schedule for one horse at one Shift Type (`CONTEXT.md`'s
  * Feed Schedule; ADR 0003's versioned tier). Immutable, carrying a valid-from
  * date; the current one for a `(horseId, shiftType)` pair is the latest by
@@ -979,7 +1032,7 @@ export const feedScheduleVersions = pgTable(
     horseId: uuid('horse_id')
       .notNull()
       .references(() => horses.id),
-    /** One of `SHIFT_TYPES` in `src/shared/feed-schedule.ts`. */
+    /** One of the Organisation's `shift_types` (#135). */
     shiftType: text('shift_type').notNull(),
     validFrom: date('valid_from').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -989,6 +1042,7 @@ export const feedScheduleVersions = pgTable(
     // The current version for one (horse, Shift Type) is the latest row here —
     // the read the horse profile and, later, materialization both make.
     index('feed_schedule_versions_current').on(table.horseId, table.shiftType, table.validFrom),
+    namesAShiftType('feed_schedule_versions_shift_type', table.orgId, table.shiftType),
     inScope('feed_schedule_versions_in_scope'),
   ],
 ).enableRLS()
@@ -1274,7 +1328,7 @@ export const shiftPatterns = pgTable(
       .references(() => orgs.id),
     /** One of `WEEKDAYS` in `src/shared/shifts.ts` — a word, never a number. */
     weekday: text('weekday').notNull(),
-    /** One of `SHIFT_TYPES` — a Pattern never generates a Pop-up, which has no Pattern. */
+    /** One of the Organisation's `shift_types` — a Pattern never generates a Pop-up, which has no Pattern. */
     shiftType: text('shift_type').notNull(),
     /** `HH:MM` on the barn's own clock, copied onto every Shift generated from it. */
     startTime: time('start_time').notNull(),
@@ -1300,6 +1354,7 @@ export const shiftPatterns = pgTable(
     uniqueIndex('shift_patterns_live_occurrence')
       .on(table.orgId, table.weekday, table.shiftType)
       .where(sql`retired_at is null`),
+    namesAShiftType('shift_patterns_shift_type', table.orgId, table.shiftType),
     inScope('shift_patterns_in_scope'),
   ],
 ).enableRLS()
@@ -1366,8 +1421,8 @@ export const shifts = pgTable(
     /** Null for a Pop-up, which is an occurrence of nothing. */
     patternId: uuid('pattern_id').references(() => shiftPatterns.id),
     day: date('day').notNull(),
-    /** One of `SHIFT_TYPES_INCLUDING_POP_UP` in `src/shared/shifts.ts`. */
-    shiftType: text('shift_type').notNull(),
+    /** One of the Organisation's `shift_types`, or null for a Pop-up (#135). */
+    shiftType: text('shift_type'),
     /** Copied from the Pattern at generation, and editable on this Shift alone. */
     startTime: time('start_time').notNull(),
     targetHeadcount: integer('target_headcount').notNull(),
@@ -1439,6 +1494,14 @@ export const shifts = pgTable(
     uniqueIndex('shifts_occurrence').on(table.orgId, table.patternId, table.day),
     // The schedule read: this organisation's Shifts from today forward.
     index('shifts_day').on(table.orgId, table.day),
+    namesAShiftType('shifts_shift_type', table.orgId, table.shiftType),
+    // A Pop-up is the Shift with no Shift Type, and it is an occurrence of
+    // nothing — its kind is how it is staffed (#135) — so a Shift naming no
+    // type names no Pattern either.
+    check(
+      'shifts_pop_up_has_no_type',
+      sql`${table.shiftType} is not null or ${table.patternId} is null`,
+    ),
     inScope('shifts_in_scope'),
   ],
 ).enableRLS()
@@ -1523,7 +1586,7 @@ export const tasks = pgTable(
     requiresMedicationAuthority: boolean('requires_medication_authority').notNull().default(false),
     /** One of `CONDITIONS` in `src/shared/weather.ts`, or null for an unconditional Task. */
     conditionName: text('condition_name'),
-    /** One of `SHIFT_TYPES`, where this Task is Prep owed to a later Shift Type rather than work done now. */
+    /** One of the Organisation's `shift_types`, where this Task is Prep owed to a later Shift Type rather than work done now. */
     prepForShiftType: text('prep_for_shift_type'),
     /** Nullable, in the Task's own `period` unit — null means never overdue (ADR 0013). */
     toleranceCount: integer('tolerance_count'),
@@ -1544,6 +1607,7 @@ export const tasks = pgTable(
   },
   (table) => [
     index('tasks_subject_kind').on(table.orgId, table.subjectKind),
+    namesAShiftType('tasks_prep_for_shift_type', table.orgId, table.prepForShiftType),
     inScope('tasks_in_scope'),
   ],
 ).enableRLS()
@@ -1582,7 +1646,7 @@ export const taskAssignments = pgTable(
     spaceId: uuid('space_id').references(() => spaces.id),
     /** One of `TASK_ASSIGNMENT_STANCES` — `assigned` or `deliberately_none`. */
     stance: text('stance').notNull(),
-    /** One of `SHIFT_TYPES`. Required by `assigned`; null for `deliberately_none`. */
+    /** One of the Organisation's `shift_types`. Required by `assigned`; null for `deliberately_none`. */
     shiftType: text('shift_type'),
     /** Subject-specific instruction text, shown second on the Item (ADR 0013). */
     instructionText: text('instruction_text'),
@@ -1601,6 +1665,7 @@ export const taskAssignments = pgTable(
       table.spaceId,
       table.validFrom,
     ),
+    namesAShiftType('task_assignments_shift_type', table.orgId, table.shiftType),
     inScope('task_assignments_in_scope'),
   ],
 ).enableRLS()
@@ -1652,7 +1717,7 @@ export const items = pgTable(
     assignedShiftType: text('assigned_shift_type'),
     /** True where a Horse or Space Subject has no Task Assignment row at all — an unanswered question, never no work. */
     assignmentUndecided: boolean('assignment_undecided').notNull().default(false),
-    /** One of `SHIFT_TYPES`, where this Item is Prep owed to a later Shift Type. */
+    /** One of the Organisation's `shift_types`, where this Item is Prep owed to a later Shift Type. */
     prepForShiftType: text('prep_for_shift_type'),
     closing: boolean('closing').notNull().default(false),
     /** One of `CONDITIONS`, where this Item exists only because it held. */
@@ -1700,6 +1765,8 @@ export const items = pgTable(
     // The read a Shift's checklist makes: its own Items, plus the day's.
     index('items_shift').on(table.orgId, table.shiftId),
     index('items_day').on(table.orgId, table.day),
+    namesAShiftType('items_assigned_shift_type', table.orgId, table.assignedShiftType),
+    namesAShiftType('items_prep_for_shift_type', table.orgId, table.prepForShiftType),
     inScope('items_in_scope'),
   ],
 ).enableRLS()

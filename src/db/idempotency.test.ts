@@ -34,6 +34,7 @@ import { closeDb, forOrg, type OrgId } from './for-org'
 import { forgetKeysPastRetention, postgresIdempotency } from './idempotency'
 import { idempotencyKeys } from './schema'
 import { servingRescue } from '../test/rescue'
+import { seedRescueShiftTypes } from '../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -78,11 +79,13 @@ describe.skipIf(!reachable)('idempotency, against the database', () => {
 
   beforeAll(async () => {
     servingRescue(FRONT_BARN)
+    await owner`delete from shift_types where org_id = ${FRONT_BARN}`
     await owner`delete from orgs where id = ${FRONT_BARN}`
     await owner`
       insert into orgs (id, name, time_zone)
       values (${FRONT_BARN}, 'Front Barn Horse Rescue', 'America/New_York')
     `
+    await seedRescueShiftTypes(owner, FRONT_BARN)
 
     // Created here rather than in a migration, and with the same two things
     // every table in this application carries: the org, and a policy that
@@ -130,6 +133,7 @@ describe.skipIf(!reachable)('idempotency, against the database', () => {
 
   afterAll(async () => {
     await owner`drop table if exists checklist_ticks`
+    await owner`delete from shift_types where org_id = ${FRONT_BARN}`
     await owner`delete from orgs where id = ${FRONT_BARN}`
     await owner.end()
     await closeDb()

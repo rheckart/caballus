@@ -43,7 +43,6 @@ import {
   volunteers,
 } from '../../db/schema'
 import { isAlertKind, type AlertKind } from '../../shared/alerts'
-import { isShiftType, type ShiftType } from '../../shared/feed-schedule'
 import { isMeasurementKind, type MeasurementKind } from '../../shared/measurements'
 import { compareTimeline, type TimelineKind } from '../../shared/timeline'
 import { dayString, instant, type DayString, type Instant } from '../../shared/time'
@@ -110,7 +109,7 @@ export interface MeasurementEntry extends Entry {
 
 export interface FeedScheduleEntry extends Entry {
   readonly kind: 'feed_schedule'
-  readonly shiftType: ShiftType
+  readonly shiftType: string
   readonly validFrom: DayString
 }
 
@@ -344,18 +343,16 @@ async function feedScheduleEntries(
     db,
     rows.map((row) => row.createdBy),
   )
-  return rows
-    .filter((row) => isShiftType(row.shiftType))
-    .map((row) => ({
-      id: `feed_schedule:${row.id}`,
-      kind: 'feed_schedule' as const,
-      at: instantOfTimestamp(row.createdAt),
-      on: dayOf(instantOfTimestamp(row.createdAt), timeZone),
-      by: row.createdBy,
-      byName: row.createdBy === null ? null : (names.get(row.createdBy) ?? null),
-      shiftType: row.shiftType as ShiftType,
-      validFrom: dayString(row.validFrom),
-    }))
+  return rows.map((row) => ({
+    id: `feed_schedule:${row.id}`,
+    kind: 'feed_schedule' as const,
+    at: instantOfTimestamp(row.createdAt),
+    on: dayOf(instantOfTimestamp(row.createdAt), timeZone),
+    by: row.createdBy,
+    byName: row.createdBy === null ? null : (names.get(row.createdBy) ?? null),
+    shiftType: row.shiftType,
+    validFrom: dayString(row.validFrom),
+  }))
 }
 
 /** Names for a set of possibly-null actor columns, in one read. */

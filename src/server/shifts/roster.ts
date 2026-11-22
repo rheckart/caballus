@@ -65,7 +65,8 @@ export async function createPopUp(
     orgId,
     patternId: null,
     day: about.day,
-    shiftType: 'pop_up',
+    // A Pop-up names no Shift Type: it is the kind every Organisation has (#135).
+    shiftType: null,
     startTime: about.startTime,
     targetHeadcount: about.targetHeadcount,
     staffingMode: 'sign_up',

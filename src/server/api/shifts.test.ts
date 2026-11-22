@@ -30,6 +30,7 @@ import { anonymousContext } from '../request-context'
 import { addDays, today, weekdayOf } from '../time'
 import { buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -95,6 +96,7 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
       insert into orgs (id, name, time_zone)
       values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
     `
+    await seedRescueShiftTypes(owner, FIELD_BARN)
   })
 
   afterEach(async () => {
@@ -128,7 +130,10 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
     await owner`delete from volunteer_consents where org_id = ${FIELD_BARN}`
     await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
     await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${FIELD_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
+      await owner`delete from orgs where id = ${FIELD_BARN}`
+    }
   }
 
   function day(): DayString {

@@ -21,7 +21,7 @@ import { client } from '../shared/api-client'
 import type { Answers, contract } from '../shared/api-contract'
 import type { ItemOutcome } from '../shared/item-outcomes'
 import { refusalText } from '../shared/refusals'
-import { SHIFT_TYPE_LABEL } from '../shared/shifts'
+import { shiftTypeLabel, type ShiftTypeName } from '../shared/shifts'
 
 export const Route = createFileRoute('/history')({
   component: History,
@@ -44,6 +44,7 @@ function History() {
   const [older, setOlder] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [loadingOlder, setLoadingOlder] = useState(false)
+  const [types, setTypes] = useState<readonly ShiftTypeName[]>([])
 
   useEffect(() => {
     let current = true
@@ -53,6 +54,7 @@ function History() {
       .get('/history/:whose/:through', { whose, through: 'latest' })
       .then((page) => {
         if (!current) return
+        setTypes(page.shiftTypes)
         setShifts(page.shifts)
         setOlder(page.older)
       })
@@ -70,6 +72,7 @@ function History() {
     client
       .get('/history/:whose/:through', { whose, through: older })
       .then((page) => {
+        setTypes(page.shiftTypes)
         setShifts((shown) => [...(shown ?? []), ...page.shifts])
         setOlder(page.older)
       })
@@ -123,7 +126,7 @@ function History() {
         <ul className="m-0 grid list-none gap-3 p-0">
           {shifts.map((shift) => (
             <li key={shift.id}>
-              <PastShiftCard shift={shift} />
+              <PastShiftCard shift={shift} types={types} />
             </li>
           ))}
         </ul>
@@ -140,12 +143,12 @@ function History() {
   )
 }
 
-function PastShiftCard({ shift }: { shift: PastShift }) {
+function PastShiftCard({ shift, types }: { shift: PastShift; types: readonly ShiftTypeName[] }) {
   const recorded = shift.items.filter((item) => item.outcome !== null).length
   return (
     <details className="rounded-md border border-border p-3">
       <summary className="cursor-pointer font-medium text-foreground">
-        {shift.day} · {SHIFT_TYPE_LABEL[shift.shiftType]} · {shift.startTime}
+        {shift.day} · {shiftTypeLabel(types, shift.shiftType)} · {shift.startTime}
         <span className="ml-2 text-sm font-normal text-muted-foreground">
           {recorded} of {shift.items.length} recorded
           {shift.closedAt === null

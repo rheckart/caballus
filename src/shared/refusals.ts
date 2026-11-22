@@ -141,6 +141,9 @@ const REFUSALS: Record<string, string> = {
   email_required_for_role:
     'They have no email address, and a role is reached by email. Add their address first.',
   setting_unchanged: 'That Setting is already that way — nothing to change.',
+  shift_type_not_found: 'That Shift type is not one this organisation has.',
+  shift_type_retired: 'That Shift type is Retired. Use one still in use, or add a new one.',
+  name_required: 'Give it a name.',
 }
 
 /**
@@ -168,9 +171,24 @@ function featureSentence(named: string, body: Record<string, unknown>): string |
       const needs = many(body.needs)
       return needs.length === 0 ? null : `This needs ${featureNames(needs)}. Switch that on first.`
     }
+    case 'shift_type_in_use': {
+      // Named rather than counted, so the desk says which Pattern and which
+      // horse to move first (#135).
+      const named = [
+        ...words(body.patterns),
+        ...words(body.horses).map((horse) => `${horse}'s Feed Schedule`),
+      ]
+      return named.length === 0
+        ? null
+        : `Still in use by ${named.join(', ')}. Move those to another Shift type first.`
+    }
     default:
       return null
   }
+}
+
+function words(value: unknown): readonly string[] {
+  return Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : []
 }
 
 function capitalise(text: string): string {

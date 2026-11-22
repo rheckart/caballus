@@ -163,7 +163,15 @@ import {
   type Refusal as TickRefusal,
 } from '../checklist/tick'
 import { shiftById } from '../shifts/list'
-import type { ShiftType } from '../../shared/feed-schedule'
+import {
+  createShiftType,
+  moveShiftType,
+  renameShiftType,
+  retireShiftType,
+  shiftTypesIn,
+  type ShiftTypeChange,
+} from '../shifts/types'
+import { POP_UP, type ShiftTypeName } from '../../shared/shifts'
 import { attendanceLedger } from '../attendance/list'
 import { signIn, signOut, type Refusal as AttendanceRefusal } from '../attendance/records'
 import { escalationList, observationsFor, reporterEmail } from '../observations/list'
@@ -565,15 +573,17 @@ export function buildApi(
     }
     return forOrg(context.orgId).run(async (db) => {
       const clock = await clockHere(db)
-      return json(
-        await shiftHistory(db, {
+      const [page, shiftTypes] = await Promise.all([
+        shiftHistory(db, {
           viewer: actor.volunteerId,
           mine: whose === 'mine',
           through: through === 'latest' ? clock.today : through,
           today: clock.today,
           timeZone: clock.timeZone,
         }),
-      )
+        shiftTypesIn(db),
+      ])
+      return json({ ...page, shiftTypes: [...shiftTypes] })
     })
   })
 
@@ -601,8 +611,10 @@ export function buildApi(
         clock.timeZone,
       )
 
+      const shiftTypes = await shiftTypesIn(db)
       return json({
         today: clock.today,
+        shiftTypes: [...shiftTypes],
         organisation: clock.organisation,
         me: {
           volunteerId: actor.volunteerId,
@@ -1205,6 +1217,7 @@ export function buildApi(
       // not have paid for four joins against an id nothing matched.
       return {
         found,
+        shiftTypes: await shiftTypesIn(db),
         timeline:
           found === null
             ? []
@@ -1220,6 +1233,7 @@ export function buildApi(
     if (found === null) return json({ error: 'horse_not_found' }, 404)
     return json({
       ...found,
+      shiftTypes: [...answered.shiftTypes],
       alerts: found.alerts.map((entry) => ({ ...entry })),
       endedAlerts: found.endedAlerts.map((entry) => ({ ...entry })),
       feedSchedules: found.feedSchedules.map((schedule) => ({
@@ -1328,7 +1342,7 @@ export function buildApi(
     const grid = await forOrg(context.orgId).run(async (db) => {
       if (!(await settingsHere(db)).board) return null
       const on = await dayHere(db)
-      return boardGrid(db, on)
+      return { ...(await boardGrid(db, on)), shiftTypes: await shiftTypesIn(db) }
     })
     if (grid === null) {
       return json(
@@ -1339,6 +1353,7 @@ export function buildApi(
 
     return json({
       today: grid.today,
+      shiftTypes: [...grid.shiftTypes],
       weather:
         grid.weather === null
           ? null
@@ -1381,16 +1396,72 @@ export function buildApi(
   api.route('GET', '/shift-patterns', readEverything(), async ({ context }) => {
     const answered = await forOrg(context.orgId).run(async (db) => {
       const on = await dayHere(db)
-      return { on, patterns: await patternList(db, on) }
+      return { on, patterns: await patternList(db, on), shiftTypes: await shiftTypesIn(db) }
     })
 
     return json({
       today: answered.on,
+      shiftTypes: [...answered.shiftTypes],
       patterns: answered.patterns.map((pattern) => ({
         ...pattern,
         roster: pattern.roster.map((member) => ({ ...member, gaps: [...member.gaps] })),
       })),
     })
+  })
+
+  /** The Organisation's own Shift Types, Retired ones marked — the desk's read (#135). */
+  api.route('GET', '/shift-types', readEverything(), async ({ context }) => {
+    const shiftTypes = await forOrg(context.orgId).run((db) => shiftTypesIn(db))
+    return json({ shiftTypes: [...shiftTypes] })
+  })
+
+  /** A Shift Type change's refusals, in words the desk shows (#135). */
+  function shiftTypeRefusal(changed: Exclude<ShiftTypeChange, { ok: true }>) {
+    switch (changed.because) {
+      case 'shift_type_not_found':
+        return json({ error: 'shift_type_not_found' }, 404)
+      case 'name_required':
+        return json({ error: 'name_required' }, 400)
+      case 'shift_type_retired':
+        return json({ error: 'shift_type_retired' }, 409)
+      case 'shift_type_in_use':
+        return json(
+          {
+            error: 'shift_type_in_use',
+            patterns: [...changed.patterns],
+            horses: [...changed.horses],
+          },
+          409,
+        )
+    }
+  }
+
+  /**
+   * The Organisation names its own Shift Types under `roster` (#135, ADR
+   * 0031) — the Scope a Pattern is edited under, because a type is what a
+   * Pattern recurs as.
+   */
+  api.mutation('/shift-types', domainScope('roster'), async (input, { context, db }) => {
+    const changed = await createShiftType(db, context.orgId, actorOf(context).volunteerId, input)
+    return changed.ok ? json({ shiftTypeId: changed.id }, 201) : shiftTypeRefusal(changed)
+  })
+
+  api.mutation('/shift-types/edit', domainScope('roster'), async (input, { context, db }) => {
+    const changed = await renameShiftType(db, context.orgId, actorOf(context).volunteerId, input)
+    return changed.ok ? noContent() : shiftTypeRefusal(changed)
+  })
+
+  api.mutation('/shift-types/position', domainScope('roster'), async (input, { context, db }) => {
+    const changed = await moveShiftType(db, context.orgId, actorOf(context).volunteerId, input)
+    return changed.ok ? noContent() : shiftTypeRefusal(changed)
+  })
+
+  api.mutation('/shift-types/retirement', domainScope('roster'), async (input, { context, db }) => {
+    const changed = await retireShiftType(db, context.orgId, actorOf(context).volunteerId, {
+      shiftTypeId: input.shiftTypeId,
+      today: await dayHere(db),
+    })
+    return changed.ok ? noContent() : shiftTypeRefusal(changed)
   })
 
   /**
@@ -1400,11 +1471,16 @@ export function buildApi(
   api.route('GET', '/shifts', readEverything(), async ({ context }) => {
     const answered = await forOrg(context.orgId).run(async (db) => {
       const clock = await clockHere(db)
-      return { clock, shifts: await shiftList(db, clock.today, clock.timeZone) }
+      return {
+        clock,
+        shifts: await shiftList(db, clock.today, clock.timeZone),
+        shiftTypes: await shiftTypesIn(db),
+      }
     })
 
     return json({
       today: answered.clock.today,
+      shiftTypes: [...answered.shiftTypes],
       shifts: answered.shifts.map((shift) => ({
         ...shift,
         roster: shift.roster.map((member) => ({ ...member, gaps: [...member.gaps] })),
@@ -1425,7 +1501,8 @@ export function buildApi(
     interface Found {
       readonly id: string
       readonly day: DayString
-      readonly shiftType: ShiftType
+      readonly shiftType: string
+      readonly shiftTypes: readonly ShiftTypeName[]
       readonly startTime: string
       readonly targetHeadcount: number
       readonly closedAt: number | null
@@ -1448,14 +1525,15 @@ export function buildApi(
       async (db): Promise<Found | null> => {
         const clock = await clockHere(db)
         const shift = await shiftById(db, params.shiftId ?? '')
-        if (shift === null || shift.shiftType === 'pop_up') return null
+        if (shift === null || shift.shiftType === POP_UP) return null
         const shiftType = shift.shiftType
-        const [checklist, counts, notes, alertsBy, boss] = await Promise.all([
+        const [checklist, counts, notes, alertsBy, boss, shiftTypes] = await Promise.all([
           checklistForShift(db, { id: shift.id, day: shift.day, shiftType }, clock.timeZone),
           closeCountsFor(db, shift.id),
           shiftNotesFor(db, shift.day, clock.timeZone),
           standingAlertsByHorse(db),
           pinnedContact(db),
+          shiftTypesIn(db),
         ])
         // `items` alone, because `arrangePrepQueue` builds the cards from
         // `items` alone: Prep owed renders as a flat list with no horse card
@@ -1468,6 +1546,7 @@ export function buildApi(
           id: shift.id,
           day: shift.day,
           shiftType,
+          shiftTypes,
           startTime: shift.startTime,
           targetHeadcount: shift.targetHeadcount,
           closedAt: shift.closedAt,
@@ -1484,6 +1563,7 @@ export function buildApi(
 
     return json({
       shiftId: found.id,
+      shiftTypes: [...found.shiftTypes],
       day: found.day,
       shiftType: found.shiftType,
       startTime: found.startTime,
@@ -1555,8 +1635,14 @@ export function buildApi(
    * floor. Editing is `horse_care`.
    */
   api.route('GET', '/tasks', readEverything(), async ({ context }) => {
-    const listed = await forOrg(context.orgId).run((db) => taskList(db))
-    return json({ tasks: listed.map((each) => ({ ...each })) })
+    const listed = await forOrg(context.orgId).run(async (db) => ({
+      tasks: await taskList(db),
+      shiftTypes: await shiftTypesIn(db),
+    }))
+    return json({
+      tasks: listed.tasks.map((each) => ({ ...each })),
+      shiftTypes: [...listed.shiftTypes],
+    })
   })
 
   /**

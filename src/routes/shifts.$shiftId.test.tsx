@@ -18,6 +18,7 @@ import { answeredNothing, stubApi } from '../test/api-stub'
 import { renderRoutes } from '../test/route-harness'
 import { ShiftChecklist } from './shifts.$shiftId'
 import { RESCUE_SHAPE } from '../shared/settings'
+import { RESCUE_TYPES } from '../test/shift-types'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -82,6 +83,7 @@ function checklistBody(overrides: Record<string, unknown> = {}) {
     shiftNotes: [],
     alerts: [],
     boss: null,
+    shiftTypes: RESCUE_TYPES,
     ...overrides,
   }
 }

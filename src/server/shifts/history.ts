@@ -36,7 +36,7 @@ import { and, desc, eq, inArray, isNull, lt, lte, gte, max, ne, or, sql } from '
 import type { OrgScopedDatabase } from '../../db/for-org'
 import { items, shiftRoster, shifts, spaces, horses, tasks, volunteers } from '../../db/schema'
 import { compareStallNames } from '../../shared/board'
-import { isAnyShiftType, type AnyShiftType } from '../../shared/shifts'
+import { shiftTypeOnTheWire } from '../../shared/shifts'
 import type { ItemKind, TaskSubjectKind } from '../../shared/materialization'
 import type { ItemOutcome } from '../../shared/item-outcomes'
 import { dayString, type DayString, type Instant } from '../../shared/time'
@@ -67,7 +67,7 @@ export interface HistoryItem {
 export interface HistoryShift {
   readonly id: string
   readonly day: DayString
-  readonly shiftType: AnyShiftType
+  readonly shiftType: string
   readonly startTime: string
   readonly closedAt: Instant | null
   readonly closedByName: string | null
@@ -200,7 +200,6 @@ export async function shiftHistory(
     through,
     older: earlier?.day === null || earlier?.day === undefined ? null : dayString(earlier.day),
     shifts: shiftRows.flatMap((row) => {
-      if (!isAnyShiftType(row.shiftType)) return []
       const own = itemRows.filter(
         (item) => item.shiftId === row.id || (item.shiftId === null && item.day === row.day),
       )
@@ -208,7 +207,7 @@ export async function shiftHistory(
         {
           id: row.id,
           day: dayString(row.day),
-          shiftType: row.shiftType,
+          shiftType: shiftTypeOnTheWire(row.shiftType),
           startTime: row.startTime.slice(0, 5),
           closedAt: row.closedAt === null ? null : instantOfTimestamp(row.closedAt),
           closedByName: row.closedByName,

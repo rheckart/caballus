@@ -46,6 +46,7 @@ const ENTITY_TEXT: Record<string, string> = {
   release_signature: 'Release signature',
   volunteer_consent: 'Consent',
   organisation: 'Setting',
+  shift_type: 'Shift type',
 }
 
 function Audit() {

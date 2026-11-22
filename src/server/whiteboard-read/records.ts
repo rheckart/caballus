@@ -33,7 +33,9 @@ import type { z } from 'zod'
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { contacts, horses, products, spaces, standingRules } from '../../db/schema'
 import type { DomainScope } from '../../shared/domain-scopes'
-import type { ShiftType } from '../../shared/feed-schedule'
+import type { ShiftTypeName } from '../../shared/shifts'
+import { liveShiftTypes } from '../../shared/shifts'
+import { shiftTypesIn } from '../shifts/types'
 import type { ProductKind } from '../../shared/products'
 import type { SpaceKind } from '../../shared/spaces'
 import type { DayString } from '../../shared/time'
@@ -56,17 +58,6 @@ import { publishFeedSchedule } from '../horses/feed-schedules'
 import { assignHorseSpace, createHorse, createSpaces } from '../horses/records'
 import { createProduct } from '../products/records'
 import { ReadingFailed, whiteboardReader, type Photograph, type WhiteboardReading } from './model'
-
-/**
- * What the report calls a Shift Type. Its own three rather than a screen's,
- * because a Feed Schedule only ever has these — `pop_up` authors its own list
- * and never carries one (ADR 0013).
- */
-const SHIFT_TYPE_LABEL: Record<ShiftType, string> = {
-  feed_am: 'Feed AM',
-  feed_pm: 'Feed PM',
-  lunch: 'Lunch',
-}
 
 /** What a Whiteboard Read refuses with. Its own union, the way weather's is its own. */
 export type Refusal =
@@ -130,9 +121,14 @@ export async function recordWhiteboardRead(
   const reader = whiteboardReader()
   if (reader === null) return { ok: false, because: 'whiteboard_reader_not_set' }
 
+  // The Organisation's own Shift Types, still open for new work — what a
+  // panel's feed columns are read against (#135, ADR 0023). A column naming
+  // none of them is could-not-place, never a type invented to hold it.
+  const types = liveShiftTypes(await shiftTypesIn(db))
+
   let reading: WhiteboardReading
   try {
-    reading = await reader(input)
+    reading = await reader(input, types)
   } catch (error: unknown) {
     if (!(error instanceof ReadingFailed)) throw error
     return { ok: false, because: 'whiteboard_unreadable' }
@@ -140,7 +136,7 @@ export async function recordWhiteboardRead(
 
   return {
     ok: true,
-    value: await write(db, orgId, actor.volunteerId, input.panel, reading, today),
+    value: await write(db, orgId, actor.volunteerId, input.panel, reading, today, types),
   }
 }
 
@@ -160,6 +156,7 @@ async function write(
   panel: WhiteboardPanel,
   reading: WhiteboardReading,
   today: DayString,
+  types: readonly ShiftTypeName[],
 ): Promise<WhiteboardReport> {
   const sheet: Sheet = {
     created: [],
@@ -176,7 +173,7 @@ async function write(
   // rather than the horse it was written beside (ADR 0023).
   const parsedHorses = mayWrite('horse')
     ? parseEach(named(reading.horses, sheet), readHorse, 'horse', sheet).map((horse) =>
-        withParsedLines(horse, sheet),
+        withParsedLines(horse, sheet, types),
       )
     : []
 
@@ -376,7 +373,8 @@ async function writeSpaces(
 }
 
 type ParsedLine = ReturnType<typeof readLine.parse>
-type ParsedFeeding = { shiftType: ShiftType; lines: ParsedLine[] }
+/** A feeding whose column was found among the Organisation's own types, by id and by name. */
+type ParsedFeeding = { shiftType: string; label: string; lines: ParsedLine[] }
 type ParsedHorse = Omit<ReturnType<typeof readHorse.parse>, 'feedings'> & {
   feedings: ParsedFeeding[]
 }
@@ -388,20 +386,40 @@ type ParsedHorse = Omit<ReturnType<typeof readHorse.parse>, 'feedings'> & {
  * assignments and its other lines all still land. `readHorse` leaves the lines
  * `unknown` precisely so that this can be the granularity.
  */
-function withParsedLines(horse: ReturnType<typeof readHorse.parse>, sheet: Sheet): ParsedHorse {
+function withParsedLines(
+  horse: ReturnType<typeof readHorse.parse>,
+  sheet: Sheet,
+  types: readonly ShiftTypeName[],
+): ParsedHorse {
   return {
     ...horse,
-    feedings: horse.feedings.map((feeding) => ({
-      shiftType: feeding.shiftType,
-      lines: feeding.lines.flatMap((line) => {
-        const parsed = readLine.safeParse(line)
-        if (parsed.success) return [parsed.data]
+    feedings: horse.feedings.flatMap((feeding) => {
+      // The model is handed the ids and the names; a board says `AM`, so the
+      // name is matched as loosely as a Product's is.
+      const type =
+        types.find((one) => one.id === feeding.shiftType) ??
+        types.find((one) => sameName(one.name) === sameName(feeding.shiftType))
+      if (type === undefined) {
         sheet.couldNotPlace.push(
-          `A line on ${horse.name}'s ${SHIFT_TYPE_LABEL[feeding.shiftType]} did not parse: ${brief(line)}`,
+          `${horse.name}'s “${feeding.shiftType}” column names no Shift Type this organisation has.`,
         )
         return []
-      }),
-    })),
+      }
+      return [
+        {
+          shiftType: type.id,
+          label: type.name,
+          lines: feeding.lines.flatMap((line) => {
+            const parsed = readLine.safeParse(line)
+            if (parsed.success) return [parsed.data]
+            sheet.couldNotPlace.push(
+              `A line on ${horse.name}'s ${type.name} did not parse: ${brief(line)}`,
+            )
+            return []
+          }),
+        },
+      ]
+    }),
   }
 }
 
@@ -566,6 +584,7 @@ async function writeFeedSchedules(
   // ordering, so one column's lines would silently vanish while the report
   // claimed both had landed.
   const byShiftType = new Map<ParsedFeeding['shiftType'], ParsedLine[]>()
+  const labels = new Map(horse.feedings.map((feeding) => [feeding.shiftType, feeding.label]))
   for (const feeding of horse.feedings) {
     byShiftType.set(feeding.shiftType, [
       ...(byShiftType.get(feeding.shiftType) ?? []),
@@ -574,12 +593,13 @@ async function writeFeedSchedules(
   }
 
   for (const [shiftType, read] of byShiftType) {
+    const label = labels.get(shiftType) ?? shiftType
     const lines: { productId: string; amount: string; route: ParsedLine['route'] }[] = []
     for (const line of read) {
       const productId = productIds.get(sameName(line.productName))
       if (productId === undefined) {
         sheet.couldNotPlace.push(
-          `${horseName}'s ${SHIFT_TYPE_LABEL[shiftType]} line “${line.productName}” has no Product.`,
+          `${horseName}'s ${label} line “${line.productName}” has no Product.`,
         )
         continue
       }
@@ -589,9 +609,7 @@ async function writeFeedSchedules(
       // it; only the schedule line is dropped (ADR 0023).
       const amount = line.amount.trim()
       if (amount === '') {
-        sheet.blank.push(
-          `${horseName}'s ${SHIFT_TYPE_LABEL[shiftType]} cell says “${line.productName}” with no amount.`,
-        )
+        sheet.blank.push(`${horseName}'s ${label} cell says “${line.productName}” with no amount.`)
         continue
       }
       // Otherwise free text, so `2 cups Senior` and the board's own `2 wells`
@@ -612,14 +630,14 @@ async function writeFeedSchedules(
       // Product is a worse record than the one already there (#64).
       sheet.couldNotPlace.push(
         published.because === 'product_retired'
-          ? `${horseName}'s ${SHIFT_TYPE_LABEL[shiftType]} feed schedule names a Retired Product and was not published.`
-          : `${horseName}'s ${SHIFT_TYPE_LABEL[shiftType]} feed schedule could not be published.`,
+          ? `${horseName}'s ${label} feed schedule names a Retired Product and was not published.`
+          : `${horseName}'s ${label} feed schedule could not be published.`,
       )
       continue
     }
     sheet.created.push({
       record: 'feed_schedule',
-      name: `${horseName} — ${SHIFT_TYPE_LABEL[shiftType]}`,
+      name: `${horseName} — ${label}`,
       id: published.value.id,
     })
   }

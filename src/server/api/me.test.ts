@@ -50,6 +50,7 @@ import { anonymousContext } from '../request-context'
 import { api, buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
 import { RESCUE_SHAPE } from '../../shared/settings'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -162,6 +163,7 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
       insert into orgs (id, name, time_zone)
       values (${HILL_BARN}, 'Hill Barn Horse Rescue', 'America/New_York')
     `
+    await seedRescueShiftTypes(owner, HILL_BARN)
   })
 
   beforeEach(() => {
@@ -221,7 +223,10 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
     await owner`delete from volunteer_accounts where org_id = ${HILL_BARN}`
     await owner`delete from volunteer_roles where org_id = ${HILL_BARN}`
     await owner`delete from volunteers where org_id = ${HILL_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${HILL_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${HILL_BARN}`
+      await owner`delete from orgs where id = ${HILL_BARN}`
+    }
   }
 
   async function seedVolunteer(

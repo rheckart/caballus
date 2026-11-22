@@ -73,7 +73,7 @@ import { refusalText } from '../shared/refusals'
 import { staffingFact } from '../shared/staffing'
 import { dayString, daysBetween } from '../shared/time'
 import type { Answers, contract } from '../shared/api-contract'
-import { SHIFT_TYPE_LABEL } from '../shared/shifts'
+import { shiftTypeLabel, type ShiftTypeName } from '../shared/shifts'
 
 /**
  * Whether the request carried a session cookie — presence, never validity.
@@ -146,7 +146,15 @@ const ROW =
  * renders *mine* from, so this card and the Shifts screen cannot disagree about
  * whether Thursday is theirs.
  */
-function NextShiftCard({ shift, today }: { shift: NextShift; today: string }) {
+function NextShiftCard({
+  shift,
+  today,
+  types,
+}: {
+  shift: NextShift
+  today: string
+  types: readonly ShiftTypeName[]
+}) {
   const started = shift.state === 'in_progress'
 
   return (
@@ -163,7 +171,7 @@ function NextShiftCard({ shift, today }: { shift: NextShift; today: string }) {
         )}
       </p>
       <h2 className="m-0 text-[28px] font-bold leading-tight tracking-tight text-on-dark">
-        {SHIFT_TYPE_LABEL[shift.shiftType]} at {shift.startTime}
+        {shiftTypeLabel(types, shift.shiftType)} at {shift.startTime}
       </h2>
       {shift.purpose !== null && (
         <p className="m-0 mt-1 text-sm text-on-dark-muted">{shift.purpose}</p>
@@ -189,7 +197,15 @@ function NextShiftCard({ shift, today }: { shift: NextShift; today: string }) {
  * already dropped the ones a Cover from them would be refused on, and the ones
  * too far out to be worth shouting about (ADR 0011).
  */
-function NeedsCover({ shifts, today }: { shifts: readonly CoverableShift[]; today: string }) {
+function NeedsCover({
+  shifts,
+  today,
+  types,
+}: {
+  shifts: readonly CoverableShift[]
+  today: string
+  types: readonly ShiftTypeName[]
+}) {
   return (
     <section>
       <h2 className={SECTION_HEADING}>Shifts needing cover</h2>
@@ -199,7 +215,7 @@ function NeedsCover({ shifts, today }: { shifts: readonly CoverableShift[]; toda
             <li key={shift.id} className={ROW}>
               <span>
                 <Link to="/shifts">
-                  {when(today, shift.day)} — {SHIFT_TYPE_LABEL[shift.shiftType]} at{' '}
+                  {when(today, shift.day)} — {shiftTypeLabel(types, shift.shiftType)} at{' '}
                   {shift.startTime}
                 </Link>{' '}
                 <strong>
@@ -383,7 +399,9 @@ function Home() {
             </p>
           )}
 
-          {page.nextShift !== null && <NextShiftCard shift={page.nextShift} today={page.today} />}
+          {page.nextShift !== null && (
+            <NextShiftCard shift={page.nextShift} today={page.today} types={page.shiftTypes} />
+          )}
 
           {page.announcements.length > 0 && (
             <section>
@@ -456,7 +474,9 @@ function Home() {
             </section>
           )}
 
-          {page.cover.length > 0 && <NeedsCover shifts={page.cover} today={page.today} />}
+          {page.cover.length > 0 && (
+            <NeedsCover shifts={page.cover} today={page.today} types={page.shiftTypes} />
+          )}
 
           {page.escalations.length > 0 && <MyEscalations escalations={page.escalations} />}
 

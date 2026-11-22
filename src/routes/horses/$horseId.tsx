@@ -37,7 +37,7 @@ import { refusalText } from '../../shared/refusals'
 import { TIMELINE_KIND_LABEL } from '../../shared/timeline'
 import type { Answers, contract } from '../../shared/api-contract'
 import { dayString } from '../../shared/time'
-import { SHIFT_TYPE_LABEL } from '../../shared/shifts'
+import { shiftTypeLabel, shiftTypeOrder, type ShiftTypeName } from '../../shared/shifts'
 
 export const Route = createFileRoute('/horses/$horseId')({
   component: HorseProfile,
@@ -207,32 +207,38 @@ function HorseProfile() {
       {horse.feedSchedules.length === 0 ? (
         <p className="text-sm text-muted-foreground">No feed schedule recorded.</p>
       ) : (
-        horse.feedSchedules.map((schedule) => (
-          <section
-            key={schedule.shiftType}
-            className="mb-2 rounded-md border border-border px-4 py-3"
-          >
-            <h3 className="m-0 mb-1 flex flex-wrap items-center gap-2 text-base font-semibold text-foreground">
-              {SHIFT_TYPE_LABEL[schedule.shiftType]}
-              {schedule.isNew && (
-                <Badge variant="purple" role="status">
-                  New
-                </Badge>
+        [...horse.feedSchedules]
+          .sort(
+            (left, right) =>
+              shiftTypeOrder(horse.shiftTypes)(left.shiftType) -
+              shiftTypeOrder(horse.shiftTypes)(right.shiftType),
+          )
+          .map((schedule) => (
+            <section
+              key={schedule.shiftType}
+              className="mb-2 rounded-md border border-border px-4 py-3"
+            >
+              <h3 className="m-0 mb-1 flex flex-wrap items-center gap-2 text-base font-semibold text-foreground">
+                {shiftTypeLabel(horse.shiftTypes, schedule.shiftType)}
+                {schedule.isNew && (
+                  <Badge variant="purple" role="status">
+                    New
+                  </Badge>
+                )}
+              </h3>
+              {schedule.lines.length === 0 ? (
+                <p className="m-0 text-sm text-muted-foreground">No feeding.</p>
+              ) : (
+                <ul className="m-0 list-disc pl-5">
+                  {schedule.lines.map((line) => (
+                    <li key={line.productId} className="mb-1">
+                      {line.amount} of {line.productName} — {ROUTE_LABEL[line.route]}
+                    </li>
+                  ))}
+                </ul>
               )}
-            </h3>
-            {schedule.lines.length === 0 ? (
-              <p className="m-0 text-sm text-muted-foreground">No feeding.</p>
-            ) : (
-              <ul className="m-0 list-disc pl-5">
-                {schedule.lines.map((line) => (
-                  <li key={line.productId} className="mb-1">
-                    {line.amount} of {line.productName} — {ROUTE_LABEL[line.route]}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        ))
+            </section>
+          ))
       )}
 
       <h2>Weight</h2>
@@ -294,7 +300,7 @@ function HorseProfile() {
         </>
       )}
 
-      <Timeline entries={horse.timeline} />
+      <Timeline entries={horse.timeline} types={horse.shiftTypes} />
 
       <RecordMeasurement onRecord={recordMeasurement} />
     </main>
@@ -313,7 +319,13 @@ function HorseProfile() {
  * Timeline is a real horse — an intake from Tuesday — and *nothing recorded
  * yet* is a different sentence from a section that failed to load.
  */
-function Timeline({ entries }: { entries: Horse['timeline'] }) {
+function Timeline({
+  entries,
+  types,
+}: {
+  entries: Horse['timeline']
+  types: readonly ShiftTypeName[]
+}) {
   return (
     <>
       <h2>Timeline</h2>
@@ -338,7 +350,7 @@ function Timeline({ entries }: { entries: Horse['timeline'] }) {
                     </span>
                   )}
                 </p>
-                <TimelineBody entry={entry} />
+                <TimelineBody entry={entry} types={types} />
               </li>
             ))}
           </ul>
@@ -349,7 +361,13 @@ function Timeline({ entries }: { entries: Horse['timeline'] }) {
 }
 
 /** What one entry says, which is a different sentence for each of the five kinds. */
-function TimelineBody({ entry }: { entry: Horse['timeline'][number] }) {
+function TimelineBody({
+  entry,
+  types,
+}: {
+  entry: Horse['timeline'][number]
+  types: readonly ShiftTypeName[]
+}) {
   switch (entry.kind) {
     case 'observation':
       return (
@@ -412,7 +430,7 @@ function TimelineBody({ entry }: { entry: Horse['timeline'][number] }) {
     case 'feed_schedule':
       return (
         <p className="m-0">
-          {SHIFT_TYPE_LABEL[entry.shiftType]} feeding changed, from {entry.validFrom}
+          {shiftTypeLabel(types, entry.shiftType)} feeding changed, from {entry.validFrom}
         </p>
       )
   }

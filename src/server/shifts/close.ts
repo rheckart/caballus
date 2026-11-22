@@ -97,13 +97,16 @@ export async function closeShift(
   const blockers = closeBlockers({ unsentCount: 0, ...counts }, await settingsHere(db))
   if (blockers.length > 0) return refused('close_blocked')
 
-  await recordUnmetPrep(
-    db,
-    orgId,
-    { ...shift, day: dayString(shift.day) },
-    actorVolunteerId,
-    timeZone,
-  )
+  // A Pop-up names no Shift Type, so nothing was ever Prep owed to it (#135).
+  if (shift.shiftType !== null) {
+    await recordUnmetPrep(
+      db,
+      orgId,
+      { id: shift.id, day: dayString(shift.day), shiftType: shift.shiftType },
+      actorVolunteerId,
+      timeZone,
+    )
+  }
 
   const at = now()
   await db

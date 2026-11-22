@@ -139,6 +139,13 @@ export const DESTINATIONS = [
     feature: null,
     scopes: ['roster'],
   },
+  {
+    to: '/admin/shift-types',
+    label: 'Shift types',
+    group: 'admin',
+    feature: null,
+    scopes: ['roster'],
+  },
   { to: '/admin/tasks', label: 'Tasks', group: 'admin', feature: null, scopes: ['horse_care'] },
   {
     to: '/admin/thresholds',

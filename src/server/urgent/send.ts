@@ -49,7 +49,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { announcements, shifts, volunteers } from '../../db/schema'
 import { announcementText, isReachable, shortText } from '../../shared/urgent'
-import { SHIFT_TYPE_LABEL, isAnyShiftType } from '../../shared/shifts'
+import { shiftTypeLabel } from '../../shared/shifts'
 import type { DayString } from '../../shared/time'
 import { log } from '../observability'
 import { originOf, rescueOfOrg } from '../rescues'
@@ -62,6 +62,7 @@ import { sendText, smsIsConfigured, wasUnsubscribed, TextNotSentError } from '..
 import { now } from '../../shared/time'
 import { timestampOf } from '../time'
 import { recorded, refused, type Recorded } from './outcome'
+import { shiftTypesIn } from '../shifts/types'
 
 export { type Recorded, type Refusal } from './outcome'
 
@@ -157,10 +158,11 @@ export async function sendShortText(
   // same Shift is a second thing worth saying.
   if (shift.sentAt !== null && shift.sentAt >= declaredAt) return refused('already_sent')
 
-  const [people, schedule, settings] = await Promise.all([
+  const [people, schedule, settings, types] = await Promise.all([
     peopleList(db, about.today, true),
     shiftList(db, about.today, about.timeZone),
     settingsHere(db),
+    shiftTypesIn(db),
   ])
   const byId = new Map(people.map((person) => [person.id, person]))
   const listed = schedule.find((one) => one.id === about.shiftId)
@@ -175,9 +177,9 @@ export async function sendShortText(
 
   const message = shortText(
     {
-      shiftType: isAnyShiftType(shift.shiftType)
-        ? SHIFT_TYPE_LABEL[shift.shiftType]
-        : shift.shiftType,
+      // The Organisation's own name for it, read at the moment of sending, so
+      // a text never carries a name the type no longer has (#135).
+      shiftType: shiftTypeLabel(types, shift.shiftType),
       day: shift.day,
       // `HH:MM` — the column carries seconds and nobody says them out loud.
       startTime: shift.startTime.slice(0, 5),

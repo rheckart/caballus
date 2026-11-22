@@ -23,6 +23,7 @@ import type { DomainScope } from '../../shared/domain-scopes'
 import { anonymousContext } from '../request-context'
 import { buildApi } from './app'
 import { servingRescue, servingRescues, TEST_HOST } from '../../test/rescue'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -103,6 +104,7 @@ describe.skipIf(!reachable)('the Board, through the API', () => {
       insert into orgs (id, name, time_zone)
       values (${FIELD_BARN}, 'Field Barn Horse Rescue', 'America/New_York')
     `
+    await seedRescueShiftTypes(owner, FIELD_BARN)
   })
 
   beforeEach(() => {
@@ -135,7 +137,10 @@ describe.skipIf(!reachable)('the Board, through the API', () => {
     await owner`delete from spaces where org_id = ${FIELD_BARN}`
     await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
     await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${FIELD_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
+      await owner`delete from orgs where id = ${FIELD_BARN}`
+    }
   }
 
   async function seedVolunteer(name: string, email: string): Promise<string> {
@@ -243,6 +248,7 @@ describe.skipIf(!reachable)('the Board, through the API', () => {
         values (${OTHER_BARN}, 'Other Barn Horse Rescue', 'America/Chicago')
         on conflict do nothing
       `
+      await seedRescueShiftTypes(owner, OTHER_BARN)
       servingRescues(
         { [TEST_HOST]: FIELD_BARN, 'other-barn.invalid': OTHER_BARN },
         { [TEST_HOST]: { boardToken: TOKEN }, 'other-barn.invalid': { boardToken: OTHER_TOKEN } },
@@ -262,6 +268,7 @@ describe.skipIf(!reachable)('the Board, through the API', () => {
         expect((await at('other-barn.invalid', TOKEN)).status).toBe(401)
         expect((await at(TEST_HOST, OTHER_TOKEN)).status).toBe(401)
       } finally {
+        await owner`delete from shift_types where org_id = ${OTHER_BARN}`
         await owner`delete from orgs where id = ${OTHER_BARN}`
       }
     })

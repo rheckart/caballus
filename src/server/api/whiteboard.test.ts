@@ -24,6 +24,7 @@ import { anonymousContext } from '../request-context'
 import { setWhiteboardReader, type WhiteboardReading } from '../whiteboard-read/model'
 import { buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -121,6 +122,7 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
       insert into orgs (id, name, time_zone)
       values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
     `
+    await seedRescueShiftTypes(owner, FIELD_BARN)
   })
 
   afterEach(async () => {
@@ -147,7 +149,10 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
     await owner`delete from standing_rules where org_id = ${FIELD_BARN}`
     await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
     await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${FIELD_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
+      await owner`delete from orgs where id = ${FIELD_BARN}`
+    }
   }
 
   /** Two horses, their Spaces, their feed cells — one panel of a real board. */
@@ -395,15 +400,16 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
           nothingRead({
             horses: [
               ...GRID.horses,
-              // A Shift Type nothing in this build knows: one horse lost
-              // rather than the panel (ADR 0023).
+              // A row that does not parse — a halter colour longer than any
+              // the contract takes: one horse lost rather than the panel
+              // (ADR 0023).
               {
                 name: 'Apollo',
-                halterColour: null,
+                halterColour: 'blue'.repeat(40),
                 blanketSize: null,
                 height: null,
                 spaces: [],
-                feedings: [{ shiftType: 'supper', lines: [] }],
+                feedings: [],
               },
             ],
           }),
@@ -420,6 +426,39 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
       ).toEqual(['Blue', 'Dawson'])
       expect(report.couldNotPlace).toHaveLength(1)
       expect(report.couldNotPlace[0]).toContain('Apollo')
+    })
+
+    it('places a feed column only under a Shift Type this organisation has (#135)', async () => {
+      const offered: string[][] = []
+      setWhiteboardReader((_photograph, shiftTypes) => {
+        offered.push(shiftTypes.map((type) => type.id))
+        return Promise.resolve(
+          nothingRead({
+            horses: [
+              {
+                name: 'Apollo',
+                halterColour: null,
+                blanketSize: null,
+                height: null,
+                spaces: [],
+                feedings: [{ shiftType: 'supper', lines: [] }],
+              },
+            ],
+          }),
+        )
+      })
+      const api = await holder(['horse_care', 'roster'])
+
+      const report = (await shoot(api, 'grid')).report()
+
+      // The model is told this Organisation's own types, in its own order.
+      expect(offered).toEqual([['feed_am', 'lunch', 'feed_pm']])
+      // The horse lands; the column naming no type is could-not-place, never
+      // a type invented to hold it (ADR 0023).
+      expect(report.created.map((entry) => entry.name)).toEqual(['Apollo'])
+      expect(report.couldNotPlace).toEqual([
+        "Apollo's “supper” column names no Shift Type this organisation has.",
+      ])
     })
 
     it('publishes one Feed Schedule per Shift Type, however many cells the board split it across', async () => {

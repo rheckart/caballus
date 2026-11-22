@@ -38,6 +38,7 @@ import { orgs } from '../../db/schema'
 import { isTimeZone } from '../time'
 import type { Coordinates } from '../weather/providers'
 import { applyShape } from '../organisation/settings'
+import { seedRescueShiftTypes } from '../shifts/types'
 import { SHAPES, type Shape } from '../../shared/settings'
 import { ROLE_NAMES } from '../../shared/roles'
 import { createVolunteer, grantRole, recordFoundingRelease, volunteerByEmail } from './volunteers'
@@ -95,7 +96,15 @@ export async function bootstrap(details: {
       .returning({ id: orgs.id }),
   )
   const organisationCreated = inserted.length > 0
-  if (organisationCreated) await applyShape(details.orgId, SHAPES[details.shape ?? 'rescue'])
+  if (organisationCreated) {
+    await applyShape(details.orgId, SHAPES[details.shape ?? 'rescue'])
+    // A rescue starts with the barn's three Shift Types; a farm with none, and
+    // names its own _Job_ on the desk (#135). Written here, once, rather than
+    // by a trigger or a default, so no Organisation inherits another's words.
+    if ((details.shape ?? 'rescue') === 'rescue') {
+      await forOrg(details.orgId).run((db) => seedRescueShiftTypes(db, details.orgId))
+    }
+  }
   if (details.barn !== undefined) await placeBarn(details.orgId, details.barn)
 
   const existing = await volunteerByEmail(details.orgId, details.email)

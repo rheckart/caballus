@@ -8,6 +8,26 @@
 import { vi } from 'vitest'
 
 import { API_BASE } from '../shared/api-client'
+import { RESCUE_TYPES } from './shift-types'
+
+/**
+ * The reads that carry the Organisation's own Shift Types (#135). A stub of
+ * one that does not say which types the Organisation has stands for a rescue
+ * with today's three — the same default `RESCUE_SHAPE` is for its Settings —
+ * so a test about something else need not restate them, and a test about the
+ * types themselves says so by passing its own.
+ */
+const READS_NAMING_TYPES =
+  /^\/(shifts|shifts\/[^/]+|home|history\/[^/]+\/[^/]+|board|horses\/[^/]+|shift-patterns|tasks|shift-types)$/
+
+function withShiftTypes(path: string, init: RequestInit, body: unknown): unknown {
+  const read = init.method === undefined || init.method === 'GET'
+  if (!read || !READS_NAMING_TYPES.test(path)) return body
+  if (typeof body !== 'object' || body === null || Array.isArray(body) || 'shiftTypes' in body) {
+    return body
+  }
+  return { ...body, shiftTypes: RESCUE_TYPES }
+}
 
 type Handler = unknown | ((init: RequestInit) => unknown)
 
@@ -66,7 +86,7 @@ export function stubApi(handlers: Readonly<Record<string, Handler>>): void {
       const body = typeof handler === 'function' ? handler(init) : handler
       if (body instanceof Response) return Promise.resolve(body)
       return Promise.resolve(
-        new Response(JSON.stringify(body), {
+        new Response(JSON.stringify(withShiftTypes(path, init, body)), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         }),

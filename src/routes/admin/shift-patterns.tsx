@@ -71,12 +71,14 @@ import { client } from '../../shared/api-client'
 import { refusalText } from '../../shared/refusals'
 import {
   ASSIGNABLE_POSITIONS,
-  SHIFT_TYPE_LABEL,
+  liveShiftTypes,
+  shiftTypeLabel,
+  type ShiftTypeName,
+  WEEKDAY_LABEL,
   WEEKDAYS,
   type AssignablePosition,
   type Weekday,
 } from '../../shared/shifts'
-import { SHIFT_TYPES, type ShiftType } from '../../shared/feed-schedule'
 import type { RosterGap } from '../../shared/rostering'
 import { staffingFacts } from '../../shared/staffing'
 import type { Answers, contract } from '../../shared/api-contract'
@@ -90,16 +92,6 @@ type Pattern = PatternList['patterns'][number]
 type ScheduleList = Answers<typeof contract, '/shifts'>
 type Shift = ScheduleList['shifts'][number]
 type People = Answers<typeof contract, '/volunteers'>
-
-const WEEKDAY_LABEL: Record<Weekday, string> = {
-  monday: 'Monday',
-  tuesday: 'Tuesday',
-  wednesday: 'Wednesday',
-  thursday: 'Thursday',
-  friday: 'Friday',
-  saturday: 'Saturday',
-  sunday: 'Sunday',
-}
 
 const POSITION_LABEL: Record<AssignablePosition | 'acting_lead', string> = {
   lead: 'Lead',
@@ -116,18 +108,28 @@ const GAP_LABEL: Record<RosterGap, string> = {
 }
 
 /**
- * What each Shift Type generally starts at and wants.
- *
- * The rescue runs one AM, one Lunch and one PM every day and only these two
- * numbers vary, so the composer opens on the barn's own week rather than on a
- * blank form. Presentation and never a rule: nothing on the server reads this,
- * every field is overwritable, and a Saturday that starts later is refined on
- * that Pattern afterwards.
+ * What a Shift Type generally starts at and wants: whatever its live Patterns
+ * most often say, so the composer opens on the Organisation's own week rather
+ * than on a blank form — and for a type with no Pattern yet, a plain morning
+ * for one person (#135). These were three numbers written for one barn; each
+ * Organisation now names its own types, so the numbers are read off its own
+ * Patterns instead. Presentation and never a rule: nothing on the server reads
+ * this, and every field is overwritable.
  */
-const GENERIC_PATTERN: Record<ShiftType, { startTime: string; targetHeadcount: number }> = {
-  feed_am: { startTime: '06:30', targetHeadcount: 3 },
-  feed_pm: { startTime: '17:00', targetHeadcount: 3 },
-  lunch: { startTime: '12:00', targetHeadcount: 1 },
+function genericPattern(
+  patterns: readonly Pattern[],
+  shiftType: string,
+): { startTime: string; targetHeadcount: number } {
+  const live = patterns.filter((pattern) => !pattern.retired && pattern.shiftType === shiftType)
+  const commonest = <T,>(values: readonly T[]): T | undefined => {
+    const counts = new Map<T, number>()
+    for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1)
+    return [...counts].sort((left, right) => right[1] - left[1])[0]?.[0]
+  }
+  return {
+    startTime: commonest(live.map((pattern) => pattern.startTime)) ?? '07:00',
+    targetHeadcount: commonest(live.map((pattern) => pattern.targetHeadcount)) ?? 1,
+  }
 }
 
 /** *Monday*, *Monday and Tuesday*, *Monday, Tuesday and Wednesday*. */
@@ -319,7 +321,7 @@ function ShiftPatterns() {
                     {shift.day}
                   </th>
                   <TableCell>
-                    {SHIFT_TYPE_LABEL[shift.shiftType]}
+                    {shiftTypeLabel(schedule.shiftTypes, shift.shiftType)}
                     {shift.staffingMode === 'sign_up' && <em> — open to sign-up</em>}
                     {shift.purpose !== null && <span> — {shift.purpose}</span>}
                   </TableCell>
@@ -344,14 +346,14 @@ function ShiftPatterns() {
                       }}
                     >
                       <Input
-                        aria-label={`Starts, ${SHIFT_TYPE_LABEL[shift.shiftType]} on ${shift.day}`}
+                        aria-label={`Starts, ${shiftTypeLabel(schedule.shiftTypes, shift.shiftType)} on ${shift.day}`}
                         name="startTime"
                         type="time"
                         required
                         defaultValue={shift.startTime}
                       />
                       <Input
-                        aria-label={`People wanted, ${SHIFT_TYPE_LABEL[shift.shiftType]} on ${shift.day}`}
+                        aria-label={`People wanted, ${shiftTypeLabel(schedule.shiftTypes, shift.shiftType)} on ${shift.day}`}
                         name="targetHeadcount"
                         type="number"
                         inputMode="numeric"
@@ -498,13 +500,19 @@ function ShiftPatterns() {
           <PatternCard
             key={pattern.id}
             pattern={pattern}
+            types={patterns.shiftTypes}
             people={people}
             usesLeads={usesLeads}
             act={act}
           />
         ))}
 
-        <AddPatterns act={act} busy={busy} />
+        <AddPatterns
+          act={act}
+          busy={busy}
+          types={patterns.shiftTypes}
+          patterns={patterns.patterns}
+        />
       </section>
     </main>
   )
@@ -527,25 +535,32 @@ function ShiftPatterns() {
 function AddPatterns({
   act,
   busy,
+  types,
+  patterns,
 }: {
   act: (work: () => Promise<unknown>, saying?: (answer: unknown) => string) => Promise<boolean>
   busy: boolean
+  /** The Organisation's own Shift Types, in its order (#135). */
+  types: readonly ShiftTypeName[]
+  patterns: readonly Pattern[]
 }) {
-  const [shiftType, setShiftType] = useState<ShiftType>('feed_am')
+  const offered = liveShiftTypes(types)
+  const first = offered[0]?.id ?? ''
+  const [shiftType, setShiftType] = useState<string>(first)
   const [weekdays, setWeekdays] = useState<readonly Weekday[]>([])
-  const [startTime, setStartTime] = useState(GENERIC_PATTERN.feed_am.startTime)
+  const [startTime, setStartTime] = useState(genericPattern(patterns, first).startTime)
   const [targetHeadcount, setTargetHeadcount] = useState(
-    String(GENERIC_PATTERN.feed_am.targetHeadcount),
+    String(genericPattern(patterns, first).targetHeadcount),
   )
 
-  const chose = (chosen: ShiftType) => {
+  const chose = (chosen: string) => {
     setShiftType(chosen)
     // The generic times the rescue actually runs, so picking Lunch does not
     // mean retyping 12:00 and 1 every time. Overwritable, and overwriting is
     // the point — what varies between a weekday and a Saturday is exactly
     // this, and a Pattern's own *Change it* form is where that is refined.
-    setStartTime(GENERIC_PATTERN[chosen].startTime)
-    setTargetHeadcount(String(GENERIC_PATTERN[chosen].targetHeadcount))
+    setStartTime(genericPattern(patterns, chosen).startTime)
+    setTargetHeadcount(String(genericPattern(patterns, chosen).targetHeadcount))
   }
 
   return (
@@ -578,7 +593,7 @@ function AddPatterns({
             if (skipped.length === 0) return added
             return `${added} ${listed(skipped.map((weekday) => WEEKDAY_LABEL[weekday]))} already ${
               skipped.length === 1 ? 'has' : 'have'
-            } a ${SHIFT_TYPE_LABEL[shiftType]} Pattern.`
+            } a ${shiftTypeLabel(types, shiftType)} Pattern.`
           },
         )
       }}
@@ -592,7 +607,7 @@ function AddPatterns({
         name="shiftType"
         value={shiftType}
         onChange={chose}
-        options={SHIFT_TYPES.map((type) => ({ value: type, label: SHIFT_TYPE_LABEL[type] }))}
+        options={offered.map((type) => ({ value: type.id, label: type.name }))}
       />
       <fieldset className="mt-3 min-w-0 border-0 p-0">
         <legend className="mb-1 block p-0 text-sm font-medium text-foreground">Days</legend>
@@ -681,11 +696,13 @@ function WhatIsMissing({ shift }: { shift: Shift }) {
 
 function PatternCard({
   pattern,
+  types,
   people,
   usesLeads,
   act,
 }: {
   pattern: Pattern
+  types: readonly ShiftTypeName[]
   people: People | null
   usesLeads: boolean
   act: (work: () => Promise<unknown>, saying?: (answer: unknown) => string) => Promise<boolean>
@@ -721,7 +738,7 @@ function PatternCard({
   return (
     <article className="mb-3 rounded-md border border-border bg-background p-4">
       <h3 className="mt-0">
-        {WEEKDAY_LABEL[pattern.weekday]} {SHIFT_TYPE_LABEL[pattern.shiftType]} at{' '}
+        {WEEKDAY_LABEL[pattern.weekday]} {shiftTypeLabel(types, pattern.shiftType)} at{' '}
         {pattern.startTime}
         {pattern.retired && <em> — retired</em>}
       </h3>

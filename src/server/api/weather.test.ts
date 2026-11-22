@@ -32,6 +32,7 @@ import { dayBounds, isoOf, today } from '../time'
 import { barnCoordinates } from '../weather/providers'
 import { buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -105,6 +106,7 @@ describe.skipIf(!reachable)('weather, through the API', () => {
       insert into orgs (id, name, time_zone)
       values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
     `
+    await seedRescueShiftTypes(owner, FIELD_BARN)
   })
 
   beforeEach(async () => {
@@ -138,7 +140,10 @@ describe.skipIf(!reachable)('weather, through the API', () => {
     await owner`delete from spaces where org_id = ${FIELD_BARN}`
     await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
     await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${FIELD_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
+      await owner`delete from orgs where id = ${FIELD_BARN}`
+    }
   }
 
   async function seedVolunteer(name: string, email: string): Promise<string> {
@@ -533,6 +538,7 @@ describe.skipIf(!reachable)('weather, through the API', () => {
         values (${OTHER_BARN}, 'Other Barn', ${TIME_ZONE}, 44.5, -123.25)
         on conflict (id) do update set barn_latitude = 44.5, barn_longitude = -123.25
       `
+      await seedRescueShiftTypes(owner, OTHER_BARN)
       try {
         expect(await forOrg(orgId()).run((db) => barnCoordinates(db))).toEqual({
           latitude: Number(LATITUDE),
@@ -554,6 +560,7 @@ describe.skipIf(!reachable)('weather, through the API', () => {
         expect(openMeteo).toContain(`latitude=${LATITUDE}`)
         expect(openMeteo).not.toContain('44.5')
       } finally {
+        await owner`delete from shift_types where org_id = ${OTHER_BARN}`
         await owner`delete from orgs where id = ${OTHER_BARN}`
       }
     })
@@ -709,11 +716,13 @@ describe.skipIf(!reachable)('weather, through the API', () => {
       // under it whenever the timing lined up.
       const elsewhere = '00000000-0000-0000-0000-0000000000f0'
       await owner`delete from threshold_versions where org_id = ${elsewhere}`
+      await owner`delete from shift_types where org_id = ${elsewhere}`
       await owner`delete from orgs where id = ${elsewhere}`
       await owner`
         insert into orgs (id, name, time_zone)
         values (${elsewhere}, 'Somebody Else', 'America/Chicago')
       `
+      await seedRescueShiftTypes(owner, elsewhere)
       await owner`
         insert into threshold_versions
           (id, org_id, horse_id, kind, stance, value_f, metric, provider, valid_from)
@@ -726,6 +735,7 @@ describe.skipIf(!reachable)('weather, through the API', () => {
       expect(listed.defaults.map((record) => record.value)).not.toContain(99)
 
       await owner`delete from threshold_versions where org_id = ${elsewhere}`
+      await owner`delete from shift_types where org_id = ${elsewhere}`
       await owner`delete from orgs where id = ${elsewhere}`
     })
   })

@@ -42,7 +42,7 @@ import { refusalText } from '../shared/refusals'
 import { closeBlockers, type CloseBlockerKind } from '../shared/shift-close'
 import { resolveTickStore } from '../shared/tick-store.browser'
 import { TickQueue, type TickDenial } from '../shared/tick-queue'
-import { SHIFT_TYPE_LABEL } from '../shared/shifts'
+import { shiftTypeLabel, type ShiftTypeName } from '../shared/shifts'
 
 export const Route = createFileRoute('/shifts/$shiftId')({
   component: ShiftChecklist,
@@ -373,6 +373,7 @@ function ItemLine({
   myVolunteerId,
   asksMedicationAuthority,
   onChanged,
+  types,
 }: {
   readonly item: Item
   readonly shiftId: string
@@ -381,6 +382,8 @@ function ItemLine({
   /** Whether this Organisation asks for the qualification at all (ADR 0031). */
   readonly asksMedicationAuthority: boolean
   readonly onChanged: () => void
+  /** The Organisation's own Shift Types, for the hint and the Prep target (#135). */
+  readonly types: readonly ShiftTypeName[]
 }) {
   const unsent = queue.isUnsent(item.id)
   // The server's own answer, never overridden by a local guess — `done` reads
@@ -426,7 +429,7 @@ function ItemLine({
           {item.assignedShiftType !== null && (
             <span className="text-muted-foreground">
               {' '}
-              — normally {SHIFT_TYPE_LABEL[item.assignedShiftType]}'s
+              — normally {shiftTypeLabel(types, item.assignedShiftType)}'s
             </span>
           )}
           {/* The unanswered question, said as one — never silently read as no work (ADR 0013). */}
@@ -439,7 +442,7 @@ function ItemLine({
           {item.prepForShiftType !== null && (
             <span className="text-muted-foreground">
               {' '}
-              — Prep owed to {SHIFT_TYPE_LABEL[item.prepForShiftType]}
+              — Prep owed to {shiftTypeLabel(types, item.prepForShiftType)}
             </span>
           )}
         </span>
@@ -523,14 +526,20 @@ function HorseAlerts({
 }
 
 /** Read-only: what this Shift is owed from an earlier one, never tickable from here (ADR 0013). */
-function PrepOwedLine({ item }: { readonly item: Item }) {
+function PrepOwedLine({
+  item,
+  types,
+}: {
+  readonly item: Item
+  readonly types: readonly ShiftTypeName[]
+}) {
   return (
     <li className="border-b border-border py-2 first:pt-0 last:border-b-0 last:pb-0">
       <strong>{KIND_LABEL[item.kind]}</strong> — {item.instructionText}
       {item.prepForShiftType !== null && (
         <span className="text-muted-foreground">
           {' '}
-          — Prep owed to {SHIFT_TYPE_LABEL[item.prepForShiftType]}
+          — Prep owed to {shiftTypeLabel(types, item.prepForShiftType)}
         </span>
       )}
       <span className="text-muted-foreground">
@@ -1025,7 +1034,7 @@ export function ShiftChecklist() {
     return (
       <main>
         <h1>
-          {SHIFT_TYPE_LABEL[checklist.shiftType]} — {checklist.day}
+          {shiftTypeLabel(checklist.shiftTypes, checklist.shiftType)} — {checklist.day}
         </h1>
         {/* Before the checklist is fixed, too: a farrier coming at seven is
             known the evening before, when nothing has materialized yet. */}
@@ -1047,7 +1056,7 @@ export function ShiftChecklist() {
   return (
     <main>
       <h1>
-        {SHIFT_TYPE_LABEL[checklist.shiftType]} — {checklist.day}
+        {shiftTypeLabel(checklist.shiftTypes, checklist.shiftType)} — {checklist.day}
       </h1>
       <p className="mb-4">
         <Link to="/shifts">Back to my shifts</Link>
@@ -1091,7 +1100,7 @@ export function ShiftChecklist() {
           <h2 className="m-0 mb-3">Prep owed to this Shift</h2>
           <ul className="m-0 list-none p-0">
             {checklist.prepOwed.map((item) => (
-              <PrepOwedLine key={item.id} item={item} />
+              <PrepOwedLine key={item.id} item={item} types={checklist.shiftTypes} />
             ))}
           </ul>
         </section>
@@ -1111,6 +1120,7 @@ export function ShiftChecklist() {
               <ul className="m-0 list-none p-0">
                 {card.items.map((item) => (
                   <ItemLine
+                    types={checklist.shiftTypes}
                     key={item.id}
                     item={item}
                     shiftId={shiftId}
@@ -1130,6 +1140,7 @@ export function ShiftChecklist() {
               <ul className="m-0 list-none p-0">
                 {card.items.map((item) => (
                   <ItemLine
+                    types={checklist.shiftTypes}
                     key={item.id}
                     item={item}
                     shiftId={shiftId}
@@ -1149,6 +1160,7 @@ export function ShiftChecklist() {
               <ul className="m-0 list-none p-0">
                 {arranged.rescue.map((item) => (
                   <ItemLine
+                    types={checklist.shiftTypes}
                     key={item.id}
                     item={item}
                     shiftId={shiftId}

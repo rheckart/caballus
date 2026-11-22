@@ -39,6 +39,8 @@ import { log } from '../observability'
 import { peopleList } from '../roster/people'
 import { addDays } from '../time'
 import { shiftList, type ShiftRecord } from './list'
+import { shiftTypesIn } from './types'
+import { shiftTypeLabel, type ShiftTypeName } from '../../shared/shifts'
 
 /** How far ahead the digest looks: tomorrow, and the day after (ADR 0011). */
 export const DIGEST_DAYS = 2
@@ -66,12 +68,13 @@ export async function sendStaffingDigest(
   clock: { readonly today: DayString; readonly timeZone: string; readonly organisation: string },
 ): Promise<DigestSent> {
   const { today, timeZone } = clock
-  const [schedule, people] = await Promise.all([
+  const [schedule, people, types] = await Promise.all([
     shiftList(db, today, timeZone),
     // `seesRoster: true`: this read is *addressing* the holders of `roster`, so
     // it needs the email addresses that read is behind. Nothing from it reaches
     // a screen.
     peopleList(db, today, true),
+    shiftTypesIn(db),
   ])
 
   const from = addDays(today, 1, timeZone)
@@ -86,7 +89,7 @@ export async function sendStaffingDigest(
 
   const message = {
     subject: `${clock.organisation}: shifts for ${from} and ${until}`,
-    text: digestText(reportable, { from, until }),
+    text: digestText(reportable, { from, until }, types),
   }
 
   let sent = 0
@@ -149,6 +152,7 @@ function urgent(shift: ShiftRecord): boolean {
 export function digestText(
   shifts: readonly ShiftRecord[],
   window: { readonly from: DayString; readonly until: DayString },
+  types: readonly ShiftTypeName[],
 ): string {
   const lines = [`Staffing for ${window.from} and ${window.until}.`, '']
 
@@ -156,7 +160,11 @@ export function digestText(
     lines.push('Nothing is missing on either day, and nobody has declared a shift short.')
   } else {
     for (const shift of shifts) {
-      lines.push(`${shift.day} ${shift.startTime} ${shift.shiftType}: ${facts(shift)}`)
+      // The Organisation's own word for the type, read when the digest is
+      // composed, so a rename is in tonight's digest (#135).
+      lines.push(
+        `${shift.day} ${shift.startTime} ${shiftTypeLabel(types, shift.shiftType)}: ${facts(shift)}`,
+      )
     }
   }
 

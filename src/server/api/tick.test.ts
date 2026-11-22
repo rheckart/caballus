@@ -20,6 +20,7 @@ import { anonymousContext } from '../request-context'
 import { today, weekdayOf } from '../time'
 import { buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -86,6 +87,7 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
       insert into orgs (id, name, time_zone)
       values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
     `
+    await seedRescueShiftTypes(owner, FIELD_BARN)
   })
 
   afterEach(async () => {
@@ -118,7 +120,10 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
     await owner`delete from release_versions where org_id = ${FIELD_BARN}`
     await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
     await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${FIELD_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
+      await owner`delete from orgs where id = ${FIELD_BARN}`
+    }
   }
 
   function day(): DayString {
@@ -431,11 +436,13 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
 
       const elsewhere = '00000000-0000-0000-0000-0000000000c2'
       await owner`delete from item_outcomes where org_id = ${elsewhere}`
+      await owner`delete from shift_types where org_id = ${elsewhere}`
       await owner`delete from orgs where id = ${elsewhere}`
       await owner`
         insert into orgs (id, name, time_zone)
         values (${elsewhere}, 'Somebody Else', 'America/Chicago')
       `
+      await seedRescueShiftTypes(owner, elsewhere)
       await owner`
         insert into item_outcomes (id, org_id, item_id, shift_id, outcome, claimed_by)
         select gen_random_uuid(), ${elsewhere}, ${itemId}, ${shiftId}, 'done', id
@@ -449,6 +456,7 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
       expect(item?.done).toBe(false)
 
       await owner`delete from item_outcomes where org_id = ${elsewhere}`
+      await owner`delete from shift_types where org_id = ${elsewhere}`
       await owner`delete from orgs where id = ${elsewhere}`
     })
   })

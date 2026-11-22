@@ -26,7 +26,7 @@
  *
  * **What comes back is loose on purpose.** A JSON schema guarantees the shape;
  * it cannot guarantee that `paddock` is a Space kind this build knows or that
- * `feed_am` is a Shift Type. So every enum here is a plain string and
+ * a column names one of this Organisation's own Shift Types. So every enum here is a plain string and
  * `records.ts` parses each element against the contract's own schemas — a field
  * that does not parse is reported as could-not-place, never coerced (ADR 0023).
  * One misread cell costs that cell rather than the panel.
@@ -34,6 +34,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { z } from 'zod'
 
+import type { ShiftTypeName } from '../../shared/shifts'
 import { PANEL_RECORDS, RECORD_LABEL, type WhiteboardPanel } from '../../shared/whiteboard'
 
 /**
@@ -146,8 +147,15 @@ export interface Photograph {
   readonly base64: string
 }
 
-/** Reads one panel. Injectable, so nothing in the test suite makes a paid call. */
-export type WhiteboardReader = (photograph: Photograph) => Promise<WhiteboardReading>
+/**
+ * Reads one panel, against the Organisation's own Shift Types — a farm's
+ * board has no Feed AM column, so the model is told what this one has (#135).
+ * Injectable, so nothing in the test suite makes a paid call.
+ */
+export type WhiteboardReader = (
+  photograph: Photograph,
+  shiftTypes: readonly ShiftTypeName[],
+) => Promise<WhiteboardReading>
 
 /** The model would not answer. The caller refuses; nothing is written. */
 export class ReadingFailed extends Error {
@@ -178,10 +186,14 @@ export function whiteboardReader(): WhiteboardReader | null {
   if (reader !== undefined) return reader
   const key = process.env.OPENROUTER_API_KEY ?? ''
   if (key === '') return null
-  return (photograph) => askTheModel(key, photograph)
+  return (photograph, shiftTypes) => askTheModel(key, photograph, shiftTypes)
 }
 
-async function askTheModel(key: string, photograph: Photograph): Promise<WhiteboardReading> {
+async function askTheModel(
+  key: string,
+  photograph: Photograph,
+  shiftTypes: readonly ShiftTypeName[],
+): Promise<WhiteboardReading> {
   const client = new Anthropic({
     apiKey: key,
     baseURL: BASE_URL,
@@ -195,7 +207,7 @@ async function askTheModel(key: string, photograph: Photograph): Promise<Whitebo
     answer = await client.messages.create({
       model: MODEL,
       max_tokens: MAX_TOKENS,
-      system: systemPrompt(photograph.panel),
+      system: systemPrompt(photograph.panel, shiftTypes),
       tools: [
         {
           name: TOOL,
@@ -257,7 +269,7 @@ async function askTheModel(key: string, photograph: Photograph): Promise<Whitebo
  * a cell that is not clearly legible is left out and named in `blank`, which
  * is the same rule a blank Item already follows.
  */
-function systemPrompt(panel: WhiteboardPanel): string {
+function systemPrompt(panel: WhiteboardPanel, shiftTypes: readonly ShiftTypeName[]): string {
   return [
     'You are reading one photographed panel of a horse rescue’s paper whiteboard so that it can become records in their app. Transcribe; do not interpret.',
     '',
@@ -278,7 +290,11 @@ function systemPrompt(panel: WhiteboardPanel): string {
     'Products come out of the feed cells; there is no product list panel. For each one:',
     '- `productKind` is `feed`, `supplement`, `medication`, or `topical`. Topical is what goes ON a horse rather than in it — fly spray, sunblock, zinc oxide. Never call one a medication.',
     '- `route` is `in_feed`, `oral_syringe`, `topical`, or `other`.',
-    '- `shiftType` is `feed_am`, `feed_pm`, or `lunch`.',
+    shiftTypes.length === 0
+      ? '- This organisation has no Shift Types, so no feed column can be placed: put every feed cell in `couldNotPlace`.'
+      : `- \`shiftType\` is one of this organisation's own Shift Types, by id: ${shiftTypes
+          .map((type) => `\`${type.id}\` (${type.name})`)
+          .join(', ')}. A column that is none of them goes in \`couldNotPlace\`.`,
     '- `prescription` is true only for a drug that genuinely needs a prescription. Previcox is firocoxib and does; Elevate is vitamin E and does not. No board says this, so propose it from the drug name — a person checks every one you propose.',
     '',
     'Do not read the ALERT column. Do not read the GROOM column or any task assignment. Do not read reminders as announcements. Do not invent suppliers.',

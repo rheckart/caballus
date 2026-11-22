@@ -33,7 +33,6 @@ import {
 import { currentFeedSchedulesByHorse } from '../horses/feed-schedules'
 import { settingsHere } from '../organisation/settings'
 import { resolveConditions, windowFor, type HourReading } from '../../shared/conditions'
-import { isShiftType, type ShiftType } from '../../shared/feed-schedule'
 import { isItemOutcome, isOverdue, type ItemOutcome } from '../../shared/item-outcomes'
 import {
   materializeDay,
@@ -57,7 +56,7 @@ async function shiftsOfDay(
   db: OrgScopedDatabase,
   day: DayString,
 ): Promise<
-  readonly { readonly id: string; readonly shiftType: ShiftType; readonly startTime: string }[]
+  readonly { readonly id: string; readonly shiftType: string; readonly startTime: string }[]
 > {
   const rows = await db
     .select({ id: shifts.id, shiftType: shifts.shiftType, startTime: shifts.startTime })
@@ -65,8 +64,9 @@ async function shiftsOfDay(
     .where(eq(shifts.day, day))
     .orderBy(shifts.startTime)
 
+  // A Pop-up names no Shift Type (#135), and only it does.
   return rows.flatMap((row) =>
-    isShiftType(row.shiftType) ? [{ ...row, shiftType: row.shiftType }] : [],
+    row.shiftType === null ? [] : [{ ...row, shiftType: row.shiftType }],
   )
 }
 
@@ -283,9 +283,9 @@ export interface ChecklistItem {
   readonly priority: 'essential' | 'discretionary'
   readonly requiresMedicationAuthority: boolean
   readonly instructionText: string
-  readonly assignedShiftType: ShiftType | null
+  readonly assignedShiftType: string | null
   readonly assignmentUndecided: boolean
-  readonly prepForShiftType: ShiftType | null
+  readonly prepForShiftType: string | null
   readonly closing: boolean
   readonly conditionName: ConditionName | null
   /** Whether the latest claim against this Item is `done` (ADR 0013, #42). */
@@ -330,7 +330,7 @@ export interface Checklist {
  */
 export async function checklistForShift(
   db: OrgScopedDatabase,
-  shift: { readonly id: string; readonly day: DayString; readonly shiftType: ShiftType },
+  shift: { readonly id: string; readonly day: DayString; readonly shiftType: string },
   timeZone: string,
 ): Promise<Checklist> {
   // Prep crosses midnight (feed cans and bedding carts filled "for next
@@ -564,15 +564,9 @@ function view(
     priority: row.priority === 'discretionary' ? 'discretionary' : 'essential',
     requiresMedicationAuthority: row.requiresMedicationAuthority,
     instructionText: row.instructionText,
-    assignedShiftType:
-      row.assignedShiftType !== null && isShiftType(row.assignedShiftType)
-        ? row.assignedShiftType
-        : null,
+    assignedShiftType: row.assignedShiftType,
     assignmentUndecided: row.assignmentUndecided,
-    prepForShiftType:
-      row.prepForShiftType !== null && isShiftType(row.prepForShiftType)
-        ? row.prepForShiftType
-        : null,
+    prepForShiftType: row.prepForShiftType,
     closing: row.closing,
     conditionName:
       row.conditionName !== null && isConditionName(row.conditionName) ? row.conditionName : null,

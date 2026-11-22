@@ -29,6 +29,7 @@ import { Route as AdminProductsRouteImport } from './routes/admin/products'
 import { Route as AdminReleaseVersionsRouteImport } from './routes/admin/release-versions'
 import { Route as AdminSettingsRouteImport } from './routes/admin/settings'
 import { Route as AdminShiftPatternsRouteImport } from './routes/admin/shift-patterns'
+import { Route as AdminShiftTypesRouteImport } from './routes/admin/shift-types'
 import { Route as AdminSpacesRouteImport } from './routes/admin/spaces'
 import { Route as AdminTasksRouteImport } from './routes/admin/tasks'
 import { Route as AdminThresholdsRouteImport } from './routes/admin/thresholds'
@@ -139,6 +140,11 @@ const AdminShiftPatternsRoute = AdminShiftPatternsRouteImport.update({
   path: '/admin/shift-patterns',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminShiftTypesRoute = AdminShiftTypesRouteImport.update({
+  id: '/admin/shift-types',
+  path: '/admin/shift-types',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminSpacesRoute = AdminSpacesRouteImport.update({
   id: '/admin/spaces',
   path: '/admin/spaces',
@@ -206,6 +212,7 @@ export interface FileRoutesByFullPath {
   '/admin/release-versions': typeof AdminReleaseVersionsRoute
   '/admin/settings': typeof AdminSettingsRoute
   '/admin/shift-patterns': typeof AdminShiftPatternsRoute
+  '/admin/shift-types': typeof AdminShiftTypesRoute
   '/admin/spaces': typeof AdminSpacesRoute
   '/admin/tasks': typeof AdminTasksRoute
   '/admin/thresholds': typeof AdminThresholdsRoute
@@ -237,6 +244,7 @@ export interface FileRoutesByTo {
   '/admin/release-versions': typeof AdminReleaseVersionsRoute
   '/admin/settings': typeof AdminSettingsRoute
   '/admin/shift-patterns': typeof AdminShiftPatternsRoute
+  '/admin/shift-types': typeof AdminShiftTypesRoute
   '/admin/spaces': typeof AdminSpacesRoute
   '/admin/tasks': typeof AdminTasksRoute
   '/admin/thresholds': typeof AdminThresholdsRoute
@@ -269,6 +277,7 @@ export interface FileRoutesById {
   '/admin/release-versions': typeof AdminReleaseVersionsRoute
   '/admin/settings': typeof AdminSettingsRoute
   '/admin/shift-patterns': typeof AdminShiftPatternsRoute
+  '/admin/shift-types': typeof AdminShiftTypesRoute
   '/admin/spaces': typeof AdminSpacesRoute
   '/admin/tasks': typeof AdminTasksRoute
   '/admin/thresholds': typeof AdminThresholdsRoute
@@ -302,6 +311,7 @@ export interface FileRouteTypes {
     | '/admin/release-versions'
     | '/admin/settings'
     | '/admin/shift-patterns'
+    | '/admin/shift-types'
     | '/admin/spaces'
     | '/admin/tasks'
     | '/admin/thresholds'
@@ -333,6 +343,7 @@ export interface FileRouteTypes {
     | '/admin/release-versions'
     | '/admin/settings'
     | '/admin/shift-patterns'
+    | '/admin/shift-types'
     | '/admin/spaces'
     | '/admin/tasks'
     | '/admin/thresholds'
@@ -364,6 +375,7 @@ export interface FileRouteTypes {
     | '/admin/release-versions'
     | '/admin/settings'
     | '/admin/shift-patterns'
+    | '/admin/shift-types'
     | '/admin/spaces'
     | '/admin/tasks'
     | '/admin/thresholds'
@@ -396,6 +408,7 @@ export interface RootRouteChildren {
   AdminReleaseVersionsRoute: typeof AdminReleaseVersionsRoute
   AdminSettingsRoute: typeof AdminSettingsRoute
   AdminShiftPatternsRoute: typeof AdminShiftPatternsRoute
+  AdminShiftTypesRoute: typeof AdminShiftTypesRoute
   AdminSpacesRoute: typeof AdminSpacesRoute
   AdminTasksRoute: typeof AdminTasksRoute
   AdminThresholdsRoute: typeof AdminThresholdsRoute
@@ -548,6 +561,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminShiftPatternsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/shift-types': {
+      id: '/admin/shift-types'
+      path: '/admin/shift-types'
+      fullPath: '/admin/shift-types'
+      preLoaderRoute: typeof AdminShiftTypesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/spaces': {
       id: '/admin/spaces'
       path: '/admin/spaces'
@@ -646,6 +666,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminReleaseVersionsRoute: AdminReleaseVersionsRoute,
   AdminSettingsRoute: AdminSettingsRoute,
   AdminShiftPatternsRoute: AdminShiftPatternsRoute,
+  AdminShiftTypesRoute: AdminShiftTypesRoute,
   AdminSpacesRoute: AdminSpacesRoute,
   AdminTasksRoute: AdminTasksRoute,
   AdminThresholdsRoute: AdminThresholdsRoute,

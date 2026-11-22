@@ -27,6 +27,7 @@ import { anonymousContext } from '../request-context'
 import { today, weekdayOf } from '../time'
 import { buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -92,6 +93,7 @@ describe.skipIf(!reachable)('Tasks, Task Assignments and Items, through the API'
       insert into orgs (id, name, time_zone)
       values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
     `
+    await seedRescueShiftTypes(owner, FIELD_BARN)
   })
 
   beforeEach(() => {
@@ -135,7 +137,10 @@ describe.skipIf(!reachable)('Tasks, Task Assignments and Items, through the API'
     await owner`delete from spaces where org_id = ${FIELD_BARN}`
     await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
     await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${FIELD_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
+      await owner`delete from orgs where id = ${FIELD_BARN}`
+    }
   }
 
   function day(): DayString {
@@ -595,11 +600,13 @@ describe.skipIf(!reachable)('Tasks, Task Assignments and Items, through the API'
     it('sees no Task of another organisation', async () => {
       const elsewhere = '00000000-0000-0000-0000-0000000000e9'
       await owner`delete from tasks where org_id = ${elsewhere}`
+      await owner`delete from shift_types where org_id = ${elsewhere}`
       await owner`delete from orgs where id = ${elsewhere}`
       await owner`
         insert into orgs (id, name, time_zone)
         values (${elsewhere}, 'Somebody Else', 'America/Chicago')
       `
+      await seedRescueShiftTypes(owner, elsewhere)
       await owner`
         insert into tasks
           (id, org_id, subject_kind, priority, period, requires_medication_authority, closing, instruction_text, position)
@@ -613,6 +620,7 @@ describe.skipIf(!reachable)('Tasks, Task Assignments and Items, through the API'
       )
 
       await owner`delete from tasks where org_id = ${elsewhere}`
+      await owner`delete from shift_types where org_id = ${elsewhere}`
       await owner`delete from orgs where id = ${elsewhere}`
     })
   })

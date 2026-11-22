@@ -107,6 +107,7 @@ describe('what a person is offered', () => {
     expect(admin?.destinations.map((destination) => destination.to)).toEqual([
       '/admin/volunteers',
       '/admin/shift-patterns',
+      '/admin/shift-types',
       '/admin/attendance',
       '/admin/release-versions',
       '/admin/contacts',

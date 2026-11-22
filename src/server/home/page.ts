@@ -32,7 +32,6 @@ import type { Settings } from '../../shared/settings'
 import { shiftList, type ShiftRecord } from '../shifts/list'
 import { PROMINENT_DAYS, standing, type StaffingGap } from '../../shared/staffing'
 import { daysBetween, type DayString, type Instant } from '../../shared/time'
-import type { AnyShiftType } from '../../shared/shifts'
 import type { DomainScope } from '../../shared/domain-scopes'
 import type { ShiftState } from '../../shared/shifts'
 
@@ -40,7 +39,7 @@ import type { ShiftState } from '../../shared/shifts'
 export interface NextShift {
   readonly id: string
   readonly day: DayString
-  readonly shiftType: AnyShiftType
+  readonly shiftType: string
   readonly startTime: string
   readonly purpose: string | null
   readonly state: ShiftState
@@ -51,7 +50,7 @@ export interface NextShift {
 export interface CoverableShift {
   readonly id: string
   readonly day: DayString
-  readonly shiftType: AnyShiftType
+  readonly shiftType: string
   readonly startTime: string
   readonly targetHeadcount: number
   readonly standing: number

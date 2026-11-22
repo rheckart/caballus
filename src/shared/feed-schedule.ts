@@ -9,19 +9,6 @@
  */
 import { daysBetween, type DayString } from './time'
 
-/**
- * What kind of work a Shift is (`CONTEXT.md`'s Shift Type). Only Feed AM, Feed
- * PM and Lunch carry a Feed Schedule; a Pop-up is created ad hoc and never has
- * one.
- */
-export const SHIFT_TYPES = ['feed_am', 'feed_pm', 'lunch'] as const
-
-export type ShiftType = (typeof SHIFT_TYPES)[number]
-
-export function isShiftType(stored: string): stored is ShiftType {
-  return (SHIFT_TYPES as readonly string[]).includes(stored)
-}
-
 /** How a Product reaches the horse (`CONTEXT.md`'s Route) — medication is not always given in feed. */
 export const ROUTES = ['in_feed', 'oral_syringe', 'topical', 'other'] as const
 

@@ -22,7 +22,7 @@ import { z } from 'zod'
 import { ALERT_KINDS } from './alerts'
 import { ATTENDANCE_CATEGORIES, ATTESTATION_RELATIONSHIPS } from './attendance'
 import { DOMAIN_SCOPES } from './domain-scopes'
-import { ROUTES, SHIFT_TYPES } from './feed-schedule'
+import { ROUTES } from './feed-schedule'
 import { ITEM_OUTCOMES } from './item-outcomes'
 import {
   ITEM_KINDS,
@@ -57,7 +57,6 @@ import {
   ROSTER_ORIGINS,
   SHIFT_POSITIONS,
   SHIFT_STATES,
-  SHIFT_TYPES_INCLUDING_POP_UP,
   STAFFING_MODES,
   WEEKDAYS,
   isTimeOfDay,
@@ -459,8 +458,33 @@ export const whiteboardReport = z.object({
 /** What a Product is, a fact about the Product and not about where it was written down (ADR 0019). */
 const productKind = z.enum(PRODUCT_KINDS)
 
-/** What kind of work a Shift is; only the three that carry a Feed Schedule (`CONTEXT.md`). */
-const shiftType = z.enum(SHIFT_TYPES)
+/**
+ * One of the Organisation's own Shift Types, by id (#135, ADR 0031).
+ *
+ * A string rather than an enum, because each Organisation names its own: what
+ * makes one valid is that **this** Organisation has it and has not Retired it,
+ * which only the server can answer — `shiftTypeForNewWork` in
+ * `src/server/shifts/types.ts` refuses anything else in words, and the
+ * composite foreign key under every column naming one refuses it again.
+ */
+const shiftType = z.string().min(1).max(64)
+
+/** A Shift Type as every screen that names one reads it, in the Organisation's order. */
+const shiftTypeName = z.object({
+  id: z.string(),
+  name: z.string(),
+  position: z.number().int(),
+  /** Still listed, because a Shift that ran under it still has to be called something. */
+  retired: z.boolean(),
+})
+
+/**
+ * The Organisation's Shift Types, carried on every read whose screen names
+ * one rather than fetched beside it — the name is joined at read time, so a
+ * rename reaches every Shift already standing, and a second call would be
+ * #60's half-loaded screen.
+ */
+const shiftTypeList = z.array(shiftTypeName)
 
 /** How a Product reaches the horse — a syringe medication is visibly not in-feed (`CONTEXT.md`). */
 const route = z.enum(ROUTES)
@@ -759,7 +783,7 @@ const timelineEntry = z.discriminatedUnion('kind', [
   z.object({
     ...timelineEntryBase,
     kind: z.literal('feed_schedule'),
-    shiftType: z.enum(SHIFT_TYPES),
+    shiftType,
     validFrom: dayOfTheOrganisation,
   }),
 ])
@@ -806,6 +830,7 @@ export const horseList = z.object({
  * feed lines, and the phone's list screen never asked for them.
  */
 export const horseProfile = horse.extend({
+  shiftTypes: shiftTypeList,
   /**
    * Standing Alerts, in the order `compareAlerts` fixes — never a count, and
    * riding here rather than on a read of its own: a second call would leave a
@@ -1025,6 +1050,7 @@ const boardSection = z.object({ heading: z.string(), rows: z.array(boardRow) })
  */
 export const board = z.object({
   today: dayOfTheOrganisation,
+  shiftTypes: shiftTypeList,
   sections: z.array(boardSection),
   /**
    * Today's Reading and what it resolved to, so *staying in* is visible across
@@ -1044,8 +1070,8 @@ export const board = z.object({
 /** The day of the week a Shift Pattern recurs on — a word, never a number (ADR 0001). */
 const weekday = z.enum(WEEKDAYS)
 
-/** What kind of work a Shift is, Pop-up included (`CONTEXT.md`'s Shift Type). */
-const anyShiftType = z.enum(SHIFT_TYPES_INCLUDING_POP_UP)
+/** What kind of work a Shift is: one of the Organisation's own, or `POP_UP` (#135). */
+const anyShiftType = z.string().min(1).max(64)
 
 /** `HH:MM` on the barn's own clock. Not an instant: a Shift starts at six whatever the clocks did. */
 const timeOfDay = z.string().refine(isTimeOfDay, { message: 'not a HH:MM time of day' })
@@ -1082,6 +1108,7 @@ const shiftPattern = z.object({
 
 export const shiftPatternList = z.object({
   today: dayOfTheOrganisation,
+  shiftTypes: shiftTypeList,
   patterns: z.array(shiftPattern),
 })
 
@@ -1191,6 +1218,7 @@ const shift = z.object({
  */
 export const shiftList = z.object({
   today: dayOfTheOrganisation,
+  shiftTypes: shiftTypeList,
   shifts: z.array(shift),
 })
 
@@ -1227,7 +1255,7 @@ export const task = z.object({
   position: z.number().int(),
 })
 
-export const taskList = z.object({ tasks: z.array(task) })
+export const taskList = z.object({ tasks: z.array(task), shiftTypes: shiftTypeList })
 
 /** One Subject a Task Assignment may name — a horse or a Space, carrying its name for a screen to render. */
 const taskAssignmentSubject = z.object({
@@ -1360,6 +1388,7 @@ const shiftNote = z.object({
  */
 export const shiftChecklist = z.object({
   shiftId: z.string(),
+  shiftTypes: shiftTypeList,
   day: dayOfTheOrganisation,
   shiftType,
   /**
@@ -1609,6 +1638,7 @@ const escalationId = z.uuid()
  */
 export const homePage = z.object({
   today: dayOfTheOrganisation,
+  shiftTypes: shiftTypeList,
   /**
    * The rescue's own name, which is this screen's heading (#88).
    *
@@ -1729,6 +1759,7 @@ const historyItem = z.object({
  * has a Shift to show — or `null` when there is nothing older.
  */
 export const history = z.object({
+  shiftTypes: shiftTypeList,
   from: dayOfTheOrganisation,
   through: dayOfTheOrganisation,
   shifts: z.array(
@@ -1780,6 +1811,8 @@ export const contract = {
     '/board': { feature: 'board', answers: board },
     /** The recurring commitments and their Standing Rosters (ADR 0001). */
     '/shift-patterns': { feature: null, answers: shiftPatternList },
+    /** The Organisation's own Shift Types, Retired ones marked — the desk's read (#135). */
+    '/shift-types': { feature: null, answers: z.object({ shiftTypes: shiftTypeList }) },
     /** The schedule: every Shift from today to the end of the horizon, rosters and all. */
     '/shifts': { feature: null, answers: shiftList },
     /** One dated Shift's checklist — its own Items, the day's, and its Prep owed (ADR 0013). */
@@ -2466,6 +2499,37 @@ export const contract = {
         lines: z.array(z.object({ productId, amount: z.string().min(1).max(200), route })),
       }),
       answers: z.object({ feedScheduleVersionId: z.string() }),
+    },
+    /**
+     * A new Shift Type, at the end of the Organisation's list, under `roster`
+     * (#135, ADR 0031). Pop-up is not one: it is the kind every Organisation
+     * has, so it is never created.
+     */
+    '/shift-types': {
+      feature: null,
+      accepts: z.object({ name: z.string().min(1).max(60) }),
+      answers: z.object({ shiftTypeId: z.string() }),
+    },
+    /** A rename, in place: everything already naming the type reads the new name. */
+    '/shift-types/edit': {
+      feature: null,
+      accepts: z.object({ shiftTypeId: shiftType, name: z.string().min(1).max(60) }),
+      answers: z.void(),
+    },
+    /** One type moved to a place in the list, the rest renumbered (#136's shape). */
+    '/shift-types/position': {
+      feature: null,
+      accepts: z.object({ shiftTypeId: shiftType, position: z.number().int().min(1) }),
+      answers: z.void(),
+    },
+    /**
+     * Retired, never deleted — refused while a live Pattern or a current Feed
+     * Schedule names it, naming which (`shift_type_in_use`).
+     */
+    '/shift-types/retirement': {
+      feature: null,
+      accepts: z.object({ shiftTypeId: shiftType }),
+      answers: z.void(),
     },
     /** A recurring commitment. It generates nothing by itself (ADR 0001). */
     '/shift-patterns': {

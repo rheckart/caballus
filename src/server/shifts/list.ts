@@ -25,14 +25,13 @@ import {
 } from '../../shared/staffing'
 import {
   asTimeOfDay,
-  isAnyShiftType,
   isRosterEndKind,
   isRosterOrigin,
   isShiftPosition,
   isStaffingMode,
   isWeekday,
+  shiftTypeOnTheWire,
   WEEKDAYS,
-  type AnyShiftType,
   type RosterEndKind,
   type RosterOrigin,
   type ShiftPosition,
@@ -59,7 +58,7 @@ export interface StandingRosterMember {
 export interface ShiftPatternRecord {
   readonly id: string
   readonly weekday: Weekday
-  readonly shiftType: AnyShiftType
+  readonly shiftType: string
   readonly startTime: string
   readonly targetHeadcount: number
   readonly retired: boolean
@@ -111,11 +110,11 @@ export async function patternList(
   }
 
   return patternRows
-    .filter((row) => isWeekday(row.weekday) && isAnyShiftType(row.shiftType))
+    .filter((row) => isWeekday(row.weekday))
     .map((row) => ({
       id: row.id,
       weekday: isWeekday(row.weekday) ? row.weekday : 'monday',
-      shiftType: isAnyShiftType(row.shiftType) ? row.shiftType : 'pop_up',
+      shiftType: row.shiftType,
       startTime: asTimeOfDay(row.startTime),
       targetHeadcount: row.targetHeadcount,
       retired: row.retiredAt !== null,
@@ -176,7 +175,7 @@ export interface ShiftRecord {
   readonly id: string
   readonly patternId: string | null
   readonly day: DayString
-  readonly shiftType: AnyShiftType
+  readonly shiftType: string
   readonly startTime: string
   readonly targetHeadcount: number
   readonly staffingMode: StaffingMode
@@ -286,10 +285,10 @@ export async function shiftList(
   const at = now()
 
   return shiftRows
-    .filter((row) => isAnyShiftType(row.shiftType) && isStaffingMode(row.staffingMode))
+    .filter((row) => isStaffingMode(row.staffingMode))
     .map((row) => {
       const day = dayString(row.day)
-      const shiftType = isAnyShiftType(row.shiftType) ? row.shiftType : 'pop_up'
+      const shiftType = shiftTypeOnTheWire(row.shiftType)
       const roster = rosterBy.get(row.id) ?? []
       const subject = {
         targetHeadcount: row.targetHeadcount,
@@ -358,7 +357,7 @@ export async function shiftById(
 ): Promise<{
   id: string
   day: DayString
-  shiftType: AnyShiftType
+  shiftType: string
   /** `HH:MM`, normalised from the column's `HH:MM:SS`. */
   startTime: string
   targetHeadcount: number
@@ -376,11 +375,11 @@ export async function shiftById(
     .from(shifts)
     .where(and(eq(shifts.id, shiftId)))
     .limit(1)
-  if (row === undefined || !isAnyShiftType(row.shiftType)) return null
+  if (row === undefined) return null
   return {
     id: row.id,
     day: dayString(row.day),
-    shiftType: row.shiftType,
+    shiftType: shiftTypeOnTheWire(row.shiftType),
     startTime: asTimeOfDay(row.startTime),
     targetHeadcount: row.targetHeadcount,
     closedAt: row.closedAt === null ? null : instantOfTimestamp(row.closedAt),

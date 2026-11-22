@@ -7,7 +7,6 @@
  * schedule and to a volunteer's phone, and a second copy of either in the
  * contract is the drift ADR 0021 exists to remove.
  */
-import { SHIFT_TYPES, type ShiftType } from './feed-schedule'
 
 /**
  * The days a Shift Pattern may recur on, as words.
@@ -33,40 +32,69 @@ export function isWeekday(stored: string): stored is Weekday {
   return (WEEKDAYS as readonly string[]).includes(stored)
 }
 
-/**
- * What kind of work a Shift is, **including Pop-up** — which `SHIFT_TYPES` in
- * `src/shared/feed-schedule.ts` deliberately excludes, because only the three
- * regular ones carry a Feed Schedule (`CONTEXT.md`'s Shift Type).
- *
- * Derived from that list rather than restated, so a fourth feeding type added
- * there arrives here without anybody remembering to.
- */
-export const SHIFT_TYPES_INCLUDING_POP_UP = [...SHIFT_TYPES, 'pop_up'] as const
-
-export type AnyShiftType = ShiftType | 'pop_up'
-
-export function isAnyShiftType(stored: string): stored is AnyShiftType {
-  return (SHIFT_TYPES_INCLUDING_POP_UP as readonly string[]).includes(stored)
+/** What a weekday is called on a screen, and in a refusal naming a Pattern. */
+export const WEEKDAY_LABEL: Readonly<Record<Weekday, string>> = {
+  monday: 'Monday',
+  tuesday: 'Tuesday',
+  wednesday: 'Wednesday',
+  thursday: 'Thursday',
+  friday: 'Friday',
+  saturday: 'Saturday',
+  sunday: 'Sunday',
 }
 
 /**
- * What a Shift Type is called on a screen, and now in a text (#77).
+ * A Pop-up on the wire (`CONTEXT.md`'s Shift Type; #135).
  *
- * Eight screens each carried their own copy of this map with identical values.
- * The ninth reader was going to be `src/shared/urgent.ts`, where the words go
- * out to sixty handsets rather than onto one page — and a wording that drifts
- * between the wall and the text is exactly the failure ADR 0011 keeps
- * `staffingFact` in one place to prevent. So it is one constant, here, beside
- * the vocabulary it labels.
- *
- * A **total** `Record`, so a fourth Shift Type does not compile until somebody
- * decides what to call it.
+ * Every other Shift Type is one of the Organisation's own, named and ordered
+ * by it and carried on the wire by id. Pop-up is the one kind every
+ * Organisation has, defined by how it is staffed rather than by its name, so
+ * it is not a row: a Pop-up Shift's `shift_type` is null in the table and this
+ * word on the wire. The ids the Organisation's own types get are generated, or
+ * are the three a rescue migrated with, so none of them is ever this.
  */
-export const SHIFT_TYPE_LABEL: Record<AnyShiftType, string> = {
-  feed_am: 'Feed AM',
-  feed_pm: 'Feed PM',
-  lunch: 'Lunch',
-  pop_up: 'Pop-up',
+export const POP_UP = 'pop_up'
+
+/** A Shift's type as the wire carries it: the stored id, or `POP_UP` for none. */
+export function shiftTypeOnTheWire(stored: string | null): string {
+  return stored ?? POP_UP
+}
+
+/** One of the Organisation's Shift Types, as every screen that names one reads it. */
+export interface ShiftTypeName {
+  readonly id: string
+  readonly name: string
+  readonly position: number
+  readonly retired: boolean
+}
+
+/**
+ * What a Shift Type is called on a screen and in a text: the Organisation's own
+ * name for it, read at the moment it is shown — which is what makes a rename
+ * reach every Shift already standing (#135). Never copied anywhere.
+ *
+ * One function rather than a map per screen, for the reason the constant it
+ * replaced gave: a wording that drifts between the wall and the text is the
+ * failure ADR 0011 keeps `staffingFact` in one place to prevent.
+ */
+export function shiftTypeLabel(types: readonly ShiftTypeName[], id: string | null): string {
+  if (id === null || id === POP_UP) return 'Pop-up'
+  return types.find((type) => type.id === id)?.name ?? 'Shift'
+}
+
+/**
+ * The Organisation's own order, for anything listed by Shift Type — Feed
+ * Schedule columns, the Board, a profile's feedings. A type the list does not
+ * name sorts last rather than first, and Pop-up after every named one.
+ */
+export function shiftTypeOrder(types: readonly ShiftTypeName[]): (id: string) => number {
+  const at = new Map(types.map((type) => [type.id, type.position]))
+  return (id) => at.get(id) ?? Number.MAX_SAFE_INTEGER
+}
+
+/** The types still open for new work, in the Organisation's order. */
+export function liveShiftTypes(types: readonly ShiftTypeName[]): readonly ShiftTypeName[] {
+  return types.filter((type) => !type.retired)
 }
 
 /**

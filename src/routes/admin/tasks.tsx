@@ -52,12 +52,10 @@ import {
   TableRow,
 } from '../../components/ui/table'
 import { client } from '../../shared/api-client'
-import type { ShiftType } from '../../shared/feed-schedule'
-import { SHIFT_TYPES } from '../../shared/feed-schedule'
 import { refusalText } from '../../shared/refusals'
 import { TASK_PERIODS, TASK_PRIORITIES, TASK_SUBJECT_KINDS } from '../../shared/materialization'
 import type { Answers, contract } from '../../shared/api-contract'
-import { SHIFT_TYPE_LABEL } from '../../shared/shifts'
+import { liveShiftTypes, shiftTypeLabel, type ShiftTypeName } from '../../shared/shifts'
 import { RESCUE_SHAPE, type Settings } from '../../shared/settings'
 
 export const Route = createFileRoute('/admin/tasks')({
@@ -278,6 +276,7 @@ function Tasks() {
                 task={task}
                 forTask={forTask}
                 today={assignments.today}
+                types={tasks.shiftTypes}
                 act={act}
               />
             )
@@ -431,11 +430,14 @@ function TaskAssignments({
   task,
   forTask,
   today,
+  types,
   act,
 }: {
   task: Task
   forTask: AssignmentsForTask | undefined
   today: AssignmentList['today']
+  /** The Organisation's own Shift Types, in its order (#135). */
+  types: readonly ShiftTypeName[]
   act: (work: () => Promise<unknown>) => Promise<boolean>
 }) {
   const assignments = forTask?.assignments ?? []
@@ -472,7 +474,7 @@ function TaskAssignments({
             >
               {assignment.name} &mdash;{' '}
               {assignment.stance === 'assigned' && assignment.shiftType !== null ? (
-                <>normally {SHIFT_TYPE_LABEL[assignment.shiftType]}&apos;s</>
+                <>normally {shiftTypeLabel(types, assignment.shiftType)}&apos;s</>
               ) : (
                 <>deliberately none</>
               )}
@@ -505,7 +507,7 @@ function TaskAssignments({
                   horseId: chosen.horseId,
                   spaceId: chosen.spaceId,
                   stance,
-                  shiftType: stance === 'assigned' ? (data.get('shiftType') as ShiftType) : null,
+                  shiftType: stance === 'assigned' ? String(data.get('shiftType') ?? '') : null,
                   validFrom: today,
                 }),
               ),
@@ -544,10 +546,10 @@ function TaskAssignments({
                 <Choice
                   legend="Shift Type"
                   name="shiftType"
-                  defaultValue="feed_am"
-                  options={SHIFT_TYPES.map((shiftType) => ({
-                    value: shiftType,
-                    label: SHIFT_TYPE_LABEL[shiftType],
+                  defaultValue={liveShiftTypes(types)[0]?.id}
+                  options={liveShiftTypes(types).map((shiftType) => ({
+                    value: shiftType.id,
+                    label: shiftType.name,
                   }))}
                 />
               </div>

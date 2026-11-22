@@ -18,6 +18,7 @@ import { createVolunteer } from '../auth/volunteers'
 import { setEmailTransport, type OutgoingEmail } from '../email'
 import { setRescues, UNKNOWN_RESCUE } from '../rescues'
 import { api } from './app'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -39,7 +40,10 @@ describe.skipIf(!reachable)('a rescue is the host it is reached at', () => {
     await owner`delete from audit_entries where org_id = ${rescue}`
     await owner`delete from volunteer_accounts where org_id = ${rescue}`
     await owner`delete from volunteers where org_id = ${rescue}`
-    if (!keepOrg) await owner`delete from orgs where id = ${rescue}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${rescue}`
+      await owner`delete from orgs where id = ${rescue}`
+    }
   }
 
   beforeAll(async () => {
@@ -49,6 +53,7 @@ describe.skipIf(!reachable)('a rescue is the host it is reached at', () => {
         (${RESCUE_A}, 'Rescue A', 'America/New_York'),
         (${RESCUE_B}, 'Rescue B', 'America/Chicago')
     `
+    await seedRescueShiftTypes(owner, RESCUE_A)
     await owner`
       insert into horses (id, org_id, name) values
         (gen_random_uuid(), ${RESCUE_A}, 'Applejack'),
