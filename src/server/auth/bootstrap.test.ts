@@ -187,6 +187,59 @@ describe.skipIf(!reachable)('bootstrap', () => {
       expect(orgs).toHaveLength(1)
     })
 
+    it('creates an Organisation with every Feature off under --shape farm (ADR 0031)', async () => {
+      await runBootstrap([
+        '--org',
+        FRONT_BARN,
+        '--shape',
+        'farm',
+        'Front Barn Farm',
+        'America/New_York',
+        'Mike Dar',
+        'mike@farm.test',
+      ])
+
+      const [org] = await owner`
+        select orientation_required, release_required, consent_required,
+          uses_medication_authority, uses_leads, uses_weather, uses_supplies, uses_board,
+          uses_attendance, uses_horse_records
+        from orgs where id = ${FRONT_BARN}
+      `
+      expect(Object.values(org ?? {})).toEqual(Array(10).fill(false))
+    })
+
+    it('starts a rescue with everything on, and never reshapes one that exists', async () => {
+      const run = (shape: string) =>
+        runBootstrap([
+          '--org',
+          FRONT_BARN,
+          '--shape',
+          shape,
+          'Front Barn Horse Rescue',
+          'America/New_York',
+          'Grace Whittaker',
+          'grace@barn.test',
+        ])
+      await run('rescue')
+      await run('farm')
+
+      expect(written).toContain('already existed, so --shape changed nothing')
+      const [org] = await owner`
+        select uses_board, uses_horse_records, orientation_required from orgs where id = ${FRONT_BARN}
+      `
+      expect(org).toEqual({
+        uses_board: true,
+        uses_horse_records: true,
+        orientation_required: true,
+      })
+    })
+
+    it('refuses a shape it does not know', async () => {
+      await runBootstrap(['--shape', 'ranch', 'A', 'America/New_York', 'B', 'b@barn.test'])
+
+      expect(process.exitCode).toBe(2)
+    })
+
     it('places the barn on create, and moves it on a run that only says --barn (#113)', async () => {
       await runBootstrap([
         '--org',

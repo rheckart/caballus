@@ -29,6 +29,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { answeredNothing, refused, stubApi } from '../test/api-stub'
 import { renderRoute } from '../test/route-harness'
 import { Route } from './me'
+import { RESCUE_SHAPE } from '../shared/settings'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -49,6 +50,7 @@ function me(overrides: Record<string, unknown> = {}) {
     mobile: '410-555-0100',
     smsConsentAt: null,
     smsStoppedAt: null,
+    settings: RESCUE_SHAPE,
     domainScopes: [],
     ...overrides,
   }

@@ -14,6 +14,7 @@ import { Route, Shell } from './__root'
 import { refused, stubApi } from '../test/api-stub'
 import { renderRoutes } from '../test/route-harness'
 import { DESTINATIONS } from '../shared/navigation'
+import { RESCUE_SHAPE } from '../shared/settings'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -58,6 +59,7 @@ function me(domainScopes: readonly string[] = []) {
     mobile: null,
     smsConsentAt: null,
     smsStoppedAt: null,
+    settings: RESCUE_SHAPE,
     domainScopes,
   }
 }

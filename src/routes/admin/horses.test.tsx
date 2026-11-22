@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { refused, stubApi } from '../../test/api-stub'
 import { chooseOption, renderRoutes } from '../../test/route-harness'
 import { Route } from './horses'
+import { RESCUE_SHAPE } from '../../shared/settings'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -276,6 +277,7 @@ describe('a herd moved in one act (#99)', () => {
       mobile: null,
       smsConsentAt: null,
       smsStoppedAt: null,
+      settings: RESCUE_SHAPE,
       domainScopes,
     }
   }

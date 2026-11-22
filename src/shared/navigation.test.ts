@@ -17,6 +17,7 @@ import { describe, expect, it } from 'vitest'
 
 import { ACCOUNT_DESTINATION, DESTINATIONS, navigationFor } from './navigation'
 import { DOMAIN_SCOPES } from './domain-scopes'
+import { FARM_SHAPE, RESCUE_SHAPE } from './settings'
 
 const ROUTES = 'src/routes'
 
@@ -76,7 +77,7 @@ it('names a Domain Scope this build knows, or none at all', () => {
 
 describe('what a person is offered', () => {
   it('offers a Volunteer holding nothing General alone, with no Admin heading', () => {
-    const offered = navigationFor([])
+    const offered = navigationFor([], RESCUE_SHAPE)
 
     expect(offered.map((group) => group.group)).toEqual(['general'])
     // The one General Destination behind a Scope goes with it (#43 put the
@@ -93,14 +94,14 @@ describe('what a person is offered', () => {
   })
 
   it('offers a President everything', () => {
-    const offered = navigationFor(DOMAIN_SCOPES)
+    const offered = navigationFor(DOMAIN_SCOPES, RESCUE_SHAPE)
 
     expect(offered.map((group) => group.group)).toEqual(['general', 'admin'])
     expect(offered.flatMap((group) => group.destinations)).toEqual(DESTINATIONS)
   })
 
   it('offers a Coordinator the roster desk and not the horse desk', () => {
-    const admin = navigationFor(['roster']).find((group) => group.group === 'admin')
+    const admin = navigationFor(['roster'], RESCUE_SHAPE).find((group) => group.group === 'admin')
 
     expect(admin?.destinations.map((destination) => destination.to)).toEqual([
       '/admin/volunteers',
@@ -115,7 +116,7 @@ describe('what a person is offered', () => {
 
   it('offers a two-Scope Destination to a holder of either', () => {
     const products = (held: 'horse_care' | 'supplies') =>
-      navigationFor([held])
+      navigationFor([held], RESCUE_SHAPE)
         .flatMap((group) => group.destinations)
         .some((destination) => destination.to === '/admin/products')
 
@@ -123,8 +124,26 @@ describe('what a person is offered', () => {
     expect(products('supplies')).toBe(true)
   })
 
+  it('hides every Destination of a Feature the Organisation does not use', () => {
+    const offered = navigationFor(DOMAIN_SCOPES, FARM_SHAPE).flatMap((group) => group.destinations)
+
+    const hidden = DESTINATIONS.filter((destination) => !offered.includes(destination)).map(
+      (destination) => destination.to,
+    )
+    expect(hidden).toEqual([
+      '/horses',
+      '/board',
+      '/supplies',
+      '/attendance',
+      '/admin/horses',
+      '/admin/thresholds',
+      '/admin/attendance',
+      '/admin/release-versions',
+    ])
+  })
+
   it('offers the supplies desk to a holder of `supplies` and nothing else of the desk', () => {
-    const admin = navigationFor(['supplies']).find((group) => group.group === 'admin')
+    const admin = navigationFor(['supplies'], RESCUE_SHAPE).find((group) => group.group === 'admin')
 
     expect(admin?.destinations.map((destination) => destination.to)).toEqual(['/admin/products'])
   })

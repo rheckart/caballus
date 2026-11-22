@@ -49,6 +49,7 @@ import { Navigation } from '../components/navigation'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '../components/ui/sidebar'
 import { ApiError, client } from '../shared/api-client'
 import { THEME_HEAD_SCRIPT, applyTheme } from '../shared/theme'
+import { isInUse, RESCUE_SHAPE } from '../shared/settings'
 import appCss from '../styles/tailwind.css?url'
 import type { Answers, contract } from '../shared/api-contract'
 
@@ -56,11 +57,11 @@ type Me = Answers<typeof contract, '/me'>
 
 /** Where the phone's tab bar goes, in the order a thumb meets them. */
 const tabs = [
-  { to: '/', Icon: House, label: 'Home' },
-  { to: '/shifts', Icon: CalendarDays, label: 'Shifts' },
-  { to: '/horses', Icon: PawPrint, label: 'Horses' },
-  { to: '/supplies', Icon: Package, label: 'Supplies' },
-  { to: '/contacts', Icon: Phone, label: 'Contacts' },
+  { to: '/', Icon: House, label: 'Home', feature: null },
+  { to: '/shifts', Icon: CalendarDays, label: 'Shifts', feature: null },
+  { to: '/horses', Icon: PawPrint, label: 'Horses', feature: 'horse_records' },
+  { to: '/supplies', Icon: Package, label: 'Supplies', feature: 'supplies' },
+  { to: '/contacts', Icon: Phone, label: 'Contacts', feature: null },
 ] as const
 
 /**
@@ -239,17 +240,21 @@ export function Shell() {
           className="fixed inset-x-0 bottom-0 z-20 grid auto-cols-fr grid-flow-col border-t border-border bg-background pb-[env(safe-area-inset-bottom,0px)] min-[900px]:hidden"
           aria-label="Main"
         >
-          {tabs.map((tab) => (
-            <Link
-              key={tab.to}
-              to={tab.to}
-              className="flex min-h-[60px] flex-col items-center justify-center gap-1 px-0.5 py-1 text-center text-[11px] font-medium leading-tight text-muted-foreground hover:no-underline data-[current=true]:font-semibold data-[current=true]:text-primary"
-              data-current={path === tab.to}
-            >
-              <tab.Icon aria-hidden="true" className="size-5" strokeWidth={2} />
-              {tab.label}
-            </Link>
-          ))}
+          {/* A tab for a Feature the Organisation does not use goes with its
+              Destination (ADR 0031); unknown is the floor, as in the sidebar. */}
+          {tabs
+            .filter((tab) => isInUse(tab.feature, me?.settings ?? RESCUE_SHAPE))
+            .map((tab) => (
+              <Link
+                key={tab.to}
+                to={tab.to}
+                className="flex min-h-[60px] flex-col items-center justify-center gap-1 px-0.5 py-1 text-center text-[11px] font-medium leading-tight text-muted-foreground hover:no-underline data-[current=true]:font-semibold data-[current=true]:text-primary"
+                data-current={path === tab.to}
+              >
+                <tab.Icon aria-hidden="true" className="size-5" strokeWidth={2} />
+                {tab.label}
+              </Link>
+            ))}
         </nav>
       </SidebarInset>
     </SidebarProvider>

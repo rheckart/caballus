@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { stubApi } from '../test/api-stub'
 import { chooseOption, renderRoutes } from '../test/route-harness'
 import { Route } from './attendance'
+import { RESCUE_SHAPE } from '../shared/settings'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -33,6 +34,7 @@ const ME = {
   mobile: null,
   smsConsentAt: null,
   smsStoppedAt: null,
+  settings: RESCUE_SHAPE,
   domainScopes: [],
 }
 

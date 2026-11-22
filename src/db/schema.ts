@@ -75,12 +75,39 @@ export const orgs = pgTable(
      */
     barnLatitude: numeric('barn_latitude', { mode: 'number' }),
     barnLongitude: numeric('barn_longitude', { mode: 'number' }),
+    /**
+     * The Organisation's Settings (ADR 0031), one column per Setting in
+     * `SETTINGS` (`src/shared/settings.ts`), because they are current state on
+     * the Organisation the way Short is current state on a Shift — and a
+     * closed list is a fixed set of columns, never a table of rows anybody
+     * could add to. Every one defaults **on**, which is today's behaviour
+     * exactly: the migration changes nothing for a rescue already here, and an
+     * Organisation created without a shape is a rescue. A change is an audit
+     * entry carrying a required reason (`src/server/organisation/settings.ts`).
+     */
+    orientationRequired: boolean('orientation_required').notNull().default(true),
+    releaseRequired: boolean('release_required').notNull().default(true),
+    consentRequired: boolean('consent_required').notNull().default(true),
+    usesMedicationAuthority: boolean('uses_medication_authority').notNull().default(true),
+    usesLeads: boolean('uses_leads').notNull().default(true),
+    usesWeather: boolean('uses_weather').notNull().default(true),
+    usesSupplies: boolean('uses_supplies').notNull().default(true),
+    usesBoard: boolean('uses_board').notNull().default(true),
+    usesAttendance: boolean('uses_attendance').notNull().default(true),
+    usesHorseRecords: boolean('uses_horse_records').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     check(
       'orgs_barn_both_or_neither',
       sql`(${table.barnLatitude} is null) = (${table.barnLongitude} is null)`,
+    ),
+    // The one direction `FEATURES` declares a need in (ADR 0031): the Board and
+    // Medication Authority cannot run without horse records. The write refuses
+    // first and names what is in the way; this is what holds if it ever does not.
+    check(
+      'orgs_features_have_what_they_need',
+      sql`${table.usesHorseRecords} or not (${table.usesBoard} or ${table.usesMedicationAuthority})`,
     ),
     check(
       'orgs_barn_on_the_globe',

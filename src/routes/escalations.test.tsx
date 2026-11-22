@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { refused, stubApi } from '../test/api-stub'
 import { renderRoutes } from '../test/route-harness'
 import { Route } from './escalations'
+import { RESCUE_SHAPE } from '../shared/settings'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -51,6 +52,7 @@ describe('the Escalations screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: ['horse_care'],
       },
       '/escalations': { escalations: [OPEN_ESCALATION] },
@@ -70,6 +72,7 @@ describe('the Escalations screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: [],
       },
       '/escalations': { escalations: [OPEN_ESCALATION] },
@@ -92,6 +95,7 @@ describe('the Escalations screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: ['horse_care'],
       },
       '/escalations': { escalations: [OPEN_ESCALATION] },
@@ -121,6 +125,7 @@ describe('the Escalations screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: ['horse_care'],
       },
       '/escalations': { escalations: [OPEN_ESCALATION] },
@@ -146,6 +151,7 @@ describe('the Escalations screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: [],
       },
       '/escalations': {

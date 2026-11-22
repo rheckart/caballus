@@ -14,6 +14,7 @@
  * thing is broken.
  */
 import { ApiError } from './api-client'
+import { FEATURE_LIST, featureNames, notUsedSentence, type Feature } from './settings'
 
 const REFUSALS: Record<string, string> = {
   not_authorized: 'You do not hold the scope that act needs.',
@@ -128,6 +129,41 @@ const REFUSALS: Record<string, string> = {
   not_on_this_shift: 'That report was not recorded on this Shift.',
   relative_may_not_attest: 'A parent, guardian or relative may not attest for this volunteer.',
   attestation_relationship_required: 'Say whether the Supervising Adult is a relative.',
+  setting_unchanged: 'That Setting is already that way — nothing to change.',
+}
+
+/**
+ * The three refusals about Features carry the Features they are about, so
+ * their sentence is composed rather than looked up: _this organisation does
+ * not use Supplies_ is one sentence per Feature, and _the Board needs horse
+ * records_ names whatever is actually in the way (ADR 0031).
+ */
+function featureSentence(named: string, body: Record<string, unknown>): string | null {
+  const one = (value: unknown): value is Feature =>
+    typeof value === 'string' && (FEATURE_LIST as readonly string[]).includes(value)
+  const many = (value: unknown): readonly Feature[] =>
+    Array.isArray(value) ? value.filter(one) : []
+
+  switch (named) {
+    case 'feature_not_used':
+      return one(body.feature) ? notUsedSentence(body.feature) : null
+    case 'feature_needed': {
+      const by = many(body.by)
+      if (by.length === 0) return null
+      const verb = by.length === 1 ? 'needs' : 'need'
+      return `${capitalise(featureNames(by))} still ${verb} this. Switch that off first.`
+    }
+    case 'feature_needs': {
+      const needs = many(body.needs)
+      return needs.length === 0 ? null : `This needs ${featureNames(needs)}. Switch that on first.`
+    }
+    default:
+      return null
+  }
+}
+
+function capitalise(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
 /** What a failed call says when the server never answered at all. */
@@ -163,8 +199,11 @@ export function refusalText(error: unknown): string {
   if (!(error instanceof ApiError)) return UNREACHABLE
   if (error.status === 401) return SIGNED_OUT
 
-  const named = (error.body as { error?: unknown } | null)?.error
+  const body = (error.body ?? {}) as Record<string, unknown>
+  const named = body.error
   if (typeof named !== 'string') return UNREACHABLE
+  const composed = featureSentence(named, body)
+  if (composed !== null) return composed
   // A refusal this build has no sentence for is still a refusal, and showing
   // its name beats showing the connection message for something the server
   // plainly answered.

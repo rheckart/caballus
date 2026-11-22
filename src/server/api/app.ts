@@ -44,6 +44,7 @@ import { askedTooOften } from '../auth/code-budget'
 import { applyEmailChange, mintEmailChangeCode, type ChangeRefusal } from '../auth/email-change'
 import { sendEmail } from '../email'
 import { homePage } from '../home/page'
+import { changeSetting, settingsIn } from '../organisation/settings'
 import { auditLog, peopleList, unstaffedScopes } from '../roster/people'
 import {
   grantRoles,
@@ -463,20 +464,25 @@ export function buildApi(
   api.route('GET', '/me', readEverything(), async ({ context }) => {
     const actor = actorOf(context)
 
-    const [volunteer] = await forOrg(context.orgId).run((db) =>
-      db
-        .select({
-          name: volunteers.name,
-          email: volunteers.email,
-          mobile: volunteers.mobile,
-          // Your own texting state, so the screen can say what is true rather
-          // than offer a button against nothing (#82).
-          smsConsentAt: volunteers.smsConsentAt,
-          smsStoppedAt: volunteers.smsStoppedAt,
-        })
-        .from(volunteers)
-        .where(eq(volunteers.id, actor.volunteerId))
-        .limit(1),
+    const [[volunteer], settings] = await forOrg(context.orgId).run((db) =>
+      Promise.all([
+        db
+          .select({
+            name: volunteers.name,
+            email: volunteers.email,
+            mobile: volunteers.mobile,
+            // Your own texting state, so the screen can say what is true rather
+            // than offer a button against nothing (#82).
+            smsConsentAt: volunteers.smsConsentAt,
+            smsStoppedAt: volunteers.smsStoppedAt,
+          })
+          .from(volunteers)
+          .where(eq(volunteers.id, actor.volunteerId))
+          .limit(1),
+        // The Organisation's Settings, on the read the phone already makes
+        // (ADR 0031): the navigation hides an off Feature from them.
+        settingsIn(db, context.orgId),
+      ]),
     )
 
     if (volunteer === undefined) {
@@ -494,7 +500,29 @@ export function buildApi(
       smsConsentAt: volunteer.smsConsentAt?.getTime() ?? null,
       smsStoppedAt: volunteer.smsStoppedAt?.getTime() ?? null,
       domainScopes: [...actor.domainScopes],
+      settings,
     })
+  })
+
+  /**
+   * One of the Organisation's Settings, under `grants` (ADR 0031). The audit
+   * entry carries the actor and the reason; what stands in the way is named
+   * rather than switched to make room.
+   */
+  api.mutation('/organisation/settings', domainScope('grants'), async (input, { context, db }) => {
+    const actor = actorOf(context)
+    const changed = await changeSetting(db, context.orgId, actor.volunteerId, input)
+    if (changed.ok) return json({ settings: changed.settings })
+    switch (changed.because) {
+      case 'reason_required':
+        return json({ error: 'reason_required' }, 400)
+      case 'setting_unchanged':
+        return json({ error: 'setting_unchanged' }, 409)
+      case 'feature_needed':
+        return json({ error: 'feature_needed', by: changed.by }, 409)
+      case 'feature_needs':
+        return json({ error: 'feature_needs', needs: changed.needs }, 409)
+    }
   })
 
   /**

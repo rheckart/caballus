@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { answeredNothing, refused, stubApi } from '../test/api-stub'
 import { chooseOption, renderRoutes } from '../test/route-harness'
 import { Route } from './supplies'
+import { RESCUE_SHAPE } from '../shared/settings'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -63,6 +64,7 @@ describe('the Supplies screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: [],
       },
       '/supplies': { today: '2026-08-18', products: [SENIOR_COUNTED] },
@@ -85,6 +87,7 @@ describe('the Supplies screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: [],
       },
       '/supplies': { today: '2026-08-18', products: [RICE_BRAN_UNCOUNTED] },
@@ -106,6 +109,7 @@ describe('the Supplies screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: [],
       },
       '/supplies': {
@@ -130,6 +134,7 @@ describe('the Supplies screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: ['supplies'],
       },
       '/supplies': { today: '2026-08-18', products: [SENIOR_COUNTED] },
@@ -151,6 +156,7 @@ describe('the Supplies screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: [],
       },
       '/supplies': { today: '2026-08-18', products: [SENIOR_COUNTED] },
@@ -173,6 +179,7 @@ describe('the Supplies screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: [],
       },
       '/supplies': { today: '2026-08-18', products: [SENIOR_COUNTED] },
@@ -226,6 +233,7 @@ describe('the Supplies screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: ['supplies'],
       },
       '/supplies': { today: '2026-08-18', products: [SENIOR_COUNTED] },
@@ -259,6 +267,7 @@ describe('the Supplies screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: ['supplies'],
       },
       '/supplies': { today: '2026-08-18', products: [SENIOR_COUNTED] },
@@ -291,6 +300,7 @@ describe('the Supplies screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: ['supplies'],
       },
       '/supplies': { today: '2026-08-18', products: [SENIOR_COUNTED] },
@@ -350,6 +360,7 @@ describe('the Supplies screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: ['supplies'],
       },
       '/supplies': { today: '2026-08-18', products: [SENIOR_COUNTED] },
@@ -397,6 +408,7 @@ describe('the Supplies screen', () => {
         mobile: null,
         smsConsentAt: null,
         smsStoppedAt: null,
+        settings: RESCUE_SHAPE,
         domainScopes: [],
       },
       '/supplies': { today: '2026-08-18', products: [SENIOR_COUNTED] },

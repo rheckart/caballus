@@ -26,6 +26,7 @@ import { Route as AdminContactsRouteImport } from './routes/admin/contacts'
 import { Route as AdminHorsesRouteImport } from './routes/admin/horses'
 import { Route as AdminProductsRouteImport } from './routes/admin/products'
 import { Route as AdminReleaseVersionsRouteImport } from './routes/admin/release-versions'
+import { Route as AdminSettingsRouteImport } from './routes/admin/settings'
 import { Route as AdminShiftPatternsRouteImport } from './routes/admin/shift-patterns'
 import { Route as AdminSpacesRouteImport } from './routes/admin/spaces'
 import { Route as AdminTasksRouteImport } from './routes/admin/tasks'
@@ -122,6 +123,11 @@ const AdminReleaseVersionsRoute = AdminReleaseVersionsRouteImport.update({
   path: '/admin/release-versions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminSettingsRoute = AdminSettingsRouteImport.update({
+  id: '/admin/settings',
+  path: '/admin/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminShiftPatternsRoute = AdminShiftPatternsRouteImport.update({
   id: '/admin/shift-patterns',
   path: '/admin/shift-patterns',
@@ -191,6 +197,7 @@ export interface FileRoutesByFullPath {
   '/admin/horses': typeof AdminHorsesRoute
   '/admin/products': typeof AdminProductsRoute
   '/admin/release-versions': typeof AdminReleaseVersionsRoute
+  '/admin/settings': typeof AdminSettingsRoute
   '/admin/shift-patterns': typeof AdminShiftPatternsRoute
   '/admin/spaces': typeof AdminSpacesRoute
   '/admin/tasks': typeof AdminTasksRoute
@@ -220,6 +227,7 @@ export interface FileRoutesByTo {
   '/admin/horses': typeof AdminHorsesRoute
   '/admin/products': typeof AdminProductsRoute
   '/admin/release-versions': typeof AdminReleaseVersionsRoute
+  '/admin/settings': typeof AdminSettingsRoute
   '/admin/shift-patterns': typeof AdminShiftPatternsRoute
   '/admin/spaces': typeof AdminSpacesRoute
   '/admin/tasks': typeof AdminTasksRoute
@@ -250,6 +258,7 @@ export interface FileRoutesById {
   '/admin/horses': typeof AdminHorsesRoute
   '/admin/products': typeof AdminProductsRoute
   '/admin/release-versions': typeof AdminReleaseVersionsRoute
+  '/admin/settings': typeof AdminSettingsRoute
   '/admin/shift-patterns': typeof AdminShiftPatternsRoute
   '/admin/spaces': typeof AdminSpacesRoute
   '/admin/tasks': typeof AdminTasksRoute
@@ -281,6 +290,7 @@ export interface FileRouteTypes {
     | '/admin/horses'
     | '/admin/products'
     | '/admin/release-versions'
+    | '/admin/settings'
     | '/admin/shift-patterns'
     | '/admin/spaces'
     | '/admin/tasks'
@@ -310,6 +320,7 @@ export interface FileRouteTypes {
     | '/admin/horses'
     | '/admin/products'
     | '/admin/release-versions'
+    | '/admin/settings'
     | '/admin/shift-patterns'
     | '/admin/spaces'
     | '/admin/tasks'
@@ -339,6 +350,7 @@ export interface FileRouteTypes {
     | '/admin/horses'
     | '/admin/products'
     | '/admin/release-versions'
+    | '/admin/settings'
     | '/admin/shift-patterns'
     | '/admin/spaces'
     | '/admin/tasks'
@@ -369,6 +381,7 @@ export interface RootRouteChildren {
   AdminHorsesRoute: typeof AdminHorsesRoute
   AdminProductsRoute: typeof AdminProductsRoute
   AdminReleaseVersionsRoute: typeof AdminReleaseVersionsRoute
+  AdminSettingsRoute: typeof AdminSettingsRoute
   AdminShiftPatternsRoute: typeof AdminShiftPatternsRoute
   AdminSpacesRoute: typeof AdminSpacesRoute
   AdminTasksRoute: typeof AdminTasksRoute
@@ -501,6 +514,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminReleaseVersionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/settings': {
+      id: '/admin/settings'
+      path: '/admin/settings'
+      fullPath: '/admin/settings'
+      preLoaderRoute: typeof AdminSettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/shift-patterns': {
       id: '/admin/shift-patterns'
       path: '/admin/shift-patterns'
@@ -603,6 +623,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminHorsesRoute: AdminHorsesRoute,
   AdminProductsRoute: AdminProductsRoute,
   AdminReleaseVersionsRoute: AdminReleaseVersionsRoute,
+  AdminSettingsRoute: AdminSettingsRoute,
   AdminShiftPatternsRoute: AdminShiftPatternsRoute,
   AdminSpacesRoute: AdminSpacesRoute,
   AdminTasksRoute: AdminTasksRoute,
@@ -616,13 +637,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

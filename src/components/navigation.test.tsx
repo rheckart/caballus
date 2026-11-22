@@ -19,6 +19,7 @@ import { SidebarProvider } from './ui/sidebar'
 import { renderRoutes } from '../test/route-harness'
 import { DESTINATIONS } from '../shared/navigation'
 import type { DomainScope } from '../shared/domain-scopes'
+import { RESCUE_SHAPE } from '../shared/settings'
 
 /** Every Destination as a route that renders nothing, so `<Link>` resolves. */
 const elsewhere = DESTINATIONS.filter((destination) => destination.to !== '/').map(
@@ -33,7 +34,11 @@ function show(me: { name: string; domainScopes: readonly DomainScope[] } | null)
         component: () => (
           <SidebarProvider>
             <Navigation
-              me={me === null ? null : { name: me.name, domainScopes: [...me.domainScopes] }}
+              me={
+                me === null
+                  ? null
+                  : { name: me.name, domainScopes: [...me.domainScopes], settings: RESCUE_SHAPE }
+              }
               path="/"
             />
           </SidebarProvider>

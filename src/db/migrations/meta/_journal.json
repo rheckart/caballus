@@ -183,6 +183,13 @@
       "when": 1795204432751,
       "tag": "0025_a_barn_per_rescue",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795314831059,
+      "tag": "0026_an_organisation_chooses_its_features",
+      "breakpoints": true
     }
   ]
 }

@@ -40,6 +40,7 @@ import {
 } from './volunteers'
 import { forgetIdentities } from '../../test/identities'
 import { servingRescue } from '../../test/rescue'
+import { RESCUE_SHAPE } from '../../shared/settings'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -658,6 +659,7 @@ describe.skipIf(!reachable)('email codes, sessions and revocation, against the d
         smsConsentAt: null,
         smsStoppedAt: null,
         domainScopes: ['roster'],
+        settings: RESCUE_SHAPE,
       })
     })
 

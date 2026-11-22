@@ -31,6 +31,7 @@ import {
   PhoneCall,
   Repeat,
   Search,
+  SlidersHorizontal,
   ShoppingBasket,
   Sun,
   SunMoon,
@@ -68,6 +69,7 @@ import {
   type DestinationPath,
   type ListedDestination,
 } from '../shared/navigation'
+import { RESCUE_SHAPE } from '../shared/settings'
 import {
   getThemeChoice,
   isThemeChoice,
@@ -83,7 +85,7 @@ import type { Answers, contract } from '../shared/api-contract'
  * answer, so that widening `/me` — as #68 does, with your email and mobile —
  * does not silently hand the sidebar a credential it has no use for.
  */
-type Me = Pick<Answers<typeof contract, '/me'>, 'name' | 'domainScopes'>
+type Me = Pick<Answers<typeof contract, '/me'>, 'name' | 'domainScopes' | 'settings'>
 
 /**
  * A glyph for every Destination, keyed by its path.
@@ -116,6 +118,7 @@ const ICONS: Record<DestinationPath, ComponentType<{ className?: string }>> = {
   '/admin/contacts': PhoneCall,
   '/admin/whiteboard-read': Camera,
   '/admin/audit': Search,
+  '/admin/settings': SlidersHorizontal,
 }
 
 /** The three choices, spelled with an icon beside the word and never alone. */
@@ -237,7 +240,9 @@ function Entries({
  */
 export function Navigation({ me, path }: { me: Me | null; path: string }) {
   const { isMobile, setOpenMobile } = useSidebar()
-  const groups = navigationFor(me?.domainScopes ?? [])
+  // Unknown is the floor (#66): a dropped signal shows today's shape rather
+  // than nothing, and the server refuses on its own whatever this draws.
+  const groups = navigationFor(me?.domainScopes ?? [], me?.settings ?? RESCUE_SHAPE)
   const general = groups.find((group) => group.group === 'general')
   const admin = groups.find((group) => group.group === 'admin')
   const close = () => {

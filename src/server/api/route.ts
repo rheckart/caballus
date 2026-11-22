@@ -1,5 +1,5 @@
 /**
- * Registration for the `/api/v1` layer, and the place six of ADR 0016's
+ * Registration for the `/api/v1` layer, and the place seven of ADR 0016's
  * invariants are types rather than lint rules — because the type checker runs
  * on every keystroke and lint runs when something invokes it.
  *
@@ -23,6 +23,11 @@
  *    the `shiftId` a *payload* names — cannot be spelled on one (ADR 0010).
  *    And a write that does declare it must accept a `shiftId`, which the
  *    `auth` parameter's type below makes a condition of the path.
+ * 7. Every endpoint says which Feature it belongs to, or that it belongs to
+ *    none (ADR 0031). `feature` is a required field of the contract's `Read`
+ *    and `Write`, so an endpoint added without deciding does not compile — and
+ *    `mutation` refuses a write whose Feature the Organisation does not use
+ *    before its handler runs, so no handler can forget to ask.
  *
  * The key is also *acted on* here rather than in handlers. `mutation` opens
  * the transaction, records the key inside it and hands the handler the scoped
@@ -59,7 +64,9 @@ import {
   type RequestContext,
 } from '../request-context'
 import { rescueFor, UNKNOWN_RESCUE } from '../rescues'
+import { organisationSettings } from '../organisation/settings'
 import { holdsShiftAuthority } from '../shifts/authority'
+import { featureNamed, isInUse, notUsedSentence, type Settings } from '../../shared/settings'
 import { json, rebuild, type ApiResponse } from './answer'
 import {
   authorize,
@@ -433,6 +440,15 @@ export interface ApiOptions<C extends Contract> {
     actor: Actor,
     shiftId: string,
   ) => boolean | Promise<boolean>
+
+  /**
+   * The Organisation's Settings, for refusing a write to a Feature it does not
+   * use (ADR 0031). Injectable for the reason `shiftAuthority` is — a test of
+   * this module's own decisions has no `orgs` row — and defaulted to the real
+   * one. Asked only for a write that belongs to a Feature, so the rest of this
+   * module's tests never reach it.
+   */
+  readonly settings?: (orgId: OrgId) => Settings | Promise<Settings>
 }
 
 /**
@@ -457,6 +473,7 @@ export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = 
   const contextOf = options.context ?? requestContext
   const idempotency = options.idempotency ?? postgresIdempotency()
   const overTheShift = options.shiftAuthority ?? holdsShiftAuthority
+  const settingsOf = options.settings ?? organisationSettings
   // Sound because of the overloads above: without a contract argument the only
   // callable signature is the one that returns the real contract's API.
   const against = options.contract ?? (contract as unknown as C)
@@ -640,6 +657,23 @@ export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = 
         if (!held) {
           return deny(`POST ${path}`, ctx.context, describeAuthorization(auth), 403)
         }
+      }
+
+      // A write to a Feature this Organisation does not use, refused in words
+      // and before the handler — after authorization, so 401 and 403 keep
+      // meaning *who are you* and *you may not*, and before the key is
+      // recorded, so switching the Feature back on lets the same tick through
+      // rather than replaying a refusal for a policy that has since changed.
+      const belongs = against.writes[path].feature
+      if (belongs !== null && !isInUse(belongs, await settingsOf(ctx.context.orgId))) {
+        const feature = featureNamed(belongs)
+        log('info', 'feature_not_used', {
+          route: `POST ${path}`,
+          feature,
+          requestId: ctx.context.requestId,
+          orgId: ctx.context.orgId,
+        })
+        return json({ error: 'feature_not_used', feature, message: notUsedSentence(feature) }, 403)
       }
 
       const { idempotencyKey: key } = parsed.data as { idempotencyKey: string }

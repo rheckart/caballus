@@ -8,6 +8,7 @@ import { API_BASE, API_ROOT } from '../../shared/api-client'
 import { createApi, json, noContent } from './route'
 import { type Contract } from '../../shared/api-contract'
 import { servingRescue } from '../../test/rescue'
+import { RESCUE_SHAPE } from '../../shared/settings'
 
 /**
  * The endpoints these tests register, which are this file's and not the barn's.
@@ -16,20 +17,31 @@ import { servingRescue } from '../../test/rescue'
  */
 const testContract = {
   reads: {
-    '/day': { answers: z.object({ day: z.string() }) },
-    '/volunteers': { answers: z.object({ volunteers: z.array(z.string()) }) },
+    '/day': { feature: null, answers: z.object({ day: z.string() }) },
+    '/volunteers': { feature: null, answers: z.object({ volunteers: z.array(z.string()) }) },
   },
   writes: {
     // Loose on purpose: what these tests are about is the wrapper — which
     // outcome gets which status, and what reaches the log — and pinning each
     // one's answer would be a second test of the contract in every case.
-    '/observations': { accepts: z.object({ note: z.string() }), answers: z.looseObject({}) },
+    '/observations': {
+      feature: null,
+      accepts: z.object({ note: z.string() }),
+      answers: z.looseObject({}),
+    },
     '/horses/:horseId/observations': {
+      feature: null,
       accepts: z.object({ note: z.string() }),
       answers: z.object({ horse: z.string() }),
     },
+    /** A write that belongs to a Feature, for the gate that refuses one switched off (ADR 0031). */
+    '/supplies/readings': {
+      feature: 'supplies',
+      accepts: z.object({ note: z.string() }),
+      answers: z.void(),
+    },
     /** A write that answers nothing at all, which is `noContent`'s shape. */
-    '/quiet': { accepts: z.object({ note: z.string() }), answers: z.void() },
+    '/quiet': { feature: null, accepts: z.object({ note: z.string() }), answers: z.void() },
   },
 } as const satisfies Contract
 
@@ -170,6 +182,7 @@ describe('a contract nothing serves', () => {
       json({ horse: ctx.params.horseId ?? '' }, 201),
     )
     api.mutation('/quiet', floor('record-an-observation'), () => noContent())
+    api.mutation('/supplies/readings', floor('record-a-supplies-reading'), () => noContent())
 
     expect(() => api.sealed()).not.toThrow()
   })
@@ -580,6 +593,52 @@ describe('a key sent to two paths of one pattern', () => {
   })
 })
 
+describe('a write to a Feature the Organisation does not use', () => {
+  function apiUsing(settings: typeof RESCUE_SHAPE, handled: () => void) {
+    return createApi({
+      contract: testContract,
+      idempotency: memoryIdempotency(),
+      settings: () => settings,
+      context: (request) => ({
+        ...anonymousContext(request),
+        actor: { volunteerId: 'v_01J8', domainScopes: [] },
+      }),
+    }).mutation('/supplies/readings', floor('record-a-supplies-reading'), () => {
+      handled()
+      return noContent()
+    })
+  }
+
+  it('is refused in words before its handler runs', async () => {
+    const handled = vi.fn()
+    const api = apiUsing({ ...RESCUE_SHAPE, supplies: false }, handled)
+
+    const response = await api.fetch(
+      request('POST', '/supplies/readings', { note: 'ten days', idempotencyKey: KEY }),
+    )
+
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({
+      error: 'feature_not_used',
+      feature: 'supplies',
+      message: 'This organisation does not use Supplies.',
+    })
+    expect(handled).not.toHaveBeenCalled()
+  })
+
+  it('goes through while the Feature is in use', async () => {
+    const handled = vi.fn()
+    const api = apiUsing(RESCUE_SHAPE, handled)
+
+    const response = await api.fetch(
+      request('POST', '/supplies/readings', { note: 'ten days', idempotencyKey: KEY }),
+    )
+
+    expect(response.status).toBe(204)
+    expect(handled).toHaveBeenCalledOnce()
+  })
+})
+
 // The invariants ADR 0016 moved out of lint and into the type checker.
 // These do not run; they fail the build if a constraint ever loosens,
 // because an unused `@ts-expect-error` is itself an error.
@@ -632,6 +691,17 @@ describe('the constraints are types', () => {
       // which is what makes rebuilding it faithfully possible
       () => new Response(null, { status: 204 }),
     )
+  })
+
+  it('will not declare an endpoint that has not said which Feature it belongs to', () => {
+    const undecided = {
+      reads: {},
+      writes: {
+        // @ts-expect-error every endpoint names its Feature or says `null` (ADR 0031)
+        '/quiet': { accepts: z.object({}), answers: z.void() },
+      },
+    } as const satisfies Contract
+    void undecided
   })
 
   it('will not register a write through the read door', () => {

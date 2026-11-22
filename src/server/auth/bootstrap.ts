@@ -37,6 +37,8 @@ import { closeDb, forOrg, type OrgId } from '../../db/for-org'
 import { orgs } from '../../db/schema'
 import { isTimeZone } from '../time'
 import type { Coordinates } from '../weather/providers'
+import { applyShape } from '../organisation/settings'
+import { SHAPES, type Shape } from '../../shared/settings'
 import { createVolunteer, grantRole, recordFoundingRelease, volunteerByEmail } from './volunteers'
 
 export interface FirstMember {
@@ -44,6 +46,8 @@ export interface FirstMember {
   readonly volunteerId: string
   /** False when a run found the work already done — see the note on idempotency. */
   readonly created: boolean
+  /** Whether this run made the Organisation, and so whether the shape applied. */
+  readonly organisationCreated: boolean
 }
 
 /**
@@ -59,6 +63,14 @@ export async function bootstrap(details: {
   readonly name: string
   readonly email: string
   readonly barn?: Coordinates
+  /**
+   * The starting shape (ADR 0031): _rescue_ with every Setting on, which is
+   * today's behaviour and the default, or _farm_ with every Feature off.
+   * Applied **only to an Organisation this run creates** — on one that exists
+   * it would be a second way to change a Setting, and one that left no audit
+   * entry. Nothing afterwards remembers which shape it was.
+   */
+  readonly shape?: Shape
 }): Promise<FirstMember> {
   if (!isTimeZone(details.timeZone)) {
     throw new Error(
@@ -66,13 +78,15 @@ export async function bootstrap(details: {
     )
   }
 
-  await forOrg(details.orgId).run((db) =>
+  const inserted = await forOrg(details.orgId).run((db) =>
     db
       .insert(orgs)
       .values({ id: details.orgId, name: details.organisation, timeZone: details.timeZone })
       .onConflictDoNothing()
       .returning({ id: orgs.id }),
   )
+  const organisationCreated = inserted.length > 0
+  if (organisationCreated) await applyShape(details.orgId, SHAPES[details.shape ?? 'rescue'])
   if (details.barn !== undefined) await placeBarn(details.orgId, details.barn)
 
   const existing = await volunteerByEmail(details.orgId, details.email)
@@ -91,7 +105,12 @@ export async function bootstrap(details: {
   // shell-access floor as the role grant above, applied to that one gate.
   await recordFoundingRelease(details.orgId, volunteer.id, details.timeZone)
 
-  return { orgId: details.orgId, volunteerId: volunteer.id, created: existing === null }
+  return {
+    orgId: details.orgId,
+    volunteerId: volunteer.id,
+    created: existing === null,
+    organisationCreated,
+  }
 }
 
 /**
@@ -145,7 +164,7 @@ export async function runBootstrap(argv: readonly string[]): Promise<void> {
       return
     }
 
-    const { organisation, timeZone, name, email, barn } = parsed
+    const { organisation, timeZone, name, email, barn, shape } = parsed
     const orgId = (parsed.org ?? newOrganisationId()) as OrgId
     const member = await bootstrap({
       orgId,
@@ -154,6 +173,7 @@ export async function runBootstrap(argv: readonly string[]): Promise<void> {
       name,
       email,
       ...(barn === null ? {} : { barn }),
+      ...(shape === null ? {} : { shape }),
     })
     process.stdout.write(
       member.created
@@ -161,6 +181,12 @@ export async function runBootstrap(argv: readonly string[]): Promise<void> {
             `They sign in with a code like anybody else; nothing here made them an account.\n`
         : `${name} <${email}> was already a volunteer here, and now holds President.\n`,
     )
+    if (shape !== null && !member.organisationCreated) {
+      process.stdout.write(
+        `${organisation} already existed, so --shape changed nothing. ` +
+          'Its Settings are changed on the Settings screen, with a reason (ADR 0031).\n',
+      )
+    }
     if (barn === null) {
       process.stdout.write(
         'No --barn given: the weather refuses for this rescue until one is (docs/deploy.md).\n',
@@ -173,10 +199,12 @@ export async function runBootstrap(argv: readonly string[]): Promise<void> {
 }
 
 const USAGE =
-  'Usage: npm run bootstrap -- [--org <id>] [--barn <lat>,<lon>] "<organisation>" <IANA/Zone> "<name>" <email>\n' +
+  'Usage: npm run bootstrap -- [--org <id>] [--barn <lat>,<lon>] [--shape rescue|farm] "<organisation>" <IANA/Zone> "<name>" <email>\n' +
   '       npm run bootstrap -- --org <id> --barn <lat>,<lon>\n' +
   '\nWithout --org a new organisation is created; with it, that one is finished or re-granted.\n' +
-  'The second form only places the barn, for a rescue that already exists.\n'
+  'The second form only places the barn, for a rescue that already exists.\n' +
+  "--shape sets a new organisation's starting Settings: rescue (everything on, the default)\n" +
+  'or farm (every Feature off). It never changes an organisation that already exists.\n'
 
 /** What the operator adds to `RESCUES`, so the rescue is reachable at a host. */
 function rescuesEntry(orgId: string): string {
@@ -191,6 +219,7 @@ type Parsed =
       readonly kind: 'rescue'
       readonly org: string | null
       readonly barn: Coordinates | null
+      readonly shape: Shape | null
       readonly organisation: string
       readonly timeZone: string
       readonly name: string
@@ -203,6 +232,7 @@ function parseArguments(argv: readonly string[]): Parsed | null {
   const positional: string[] = []
   let org: string | null = null
   let barn: Coordinates | null = null
+  let shape: Shape | null = null
   for (let at = 0; at < argv.length; at += 1) {
     const argument = argv[at] ?? ''
     if (argument === '--org') {
@@ -215,11 +245,18 @@ function parseArguments(argv: readonly string[]): Parsed | null {
       if (value === null) return null
       barn = value
       at += 1
+    } else if (argument === '--shape') {
+      const value = argv[at + 1]
+      if (value !== 'rescue' && value !== 'farm') return null
+      shape = value
+      at += 1
     } else {
       positional.push(argument)
     }
   }
-  if (positional.length === 0 && org !== null && barn !== null) return { kind: 'barn', org, barn }
+  if (positional.length === 0 && org !== null && barn !== null && shape === null) {
+    return { kind: 'barn', org, barn }
+  }
 
   const [organisation, timeZone, name, email] = positional
   if (
@@ -231,7 +268,7 @@ function parseArguments(argv: readonly string[]): Parsed | null {
   ) {
     return null
   }
-  return { kind: 'rescue', org, barn, organisation, timeZone, name, email }
+  return { kind: 'rescue', org, barn, shape, organisation, timeZone, name, email }
 }
 
 /** `39.4143,-77.4105`: decimal degrees, latitude first, on the globe. */

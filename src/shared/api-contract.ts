@@ -42,6 +42,7 @@ import {
 import { PRODUCT_KINDS } from './products'
 import { ROLES } from './roles'
 import { ROSTER_GAPS } from './rostering'
+import { SETTINGS, type FeatureGate } from './settings'
 import { HERD_KINDS, MOST_SPACES_AT_ONCE, SPACE_KINDS } from './spaces'
 import {
   MOST_IMAGE_BASE64_CHARS,
@@ -116,8 +117,21 @@ export type PathParams<P extends string> = [PathParamNames<P>] extends [never]
   ? Record<string, never>
   : { readonly [K in PathParamNames<P>]: string }
 
-/** A read: the path, and the shape of what it answers. */
-export interface Read {
+/**
+ * The Feature an endpoint belongs to, or `null` for none (ADR 0031).
+ *
+ * **Required on every entry, read and write alike**, so an endpoint added
+ * without deciding is a type error rather than a write that goes on working
+ * at an Organisation that switched its Feature off (ADR 0016, ADR 0021).
+ * `mutation` refuses a write whose Feature is not in use before its handler
+ * runs; a read still answers, because what was recorded is still history.
+ */
+export interface BelongsToAFeature {
+  readonly feature: FeatureGate | null
+}
+
+/** A read: the path, the Feature it belongs to, and the shape of what it answers. */
+export interface Read extends BelongsToAFeature {
   readonly answers: z.ZodType
 }
 
@@ -131,7 +145,7 @@ export interface Read {
  *
  * An object, specifically, because that key has to be added to it.
  */
-export interface Write {
+export interface Write extends BelongsToAFeature {
   readonly accepts: z.ZodObject<z.ZodRawShape>
   readonly answers: z.ZodType
   /**
@@ -185,6 +199,13 @@ export const day = z.object({
   organisation: z.string(),
 })
 
+/** Every Setting's value, total (ADR 0031). */
+export const organisationSettings = z.object(
+  Object.fromEntries(SETTINGS.map((setting) => [setting, z.boolean()])) as {
+    [S in (typeof SETTINGS)[number]]: z.ZodBoolean
+  },
+)
+
 /**
  * Who the session says is asking.
  *
@@ -220,6 +241,13 @@ export const me = z.object({
   smsConsentAt: z.number().nullable(),
   smsStoppedAt: z.number().nullable(),
   domainScopes: z.array(z.enum(DOMAIN_SCOPES)),
+  /**
+   * The Organisation's Settings (ADR 0031), on the read the phone already
+   * makes rather than a second call fired beside it — a navigation that drew
+   * a Destination and then took it away would be #60's half-loaded screen.
+   * What hides is cosmetic; the server refuses on its own.
+   */
+  settings: organisationSettings,
 })
 
 /**
@@ -1646,60 +1674,80 @@ const reorderId = z.uuid()
 
 export const contract = {
   reads: {
-    '/day': { answers: day },
-    '/me': { answers: me },
+    '/day': { feature: null, answers: day },
+    '/me': { feature: null, answers: me },
     /** The barn's dashboard: what is happening today, composed by the server (#67). */
-    '/home': { answers: homePage },
-    '/volunteers': { answers: people },
+    '/home': { feature: null, answers: homePage },
+    '/volunteers': { feature: null, answers: people },
     /**
      * Who an Urgent Send would reach (#77). On the read-everything floor: it
      * is a count and never a contact detail, and the two carve-outs ADR 0010
      * makes from the floor are the details themselves and the audit log.
      */
-    '/reach': { answers: reachReport },
-    '/release-versions': { answers: releaseVersionList },
-    '/audit': { answers: auditLog },
-    '/spaces': { answers: spaceList },
-    '/horses': { answers: horseList },
+    '/reach': { feature: null, answers: reachReport },
+    '/release-versions': { feature: 'release_required', answers: releaseVersionList },
+    '/audit': { feature: null, answers: auditLog },
+    '/spaces': { feature: null, answers: spaceList },
+    '/horses': { feature: 'horse_records', answers: horseList },
     /** The first parameterised path — see `PathParamNames` above. */
-    '/horses/:horseId': { answers: horseProfile },
-    '/suppliers': { answers: supplierList },
-    '/products': { answers: productList },
+    '/horses/:horseId': { feature: 'horse_records', answers: horseProfile },
+    '/suppliers': { feature: null, answers: supplierList },
+    '/products': { feature: null, answers: productList },
     /** The read-only screen of posted numbers, and the rescue's standing rules (ADR 0014). */
-    '/contacts': { answers: contactsPage },
+    '/contacts': { feature: null, answers: contactsPage },
     /** Unexpired Announcements, newest posted first — the home screen's own read (#46, ADR 0018). */
-    '/announcements': { answers: announcementList },
+    '/announcements': { feature: null, answers: announcementList },
     /**
      * The Board. The one endpoint the barn's tablet may read, and the only one
      * whose authorization is not a person (ADR 0022).
      */
-    '/board': { answers: board },
+    '/board': { feature: 'board', answers: board },
     /** The recurring commitments and their Standing Rosters (ADR 0001). */
-    '/shift-patterns': { answers: shiftPatternList },
+    '/shift-patterns': { feature: null, answers: shiftPatternList },
     /** The schedule: every Shift from today to the end of the horizon, rosters and all. */
-    '/shifts': { answers: shiftList },
+    '/shifts': { feature: null, answers: shiftList },
     /** One dated Shift's checklist — its own Items, the day's, and its Prep owed (ADR 0013). */
-    '/shifts/:shiftId': { answers: shiftChecklist },
+    '/shifts/:shiftId': { feature: null, answers: shiftChecklist },
     /** The numbers the rescue owns, and the decisions still owed (ADR 0015). */
-    '/thresholds': { answers: thresholds },
+    '/thresholds': { feature: 'weather', answers: thresholds },
     /** Today's Reading, whole — the hours it read as well as what they resolved to. */
-    '/weather': { answers: weather },
+    '/weather': { feature: 'weather', answers: weather },
     /** The Task catalogue (ADR 0013). */
-    '/tasks': { answers: taskList },
+    '/tasks': { feature: null, answers: taskList },
     /** Which Shift Type normally does which Task, and the decisions still owed (ADR 0013). */
-    '/task-assignments': { answers: taskAssignmentList },
+    '/task-assignments': { feature: null, answers: taskAssignmentList },
     /** The sign-in sheet, whole, behind `roster` — the hours report is built from this (ADR 0012). */
-    '/attendance': { answers: attendanceLedger },
+    '/attendance': { feature: 'attendance', answers: attendanceLedger },
     /** One Attendance's own Observations — the Visit sign-out screen's own read (ADR 0014). */
-    '/observations/:attendanceId': { answers: observationList },
+    '/observations/:attendanceId': { feature: 'attendance', answers: observationList },
     /** Every Escalation, on the floor — a holder's open ones are this same read, filtered (ADR 0014). */
-    '/escalations': { answers: escalationList },
+    '/escalations': { feature: null, answers: escalationList },
     /** Every Product's days-of-supply forecast, whole (ADR 0019, #47). */
-    '/supplies': { answers: suppliesForecast },
+    '/supplies': { feature: 'supplies', answers: suppliesForecast },
     /** Every Reorder, on the floor — a holder's own open ones are this same read, filtered (ADR 0019). */
-    '/reorders': { answers: reorderList },
+    '/reorders': { feature: 'supplies', answers: reorderList },
   },
   writes: {
+    /**
+     * One of the Organisation's Settings, switched by a holder of `grants`
+     * with a reason the audit entry carries (ADR 0031). Refused while a
+     * Feature that needs it is in use, or while one it needs is not, naming
+     * what is in the way; it never switches anything else to make room.
+     *
+     * Belongs to no Feature, or switching a Feature back on would be refused
+     * for the Feature being off. `neverQueued`, because a policy for everyone
+     * at once is not something to land on Thursday from a pocket.
+     */
+    '/organisation/settings': {
+      feature: null,
+      accepts: z.object({
+        setting: z.enum(SETTINGS),
+        on: z.boolean(),
+        reason: z.string().min(1).max(500),
+      }),
+      answers: z.object({ settings: organisationSettings }),
+      neverQueued: true,
+    },
     /**
      * Your own name and mobile, changed by you (#68, ADR 0027).
      *
@@ -1709,6 +1757,7 @@ export const contract = {
      * this is not.
      */
     '/me/contact-details': {
+      feature: null,
       accepts: z.object({
         // Trimmed before it is measured: `min(1)` counts characters, so a name
         // of three spaces would pass it and reach the column as the empty
@@ -1733,12 +1782,14 @@ export const contract = {
      * a pocket on Thursday would text a stranger about nothing.
      */
     '/me/mobile/code': {
+      feature: null,
       accepts: z.object({ mobile: z.string().min(1).max(60) }),
       answers: z.void(),
       neverQueued: true,
     },
     /** Moves your number, once the code proves the handset (#78, ADR 0029). */
     '/me/mobile': {
+      feature: null,
       accepts: z.object({
         mobile: z.string().min(1).max(60),
         code: z.string().min(1).max(20),
@@ -1760,6 +1811,7 @@ export const contract = {
      * has since put back.
      */
     '/me/mobile/removal': {
+      feature: null,
       accepts: z.object({}),
       answers: z.void(),
       neverQueued: true,
@@ -1792,6 +1844,7 @@ export const contract = {
      * only find the column already clear.
      */
     '/me/sms-stop-clearance': {
+      feature: null,
       accepts: z.object({}),
       answers: z.void(),
     },
@@ -1809,6 +1862,7 @@ export const contract = {
      * would refuse and a volunteer still receives mail at.
      */
     '/me/email/code': {
+      feature: null,
       accepts: z.object({ email: z.string().min(3).max(320) }),
       answers: z.void(),
       neverQueued: true,
@@ -1826,6 +1880,7 @@ export const contract = {
      * is now signed out.
      */
     '/me/email': {
+      feature: null,
       accepts: z.object({
         email: z.string().min(3).max(320),
         code: z.string().min(1).max(20),
@@ -1840,6 +1895,7 @@ export const contract = {
      * validator would refuse and a volunteer still receives mail at.
      */
     '/volunteers': {
+      feature: null,
       accepts: z.object({
         name: z.string().min(1).max(200),
         email: z.string().min(1).max(320),
@@ -1866,6 +1922,7 @@ export const contract = {
      * on without waiting for the carrier to hear it.
      */
     '/volunteers/sms-consent': {
+      feature: null,
       accepts: z.object({ volunteerId, consented: z.boolean() }),
       answers: z.void(),
     },
@@ -1884,10 +1941,12 @@ export const contract = {
      * sentence and it has its own column above.
      */
     '/volunteers/sms-stop-clearance': {
+      feature: null,
       accepts: z.object({ volunteerId }),
       answers: z.void(),
     },
     '/volunteers/date-of-birth': {
+      feature: null,
       accepts: z.object({
         volunteerId,
         dateOfBirth: dayOfTheOrganisation,
@@ -1897,10 +1956,12 @@ export const contract = {
       answers: z.void(),
     },
     '/volunteers/orientation': {
+      feature: 'orientation_required',
       accepts: z.object({ volunteerId, orientedOn: dayOfTheOrganisation }),
       answers: z.void(),
     },
     '/volunteers/consent': {
+      feature: 'consent_required',
       accepts: z.object({
         volunteerId,
         consentedOn: dayOfTheOrganisation,
@@ -1909,6 +1970,7 @@ export const contract = {
       answers: z.void(),
     },
     '/volunteers/release': {
+      feature: 'release_required',
       accepts: z.object({
         volunteerId,
         releaseVersionId: z.uuid(),
@@ -1918,18 +1980,22 @@ export const contract = {
       answers: z.object({ signatureId: z.string() }),
     },
     '/volunteers/release-revocation': {
+      feature: 'release_required',
       accepts: z.object({ signatureId: z.uuid(), reason }),
       answers: z.void(),
     },
     '/volunteers/removal': {
+      feature: null,
       accepts: z.object({ volunteerId, reason }),
       answers: z.void(),
     },
     '/volunteers/roles': {
+      feature: null,
       accepts: z.object({ volunteerId, role: z.enum(ROLES), reason }),
       answers: z.void(),
     },
     '/volunteers/role-revocation': {
+      feature: null,
       accepts: z.object({ volunteerId, role: z.enum(ROLES), reason }),
       answers: z.void(),
     },
@@ -1939,6 +2005,7 @@ export const contract = {
      * *revoked* in the same breath.
      */
     '/volunteers/medication-authority': {
+      feature: 'medication_authority',
       accepts: z.object({ volunteerId, granted: z.boolean(), reason }),
       answers: z.void(),
     },
@@ -1948,6 +2015,7 @@ export const contract = {
      * and audit entry.
      */
     '/volunteers/orientation/batch': {
+      feature: 'orientation_required',
       accepts: z.object({ volunteerIds, orientedOn: dayOfTheOrganisation }),
       answers: volunteerBatchAnswer('orientation'),
     },
@@ -1959,6 +2027,7 @@ export const contract = {
      * answer to decide it from.
      */
     '/volunteers/release/batch': {
+      feature: 'release_required',
       accepts: z.object({
         volunteerIds,
         releaseVersionId: z.uuid(),
@@ -1971,11 +2040,13 @@ export const contract = {
      * **Grant only**: a bulk revocation locks twelve people out mid-week.
      */
     '/volunteers/roles/batch': {
+      feature: null,
       accepts: z.object({ volunteerIds, role: z.enum(ROLES), reason }),
       answers: volunteerBatchAnswer('roles'),
     },
     /** Either direction, as the single write — a course passes or lapses for a list (#100). */
     '/volunteers/medication-authority/batch': {
+      feature: 'medication_authority',
       accepts: z.object({ volunteerIds, granted: z.boolean(), reason }),
       answers: volunteerBatchAnswer('medicationAuthority'),
     },
@@ -1987,10 +2058,12 @@ export const contract = {
      * not parse.
      */
     '/volunteers/sms-consent/batch': {
+      feature: null,
       accepts: z.object({ volunteerIds, consented: z.literal(false) }),
       answers: volunteerBatchAnswer('smsConsent'),
     },
     '/release-versions': {
+      feature: 'release_required',
       accepts: z.object({
         label: z.string().min(1).max(200),
         validFrom: dayOfTheOrganisation,
@@ -2003,6 +2076,7 @@ export const contract = {
       answers: z.object({ releaseVersionId: z.string() }),
     },
     '/spaces': {
+      feature: null,
       accepts: z.object({ kind: spaceKind, name: z.string().min(1).max(200) }),
       answers: z.object({ spaceId: z.string() }),
     },
@@ -2022,6 +2096,7 @@ export const contract = {
      * that are missing.
      */
     '/spaces/batch': {
+      feature: null,
       accepts: z.object({
         kind: spaceKind,
         names: z.array(z.string().min(1).max(200)).min(1).max(MOST_SPACES_AT_ONCE),
@@ -2038,15 +2113,18 @@ export const contract = {
      * to make it, never a gate sensor (ADR 0002).
      */
     '/spaces/edit': {
+      feature: null,
       accepts: z.object({ spaceId, kind: spaceKind, name: z.string().min(1).max(200), reason }),
       answers: z.void(),
     },
     /** `retiredOn: null` corrects a mistaken Retirement — a date, never a delete (ADR 0002). */
     '/spaces/retirement': {
+      feature: null,
       accepts: z.object({ spaceId, retiredOn: dayOfTheOrganisation.nullable(), reason }),
       answers: z.void(),
     },
     '/horses': {
+      feature: 'horse_records',
       accepts: z.object({
         name: z.string().min(1).max(200),
         halterColour: z.string().max(100).nullish(),
@@ -2058,6 +2136,7 @@ export const contract = {
     },
     /** A partial edit: an omitted field is unchanged, and `null` clears one that may be (ADR 0003). */
     '/horses/attributes': {
+      feature: 'horse_records',
       accepts: z.object({
         horseId,
         name: z.string().min(1).max(200).optional(),
@@ -2071,6 +2150,7 @@ export const contract = {
     },
     /** `spaceId: null` clears the assignment for that kind (ADR 0002). */
     '/horses/space': {
+      feature: 'horse_records',
       accepts: z.object({ horseId, kind: spaceKind, spaceId: spaceId.nullable() }),
       answers: z.void(),
     },
@@ -2083,6 +2163,7 @@ export const contract = {
      * because it is the same for everyone. `spaceId: null` brings them in.
      */
     '/horses/space/batch': {
+      feature: 'horse_records',
       accepts: z.object({
         horseIds: z.array(horseId).min(1).max(MOST_AT_ONCE),
         kind: z.enum(HERD_KINDS),
@@ -2095,6 +2176,7 @@ export const contract = {
     },
     /** `departedOn: null` corrects a mistaken Departure — a date, never a delete (ADR 0002, #32). */
     '/horses/departure': {
+      feature: 'horse_records',
       accepts: z.object({ horseId, departedOn: dayOfTheOrganisation.nullable(), reason }),
       answers: z.void(),
     },
@@ -2107,6 +2189,7 @@ export const contract = {
      * this Scope's holders.
      */
     '/alerts': {
+      feature: 'horse_records',
       accepts: z.object({
         horseId,
         kind: alertKind,
@@ -2118,6 +2201,7 @@ export const contract = {
     },
     /** Edits an Alert's text and kind in place — current state with an audit entry (ADR 0003, 0024). */
     '/alerts/edit': {
+      feature: 'horse_records',
       accepts: z.object({
         alertId,
         kind: alertKind,
@@ -2132,10 +2216,12 @@ export const contract = {
      * Alert is gone*, which is the question asked six months later.
      */
     '/alerts/end': {
+      feature: 'horse_records',
       accepts: z.object({ alertId, reason: z.string().trim().min(1).max(500) }),
       answers: z.void(),
     },
     '/suppliers': {
+      feature: null,
       accepts: z.object({
         name: z.string().min(1).max(200),
         url: z.string().max(2000).nullish(),
@@ -2144,6 +2230,7 @@ export const contract = {
       answers: z.object({ supplierId: z.string() }),
     },
     '/products': {
+      feature: null,
       accepts: z.object({
         name: z.string().min(1).max(200),
         kind: productKind,
@@ -2164,11 +2251,13 @@ export const contract = {
      * schedule, no new reading and no new Reorder (`product_retired`).
      */
     '/products/retirement': {
+      feature: null,
       accepts: z.object({ productId, retiredOn: dayOfTheOrganisation.nullable(), reason }),
       answers: z.void(),
     },
     /** A partial edit, the same discipline `/horses/attributes` follows (ADR 0003, ADR 0019). */
     '/products/edit': {
+      feature: null,
       accepts: z.object({
         productId,
         name: z.string().min(1).max(200).optional(),
@@ -2183,6 +2272,7 @@ export const contract = {
     },
     /** Posts a Contact, under `roster` (ADR 0014). */
     '/contacts': {
+      feature: null,
       accepts: z.object({
         name: z.string().min(1).max(200),
         number: z.string().min(1).max(50),
@@ -2193,6 +2283,7 @@ export const contract = {
     },
     /** A partial edit, the same discipline `/products/edit` follows (ADR 0003). */
     '/contacts/edit': {
+      feature: null,
       accepts: z.object({
         contactId,
         name: z.string().min(1).max(200).optional(),
@@ -2205,11 +2296,13 @@ export const contract = {
     },
     /** Adds a standing rule — the Reminders panel's residue, under `roster` (ADR 0018). */
     '/standing-rules': {
+      feature: null,
       accepts: z.object({ text: z.string().min(1).max(500) }),
       answers: z.object({ standingRuleId: z.string() }),
     },
     /** Edits a standing rule's text in place. */
     '/standing-rules/edit': {
+      feature: null,
       accepts: z.object({ standingRuleId, text: z.string().min(1).max(500), reason }),
       answers: z.void(),
     },
@@ -2225,6 +2318,7 @@ export const contract = {
      * they have Thursday covered.
      */
     '/announcements': {
+      feature: null,
       accepts: z.object({ text: z.string().min(1).max(2000), expiresOn: dayOfTheOrganisation }),
       answers: z.object({ announcementId: z.string() }),
       neverQueued: true,
@@ -2245,11 +2339,13 @@ export const contract = {
      * as medium, not as ledger.
      */
     '/announcements/text': {
+      feature: null,
       accepts: z.object({ announcementId }),
       answers: urgentSent,
       neverQueued: true,
     },
     '/announcements/edit': {
+      feature: null,
       accepts: z.object({
         announcementId,
         text: z.string().min(1).max(2000).optional(),
@@ -2264,6 +2360,7 @@ export const contract = {
      * holder retires a schedule, as a version rather than a deletion.
      */
     '/feed-schedules': {
+      feature: 'horse_records',
       accepts: z.object({
         horseId,
         shiftType,
@@ -2274,6 +2371,7 @@ export const contract = {
     },
     /** A recurring commitment. It generates nothing by itself (ADR 0001). */
     '/shift-patterns': {
+      feature: null,
       accepts: z.object({
         weekday,
         shiftType,
@@ -2292,6 +2390,7 @@ export const contract = {
      * and next Tuesday keeps the old one.
      */
     '/shift-patterns/edit': {
+      feature: null,
       accepts: z.object({
         shiftPatternId: z.uuid(),
         startTime: timeOfDay.optional(),
@@ -2319,6 +2418,7 @@ export const contract = {
      * number somebody picked.
      */
     '/shift-patterns/batch': {
+      feature: null,
       accepts: z.object({
         shiftType,
         weekdays: z.array(weekday).min(1),
@@ -2333,6 +2433,7 @@ export const contract = {
     },
     /** Somebody onto a Standing Roster — the first door the #34 gates stand at. */
     '/shift-patterns/roster': {
+      feature: null,
       accepts: z.object({
         shiftPatternId: z.uuid(),
         volunteerId,
@@ -2355,10 +2456,12 @@ export const contract = {
      * morning without deleting the Shifts it already made (ADR 0001).
      */
     '/shift-patterns/retirement': {
+      feature: null,
       accepts: z.object({ shiftPatternId: z.uuid(), retired: z.boolean(), reason }),
       answers: z.void(),
     },
     '/shift-patterns/roster-removal': {
+      feature: null,
       accepts: z.object({
         shiftPatternId: z.uuid(),
         volunteerId,
@@ -2372,11 +2475,13 @@ export const contract = {
      * twice — the second run creates nothing.
      */
     '/shifts/generation': {
+      feature: null,
       accepts: z.object({}),
       answers: z.object({ created: z.number(), through: dayOfTheOrganisation }),
     },
     /** A Pop-up: a Shift with no Pattern behind it, staffed by Sign-up (ADR 0011). */
     '/shifts': {
+      feature: null,
       accepts: z.object({
         day: dayOfTheOrganisation,
         startTime: timeOfDay,
@@ -2400,6 +2505,7 @@ export const contract = {
      * is worse than one refused while the Lead can still say it out loud.
      */
     '/shifts/edit': {
+      feature: null,
       accepts: z.object({
         shiftId: z.uuid(),
         startTime: timeOfDay.optional(),
@@ -2411,10 +2517,12 @@ export const contract = {
     },
     /** The Coordinator putting somebody on one dated Shift — the gates' second door. */
     '/shifts/roster': {
+      feature: null,
       accepts: z.object({ shiftId: z.uuid(), volunteerId, position: assignablePosition }),
       answers: z.object({ rosterId: z.string() }),
     },
     '/shifts/roster-removal': {
+      feature: null,
       accepts: z.object({ shiftId: z.uuid(), volunteerId, reason }),
       answers: z.void(),
     },
@@ -2424,12 +2532,14 @@ export const contract = {
      * volunteer lacks** (ADR 0011).
      */
     '/shifts/cover': {
+      feature: null,
       accepts: z.object({ shiftId: z.uuid() }),
       answers: z.object({ rosterId: z.string() }),
       neverQueued: true,
     },
     /** A Drop: taking yourself off one dated Shift, and never off the Pattern. */
     '/shifts/drop': {
+      feature: null,
       accepts: z.object({ shiftId: z.uuid(), reason }),
       answers: z.void(),
       neverQueued: true,
@@ -2450,6 +2560,7 @@ export const contract = {
      * was restated to catch.
      */
     '/shifts/acting-lead': {
+      feature: 'leads',
       accepts: z.object({ shiftId: z.uuid() }),
       answers: z.object({ rosterId: z.string() }),
       neverQueued: true,
@@ -2468,6 +2579,7 @@ export const contract = {
      * transport for a fact, which is exactly where ADR 0018 leaves it.
      */
     '/shifts/short': {
+      feature: null,
       accepts: z.object({ shiftId: z.uuid(), short: z.boolean() }),
       answers: z.void(),
     },
@@ -2485,6 +2597,7 @@ export const contract = {
      * visible rather than assumed.
      */
     '/shifts/short/text': {
+      feature: null,
       accepts: z.object({ shiftId: z.uuid() }),
       answers: urgentSent,
       neverQueued: true,
@@ -2503,6 +2616,7 @@ export const contract = {
      * Coordinator has to be able to see (ADR 0009).
      */
     '/shifts/digest': {
+      feature: null,
       accepts: z.object({}),
       answers: z.object({
         recipients: z.number(),
@@ -2515,6 +2629,7 @@ export const contract = {
      * among is fixed — this is the whole of it, and there is no ninth field.
      */
     '/tasks': {
+      feature: null,
       accepts: z.object({
         subjectKind: taskSubjectKind,
         priority: taskPriority,
@@ -2534,6 +2649,7 @@ export const contract = {
      * has already produced meant, which is bigger than a catalogue correction.
      */
     '/tasks/edit': {
+      feature: null,
       accepts: z.object({
         taskId: z.uuid(),
         priority: taskPriority.optional(),
@@ -2554,6 +2670,7 @@ export const contract = {
      * match the Task's own `subjectKind`, checked on the server.
      */
     '/task-assignments': {
+      feature: null,
       accepts: z.object({
         taskId: z.uuid(),
         horseId: horseId.nullable(),
@@ -2576,6 +2693,7 @@ export const contract = {
      * discipline that makes generation idempotent makes this idempotent too.
      */
     '/items/materialization': {
+      feature: null,
       accepts: z.object({}),
       answers: z.object({ day: dayOfTheOrganisation, created: z.number() }),
     },
@@ -2590,6 +2708,7 @@ export const contract = {
      * what a rescue recalibrating against a different provider would do.
      */
     '/thresholds': {
+      feature: 'weather',
       accepts: z.object({
         horseId: horseId.nullable(),
         kind: thresholdKind,
@@ -2612,6 +2731,7 @@ export const contract = {
      * a desk does it, which is the same act with a different hand on it.
      */
     '/weather/readings': {
+      feature: 'weather',
       accepts: z.object({}),
       answers: z.object({
         readingId: z.string(),
@@ -2625,6 +2745,7 @@ export const contract = {
      * weighed today is not an edit to a care instruction (`CONTEXT.md`'s Weight).
      */
     '/measurements': {
+      feature: 'horse_records',
       accepts: z.object({
         horseId,
         kind: measurementKind,
@@ -2649,6 +2770,7 @@ export const contract = {
      * `neverQueued`.
      */
     '/attendance/sign-in': {
+      feature: 'attendance',
       accepts: z.object({
         volunteerId,
         shiftId: shiftId.nullish(),
@@ -2672,6 +2794,7 @@ export const contract = {
      * not attest (ADR 0012, #45).
      */
     '/attendance/sign-out': {
+      feature: 'attendance',
       accepts: z.object({
         volunteerId,
         shiftId: shiftId.nullish(),
@@ -2695,6 +2818,7 @@ export const contract = {
      * tick is true whether or not the app knows it yet.
      */
     '/items/done': {
+      feature: null,
       accepts: z.object({ shiftId: z.uuid(), itemId: z.uuid() }),
       answers: z.object({ itemOutcomeId: z.string() }),
     },
@@ -2704,6 +2828,7 @@ export const contract = {
      * tolerance the only honest outcome left is Not done with a reason.
      */
     '/items/drop': {
+      feature: null,
       accepts: z.object({ shiftId: z.uuid(), itemId: z.uuid(), reason }),
       answers: z.object({ itemOutcomeId: z.string() }),
     },
@@ -2715,6 +2840,7 @@ export const contract = {
      * we did not blanket" — without the plan itself ever changing mid-Shift.
      */
     '/items/not-done': {
+      feature: null,
       accepts: z.object({
         shiftId: z.uuid(),
         itemId: z.uuid(),
@@ -2729,6 +2855,7 @@ export const contract = {
      * to be rostered, naming somebody else needs Shift Authority.
      */
     '/items/assign': {
+      feature: null,
       accepts: z.object({
         shiftId: z.uuid(),
         itemId: z.uuid(),
@@ -2742,6 +2869,7 @@ export const contract = {
      * officer add to a Shift's own record once its Lead's window has closed.
      */
     '/shifts/notes': {
+      feature: null,
       accepts: z.object({
         shiftId: z.uuid(),
         text: z.string().min(1).max(2000),
@@ -2758,6 +2886,7 @@ export const contract = {
      * fact — there is no reopen.
      */
     '/shifts/close': {
+      feature: null,
       accepts: z.object({ shiftId: z.uuid() }),
       answers: z.object({ closedAt: z.number() }),
     },
@@ -2772,6 +2901,7 @@ export const contract = {
      * never be Shift Authority's own type (`src/server/api/route.ts`).
      */
     '/observations': {
+      feature: null,
       accepts: z.object({
         shiftId: shiftId.nullish(),
         text: z.string().min(1).max(2000),
@@ -2789,6 +2919,7 @@ export const contract = {
      * dispositions the Observation itself the moment it lands.
      */
     '/observations/note': {
+      feature: 'attendance',
       accepts: z.object({ observationId }),
       answers: z.void(),
     },
@@ -2801,6 +2932,7 @@ export const contract = {
      * where they differ from the Observation's.
      */
     '/observations/disposition': {
+      feature: null,
       accepts: z.object({
         shiftId: z.uuid(),
         observationId,
@@ -2818,6 +2950,7 @@ export const contract = {
      * may carry many Escalations, and they share no state with each other.
      */
     '/escalations': {
+      feature: null,
       accepts: z.object({
         observationId,
         scope: z.enum(DOMAIN_SCOPES),
@@ -2830,6 +2963,7 @@ export const contract = {
      * (ADR 0014). Anyone signed in, before close and after.
      */
     '/escalations/comments': {
+      feature: null,
       accepts: z.object({ escalationId, text: z.string().min(1).max(2000) }),
       answers: z.object({ commentId: z.string() }),
     },
@@ -2838,6 +2972,7 @@ export const contract = {
      * never the escalator, never the reporter, and never a reopen (ADR 0014).
      */
     '/escalations/close': {
+      feature: null,
       accepts: z.object({ escalationId, note: z.string().min(1).max(2000) }),
       answers: z.void(),
     },
@@ -2851,6 +2986,7 @@ export const contract = {
      * `src/server/supplies/records.ts` runs the actual check.
      */
     '/supplies/readings': {
+      feature: 'supplies',
       accepts: z.object({
         productId,
         daysRemaining: z.number().nonnegative(),
@@ -2865,6 +3001,7 @@ export const contract = {
      * no state with it (ADR 0019).
      */
     '/reorders': {
+      feature: 'supplies',
       accepts: z.object({ productId, escalationId: escalationId.nullish() }),
       answers: z.object({ reorderId: z.string() }),
     },
@@ -2873,11 +3010,13 @@ export const contract = {
      * Escalation's own thread, never floor-writable (ADR 0019).
      */
     '/reorders/comments': {
+      feature: 'supplies',
       accepts: z.object({ reorderId, text: z.string().min(1).max(2000) }),
       answers: z.object({ commentId: z.string() }),
     },
     /** Closes a Reorder with a note, under `supplies` — there is no reopen (ADR 0019). */
     '/reorders/close': {
+      feature: 'supplies',
       accepts: z.object({ reorderId, note: z.string().min(1).max(2000) }),
       answers: z.void(),
     },
@@ -2903,6 +3042,7 @@ export const contract = {
      * paid call.
      */
     '/whiteboard-read': {
+      feature: null,
       accepts: z.object({
         panel: whiteboardPanel,
         mediaType: z.enum(WHITEBOARD_IMAGE_TYPES),

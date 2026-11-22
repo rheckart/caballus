@@ -29,6 +29,7 @@
  * nothing can pick out mechanically — `/admin/products` calls four.
  */
 import type { DomainScope } from './domain-scopes'
+import { isInUse, type FeatureGate, type Settings } from './settings'
 
 /**
  * The two groups, and neither is the word that first suggested itself.
@@ -66,6 +67,12 @@ export interface Destination {
    * holding both would be offered to nobody.
    */
   readonly scopes: readonly DomainScope[]
+  /**
+   * The Feature this Destination belongs to, or `null` (ADR 0031). Hidden
+   * while the Organisation does not use it — cosmetic like the rest of this
+   * file, since `mutation` refuses the writes on its own.
+   */
+  readonly feature: FeatureGate | null
 }
 
 /**
@@ -78,12 +85,12 @@ export interface Destination {
  * person at a desk still opens it from the sidebar.
  */
 export const DESTINATIONS = [
-  { to: '/', label: 'Home', group: 'general', scopes: [] },
-  { to: '/shifts', label: 'Shifts', group: 'general', scopes: [] },
-  { to: '/horses', label: 'Horses', group: 'general', scopes: [] },
-  { to: '/board', label: 'Feed board', group: 'general', scopes: [] },
-  { to: '/supplies', label: 'Supplies', group: 'general', scopes: [] },
-  { to: '/contacts', label: 'Contacts', group: 'general', scopes: [] },
+  { to: '/', label: 'Home', group: 'general', feature: null, scopes: [] },
+  { to: '/shifts', label: 'Shifts', group: 'general', feature: null, scopes: [] },
+  { to: '/horses', label: 'Horses', group: 'general', feature: 'horse_records', scopes: [] },
+  { to: '/board', label: 'Feed board', group: 'general', feature: 'board', scopes: [] },
+  { to: '/supplies', label: 'Supplies', group: 'general', feature: 'supplies', scopes: [] },
+  { to: '/contacts', label: 'Contacts', group: 'general', feature: null, scopes: [] },
   /**
    * The barn's one gated Destination, and the exception ADR 0026 names. #43
    * put the whole Attendance ledger behind `roster` for the desktop hours
@@ -93,31 +100,76 @@ export const DESTINATIONS = [
    * It is not in the bottom tab bar, which is what keeps that bar's shape
    * fixed: a volunteer finds Shifts in the same place every time.
    */
-  { to: '/attendance', label: 'Attendance', group: 'general', scopes: ['roster'] },
-  { to: '/escalations', label: 'Escalations', group: 'general', scopes: [] },
+  {
+    to: '/attendance',
+    label: 'Attendance',
+    group: 'general',
+    feature: 'attendance',
+    scopes: ['roster'],
+  },
+  { to: '/escalations', label: 'Escalations', group: 'general', feature: null, scopes: [] },
 
-  { to: '/admin/volunteers', label: 'Volunteers', group: 'admin', scopes: ['roster'] },
-  { to: '/admin/horses', label: 'Horses', group: 'admin', scopes: ['horse_care'] },
-  { to: '/admin/spaces', label: 'Spaces', group: 'admin', scopes: ['horse_care'] },
+  {
+    to: '/admin/volunteers',
+    label: 'Volunteers',
+    group: 'admin',
+    feature: null,
+    scopes: ['roster'],
+  },
+  {
+    to: '/admin/horses',
+    label: 'Horses',
+    group: 'admin',
+    feature: 'horse_records',
+    scopes: ['horse_care'],
+  },
+  { to: '/admin/spaces', label: 'Spaces', group: 'admin', feature: null, scopes: ['horse_care'] },
   {
     to: '/admin/products',
     label: 'Products',
     group: 'admin',
+    feature: null,
     scopes: ['horse_care', 'supplies'],
   },
-  { to: '/admin/shift-patterns', label: 'Shift patterns', group: 'admin', scopes: ['roster'] },
-  { to: '/admin/tasks', label: 'Tasks', group: 'admin', scopes: ['horse_care'] },
-  { to: '/admin/thresholds', label: 'Thresholds', group: 'admin', scopes: ['horse_care'] },
-  { to: '/admin/attendance', label: 'Hours', group: 'admin', scopes: ['roster'] },
-  { to: '/admin/release-versions', label: 'Release versions', group: 'admin', scopes: ['roster'] },
-  { to: '/admin/contacts', label: 'Contacts', group: 'admin', scopes: ['roster'] },
+  {
+    to: '/admin/shift-patterns',
+    label: 'Shift patterns',
+    group: 'admin',
+    feature: null,
+    scopes: ['roster'],
+  },
+  { to: '/admin/tasks', label: 'Tasks', group: 'admin', feature: null, scopes: ['horse_care'] },
+  {
+    to: '/admin/thresholds',
+    label: 'Thresholds',
+    group: 'admin',
+    feature: 'weather',
+    scopes: ['horse_care'],
+  },
+  {
+    to: '/admin/attendance',
+    label: 'Hours',
+    group: 'admin',
+    feature: 'attendance',
+    scopes: ['roster'],
+  },
+  {
+    to: '/admin/release-versions',
+    label: 'Release versions',
+    group: 'admin',
+    feature: 'release_required',
+    scopes: ['roster'],
+  },
+  { to: '/admin/contacts', label: 'Contacts', group: 'admin', feature: null, scopes: ['roster'] },
   {
     to: '/admin/whiteboard-read',
     label: 'Read the whiteboard',
     group: 'admin',
+    feature: null,
     scopes: ['horse_care', 'roster'],
   },
-  { to: '/admin/audit', label: 'Audit log', group: 'admin', scopes: ['roster'] },
+  { to: '/admin/audit', label: 'Audit log', group: 'admin', feature: null, scopes: ['roster'] },
+  { to: '/admin/settings', label: 'Settings', group: 'admin', feature: null, scopes: ['grants'] },
 ] as const satisfies readonly Destination[]
 
 /**
@@ -153,6 +205,7 @@ export type ListedDestination = (typeof DESTINATIONS)[number]
 export const ACCOUNT_DESTINATION = {
   to: '/me',
   label: 'Edit your details',
+  feature: null,
   scopes: [],
 } as const satisfies Omit<Destination, 'group'>
 
@@ -177,12 +230,16 @@ export interface OfferedGroup {
  * The server refuses on its own, and would refuse a request made by typing the
  * path whether or not this function ever ran.
  */
-export function navigationFor(held: readonly DomainScope[]): readonly OfferedGroup[] {
+export function navigationFor(
+  held: readonly DomainScope[],
+  settings: Settings,
+): readonly OfferedGroup[] {
   const holds = new Set(held)
   return NAVIGATION_GROUPS.flatMap((group) => {
     const destinations = DESTINATIONS.filter(
       (destination) =>
         destination.group === group &&
+        isInUse(destination.feature, settings) &&
         (destination.scopes.length === 0 || destination.scopes.some((scope) => holds.has(scope))),
     )
     return destinations.length === 0 ? [] : [{ group, name: GROUP_NAMES[group], destinations }]

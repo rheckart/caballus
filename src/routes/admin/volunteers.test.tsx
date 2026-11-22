@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { refused, stubApi } from '../../test/api-stub'
 import { chooseOption, renderRoutes } from '../../test/route-harness'
 import { Route } from './volunteers'
+import { RESCUE_SHAPE } from '../../shared/settings'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -40,6 +41,7 @@ const joy = {
   behindRoster: {
     smsConsentAt: null,
     smsStoppedAt: null,
+    settings: RESCUE_SHAPE,
     email: 'joy@example.com',
     mobile: null,
     dateOfBirth: '1990-04-02',

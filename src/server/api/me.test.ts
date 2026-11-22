@@ -49,6 +49,7 @@ import { forgetIdentities } from '../../test/identities'
 import { anonymousContext } from '../request-context'
 import { api, buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
+import { RESCUE_SHAPE } from '../../shared/settings'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -372,6 +373,7 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
         smsConsentAt: null,
         smsStoppedAt: null,
         domainScopes: [],
+        settings: RESCUE_SHAPE,
       })
     })
   })

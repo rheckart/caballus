@@ -57,10 +57,15 @@ const testContract = {
   reads: {},
   writes: {
     '/ticks': {
+      feature: null,
       accepts: z.object({ tickId: z.uuid(), item: z.string() }),
       answers: z.looseObject({}),
     },
-    '/quiet': { accepts: z.object({ tickId: z.uuid(), item: z.string() }), answers: z.void() },
+    '/quiet': {
+      feature: null,
+      accepts: z.object({ tickId: z.uuid(), item: z.string() }),
+      answers: z.void(),
+    },
   },
 } as const satisfies Contract
 
