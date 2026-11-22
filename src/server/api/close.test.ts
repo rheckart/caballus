@@ -89,6 +89,7 @@ describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
 
   afterEach(async () => {
     await wipe({ keepOrg: true })
+    await owner`update orgs set uses_leads = true where id = ${FIELD_BARN}`
   })
 
   afterAll(async () => {
@@ -391,6 +392,61 @@ describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
         reason: 'It warmed up — we did not blanket.',
       })
       expect(notDone.status).toBe(201)
+    })
+  })
+
+  describe('where the Organisation does not use Leads (ADR 0031)', () => {
+    async function withoutLeads(): Promise<void> {
+      await owner`update orgs set uses_leads = false where id = ${FIELD_BARN}`
+    }
+
+    it('lets a lone rostered volunteer drop a Discretionary Item and close their own Shift', async () => {
+      const shiftId = await todaysShift()
+      await groomTask()
+      await materialize()
+      const mike = await volunteer('Mike Dar')
+      await rosterOnto(shiftId, mike)
+      const itemId = await rescueItemId(shiftId)
+      await withoutLeads()
+
+      const dropped = await post(apiAs(mike, []), '/items/drop', {
+        shiftId,
+        itemId,
+        reason: 'Trailer had a flat.',
+      })
+      expect(dropped.status).toBe(201)
+
+      const closed = await post(apiAs(mike, []), '/shifts/close', { shiftId })
+      expect(closed.status).toBe(200)
+    })
+
+    it('still refuses a Worker who is not rostered on the Shift and holds no roster', async () => {
+      const shiftId = await todaysShift()
+      await groomTask()
+      await materialize()
+      await rosterOnto(shiftId, await volunteer('Mike Dar'))
+      const itemId = await rescueItemId(shiftId)
+      const stranger = await volunteer('Somebody Else')
+      await withoutLeads()
+
+      expect((await post(apiAs(stranger, []), '/items/drop', { shiftId, itemId })).status).toBe(403)
+      expect((await post(apiAs(stranger, []), '/shifts/close', { shiftId })).status).toBe(403)
+    })
+
+    it('reports no Shift as having no Lead, and refuses a claim to Acting Lead in words', async () => {
+      const shiftId = await todaysShift()
+      const mike = await volunteer('Mike Dar')
+      await rosterOnto(shiftId, mike)
+      await withoutLeads()
+
+      const listed = shiftList.parse((await get(apiAs(mike, []), '/shifts')).body)
+      const shift = listed.shifts.find((each) => each.id === shiftId)
+      expect(shift?.staffing.gaps).not.toContain('no_lead')
+      expect(shift?.staffing.suggestedActingLead).toBeNull()
+
+      const claimed = await post(apiAs(mike, []), '/shifts/acting-lead', { shiftId })
+      expect(claimed.status).toBe(403)
+      expect(claimed.body.error).toBe('feature_not_used')
     })
   })
 

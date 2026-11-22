@@ -355,7 +355,7 @@ export function Supplies() {
     const standing = today?.roster.find(
       (member) => member.volunteerId === me.volunteerId && member.endedAs === null,
     )
-    return standing !== undefined && carriesShiftAuthority(standing.position)
+    return standing !== undefined && carriesShiftAuthority(standing.position, me.settings)
       ? (today?.id ?? null)
       : null
   }, [shifts, me, forecast])

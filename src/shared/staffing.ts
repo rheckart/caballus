@@ -32,7 +32,7 @@ import type { DayString } from './time'
  * defaulted, so a caller cannot forget that an Organisation without Medication
  * Authority has no _nobody who can give medication_ to report.
  */
-export type StaffingSettings = Pick<Settings, 'medication_authority'>
+export type StaffingSettings = Pick<Settings, 'medication_authority' | 'leads'>
 
 /**
  * The four gaps ADR 0011 names, **and no others**. A fifth is a decision
@@ -133,7 +133,11 @@ export function staffingGaps(
   if (present.length === 0) return ['unstaffed']
 
   const gaps: StaffingGap[] = []
-  if (!present.some((member) => carriesShiftAuthority(member.position))) gaps.push('no_lead')
+  // Where the Organisation does not use Leads, everyone rostered carries Shift
+  // Authority, so a staffed Shift always has somebody in charge (ADR 0031).
+  if (!present.some((member) => carriesShiftAuthority(member.position, settings))) {
+    gaps.push('no_lead')
+  }
   if (present.length < shift.targetHeadcount) gaps.push('below_target_headcount')
   if (
     settings.medication_authority &&
@@ -164,7 +168,7 @@ export function suggestedActingLead(
   settings: StaffingSettings,
 ): string | null {
   const present = standing(shift.roster)
-  if (present.some((member) => carriesShiftAuthority(member.position))) return null
+  if (present.some((member) => carriesShiftAuthority(member.position, settings))) return null
 
   // Without the Medication Authority Feature nobody's qualification is a reason
   // to lead, so the ranking falls back to tenure alone (ADR 0031).

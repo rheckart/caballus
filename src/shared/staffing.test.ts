@@ -195,6 +195,19 @@ describe('staffingGaps, where the Organisation does not use Medication Authority
   })
 })
 
+describe('staffingGaps, where the Organisation does not use Leads (ADR 0031)', () => {
+  it('never says no Lead, because everyone rostered holds Shift Authority', () => {
+    const lone = shift({ targetHeadcount: 1, roster: [member()] })
+
+    expect(staffingGaps(lone, { ...RESCUE_SHAPE, leads: false })).toEqual([])
+    expect(suggestedActingLead(lone, { ...RESCUE_SHAPE, leads: false })).toBeNull()
+  })
+
+  it('still says nobody at all for an empty Shift', () => {
+    expect(staffingGaps(shift(), FARM_SHAPE)).toEqual(['unstaffed'])
+  })
+})
+
 describe('suggestedActingLead', () => {
   it('suggests nobody where somebody already holds Shift Authority', () => {
     const led = shift({
@@ -238,7 +251,9 @@ describe('suggestedActingLead', () => {
       ],
     })
 
-    expect(suggestedActingLead(leaderless, FARM_SHAPE)).toBe('v-beth')
+    expect(suggestedActingLead(leaderless, { ...RESCUE_SHAPE, medication_authority: false })).toBe(
+      'v-beth',
+    )
   })
 
   it('breaks a tie on tenure, oldest first', () => {

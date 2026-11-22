@@ -203,6 +203,29 @@ export function asTimeOfDay(stored: string): string {
  */
 export const SHIFT_AUTHORITY_POSITIONS = ['lead', 'co_lead', 'acting_lead'] as const
 
-export function carriesShiftAuthority(position: ShiftPosition): boolean {
+/**
+ * Whether a position is one of the three that **lead** a Shift — the roster's
+ * own fact, independent of any Setting. A Lead row recorded while the
+ * Organisation used Leads stays a Lead in the record after it stops (ADR 0031);
+ * what it no longer does is confer anything every other row lacks.
+ */
+export function isLeadPosition(position: ShiftPosition): boolean {
   return (SHIFT_AUTHORITY_POSITIONS as readonly string[]).includes(position)
+}
+
+/**
+ * Whether a live roster row carries Shift Authority at this Organisation.
+ *
+ * **Where it does not use Leads, everyone rostered holds it** (ADR 0031,
+ * amending ADR 0010): Mike works his job alone and the Boss is not on it, and
+ * without this every Shift he ever worked would say _no Lead_ and nobody on it
+ * could close it. `roster` still reaches every Shift, which is how a Boss who
+ * is not on the job gets in. The Setting is a required argument, so no door
+ * can ask the question without deciding which Organisation it is asking about.
+ */
+export function carriesShiftAuthority(
+  position: ShiftPosition,
+  settings: { readonly leads: boolean },
+): boolean {
+  return !settings.leads || isLeadPosition(position)
 }

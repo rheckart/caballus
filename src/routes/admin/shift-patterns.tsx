@@ -152,6 +152,23 @@ function ShiftPatterns() {
   const [problem, setProblem] = useState<string | null>(null)
   const [said, setSaid] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Whether Lead and Co-Lead are offered at all (ADR 0031). Today's shape
+  // until `/me` answers, and on its own read so a slow one never holds up the
+  // schedule: the server takes any position either way.
+  const [usesLeads, setUsesLeads] = useState(true)
+
+  useEffect(() => {
+    let current = true
+    client
+      .get('/me')
+      .then((me) => {
+        if (current) setUsesLeads(me.settings.leads)
+      })
+      .catch(() => undefined)
+    return () => {
+      current = false
+    }
+  }, [])
 
   const load = useCallback(async () => {
     const [listedPatterns, listedShifts, listedPeople] = await Promise.all([
@@ -478,7 +495,13 @@ function ShiftPatterns() {
           </Empty>
         )}
         {patterns.patterns.map((pattern) => (
-          <PatternCard key={pattern.id} pattern={pattern} people={people} act={act} />
+          <PatternCard
+            key={pattern.id}
+            pattern={pattern}
+            people={people}
+            usesLeads={usesLeads}
+            act={act}
+          />
         ))}
 
         <AddPatterns act={act} busy={busy} />
@@ -659,10 +682,12 @@ function WhatIsMissing({ shift }: { shift: Shift }) {
 function PatternCard({
   pattern,
   people,
+  usesLeads,
   act,
 }: {
   pattern: Pattern
   people: People | null
+  usesLeads: boolean
   act: (work: () => Promise<unknown>, saying?: (answer: unknown) => string) => Promise<boolean>
 }) {
   /** Radix's Select cannot carry an empty-string item, so unpicked is ''. */
@@ -786,7 +811,9 @@ function PatternCard({
               client.post('/shift-patterns/roster', {
                 shiftPatternId: pattern.id,
                 volunteerId: who,
-                position: data.get('position') as AssignablePosition,
+                // Where the Organisation does not use Leads there is no choice
+                // to make: everybody rostered carries Shift Authority (ADR 0031).
+                position: (data.get('position') ?? 'volunteer') as AssignablePosition,
                 // ADR 0001's prompt, asked rather than assumed. A default
                 // either way would be the app deciding what the Coordinator
                 // meant about next Tuesday.
@@ -823,17 +850,19 @@ function PatternCard({
               </SelectContent>
             </Select>
           </Field>
-          <div className="min-w-0">
-            <Choice
-              legend="Position"
-              name="position"
-              defaultValue="volunteer"
-              options={ASSIGNABLE_POSITIONS.map((position) => ({
-                value: position,
-                label: POSITION_LABEL[position],
-              }))}
-            />
-          </div>
+          {usesLeads && (
+            <div className="min-w-0">
+              <Choice
+                legend="Position"
+                name="position"
+                defaultValue="volunteer"
+                options={ASSIGNABLE_POSITIONS.map((position) => ({
+                  value: position,
+                  label: POSITION_LABEL[position],
+                }))}
+              />
+            </div>
+          )}
           <div className="sm:col-span-2">
             <label htmlFor={`apply-${pattern.id}`} className={CHECK_LABEL}>
               <Checkbox

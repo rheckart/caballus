@@ -269,7 +269,7 @@ function MyShifts() {
                         signed in — a displayed fact, never a label the app
                         applies to a person (ADR 0012). */}
                     {member !== undefined &&
-                      carriesShiftAuthority(member.position) &&
+                      carriesShiftAuthority(member.position, me.settings) &&
                       shift.state === 'in_progress' && <RosteredAbsent shift={shift} />}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       {/* A Pop-up materializes no checklist — it authors its own
@@ -299,24 +299,25 @@ function MyShifts() {
                           the screen they are already looking at (ADR 0011). The
                           server refuses anybody else, and the button is shown only
                           to somebody it will take. */}
-                      {member !== undefined && carriesShiftAuthority(member.position) && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => {
-                            void act(() =>
-                              client.post('/shifts/short', {
-                                shiftId: shift.id,
-                                short: shift.short === null,
-                              }),
-                            )
-                          }}
-                        >
-                          {shift.short === null ? 'Call it short' : 'Clear short'}
-                        </Button>
-                      )}
+                      {member !== undefined &&
+                        carriesShiftAuthority(member.position, me.settings) && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => {
+                              void act(() =>
+                                client.post('/shifts/short', {
+                                  shiftId: shift.id,
+                                  short: shift.short === null,
+                                }),
+                              )
+                            }}
+                          >
+                            {shift.short === null ? 'Call it short' : 'Clear short'}
+                          </Button>
+                        )}
                       {/* The Urgent Send (#77, ADR 0028), offered **after**
                           Short is declared and never as part of declaring it.
                           Two acts, because they queue differently: the
@@ -331,7 +332,8 @@ function MyShifts() {
                           only asks how many it would reach. */}
                       {shift.short !== null &&
                         shift.short.urgentSentAt === null &&
-                        ((member !== undefined && carriesShiftAuthority(member.position)) ||
+                        ((member !== undefined &&
+                          carriesShiftAuthority(member.position, me.settings)) ||
                           me.domainScopes.length > 0) && (
                           <UrgentSend
                             audience={{ kind: 'shift', shiftId: shift.id }}

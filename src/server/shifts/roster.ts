@@ -26,7 +26,7 @@ import { v7 as uuidv7 } from 'uuid'
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { shiftRoster, shifts } from '../../db/schema'
 import {
-  carriesShiftAuthority,
+  isLeadPosition,
   isShiftPosition,
   type AssignablePosition,
   type RosterOrigin,
@@ -230,7 +230,10 @@ export async function claimActingLead(
 
   // Somebody already carries the authority set — including the claimant, whose
   // second tap is not a second claim.
-  if (held.some((row) => isShiftPosition(row.position) && carriesShiftAuthority(row.position))) {
+  // A Lead *position*, whatever the Setting: claiming is refused by the
+  // contract where the Organisation does not use Leads (ADR 0031), and where it
+  // does the question is whether anybody leads.
+  if (held.some((row) => isShiftPosition(row.position) && isLeadPosition(row.position))) {
     return refused('already_led')
   }
 
