@@ -133,7 +133,7 @@ npm run build && npm start   # the production build, served on :3000
 npm run db:generate          # a migration from a schema change
 npm run db:migrate           # apply migrations (never at boot — ADR 0007)
 npm run db:check             # migration consistency
-npm run bootstrap -- [--org <id>] "<rescue>" <IANA/Zone> "<name>" <email>   # a rescue and its first President; prints its RESCUES entry
+npm run bootstrap -- [--org <id>] [--barn <lat>,<lon>] [--shape rescue|farm] [--role president|owner] "<organisation>" <IANA/Zone> "<name>" <email>   # an Organisation and its first officer; prints its RESCUES entry
 ```
 
 The database tests need Postgres and skip themselves without it:
