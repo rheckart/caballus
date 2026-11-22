@@ -111,6 +111,7 @@ const POSITION_LABEL: Record<AssignablePosition | 'acting_lead', string> = {
 const GAP_LABEL: Record<RosterGap, string> = {
   no_orientation: 'no orientation',
   no_current_release: 'no current release',
+  no_date_of_birth: 'no date of birth',
   no_consent: 'no parental consent',
 }
 

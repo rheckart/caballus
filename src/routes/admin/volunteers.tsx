@@ -89,6 +89,7 @@ import type { Answers, contract } from '../../shared/api-contract'
 import { ROLES, ROLE_NAMES, type Role } from '../../shared/roles'
 import type { RosterGap } from '../../shared/rostering'
 import { dayString, type DayString } from '../../shared/time'
+import { RESCUE_SHAPE, type Settings } from '../../shared/settings'
 
 export const Route = createFileRoute('/admin/volunteers')({
   component: Volunteers,
@@ -108,6 +109,7 @@ type Versions = Answers<typeof contract, '/release-versions'>
 const GAP_TEXT: Record<RosterGap, string> = {
   no_orientation: 'No orientation recorded',
   no_current_release: 'No current release on file',
+  no_date_of_birth: 'No date of birth, so nobody can say whether a consent is owed',
   no_consent: 'No parental consent, and under 18',
 }
 
@@ -124,6 +126,19 @@ function Volunteers() {
   const [openFor, setOpenFor] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [filter, setFilter] = useState('')
+  // The Organisation's Settings, for what this desk offers (ADR 0031). Floored
+  // to every Setting on if `/me` does not answer: cosmetic, like the
+  // navigation, and the server refuses a write to an off Feature on its own.
+  const [settings, setSettings] = useState<Settings>(RESCUE_SHAPE)
+
+  useEffect(() => {
+    client
+      .get('/me')
+      .then((me) => {
+        setSettings(me.settings)
+      })
+      .catch(() => undefined)
+  }, [])
 
   const load = useCallback(async () => {
     const [listed, published] = await Promise.all([
@@ -213,12 +228,14 @@ function Volunteers() {
           list rather than found in it, and as figures rather than as a
           sentence to read past. */}
       <div className="mb-5 grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-3">
-        <div className="rounded-lg bg-secondary p-4">
-          <span className="block text-[28px] font-semibold leading-tight tracking-tight text-foreground">
-            {candidates.length}
-          </span>
-          <span className="block text-[13px] text-muted-foreground">awaiting orientation</span>
-        </div>
+        {settings.orientation_required && (
+          <div className="rounded-lg bg-secondary p-4">
+            <span className="block text-[28px] font-semibold leading-tight tracking-tight text-foreground">
+              {candidates.length}
+            </span>
+            <span className="block text-[13px] text-muted-foreground">awaiting orientation</span>
+          </div>
+        )}
         <div className="rounded-lg bg-secondary p-4">
           <span className="block text-[28px] font-semibold leading-tight tracking-tight text-foreground">
             {flagged.length}
@@ -268,6 +285,7 @@ function Volunteers() {
           people={people.people}
           today={people.today}
           versions={versions?.versions ?? []}
+          settings={settings}
           reload={load}
         />
       )}
@@ -346,6 +364,7 @@ function Volunteers() {
           person={openPerson}
           today={people.today}
           versions={versions?.versions ?? []}
+          settings={settings}
           reload={load}
           onClose={() => {
             setOpenFor(null)
@@ -408,15 +427,25 @@ function ClassBar({
   people,
   today,
   versions,
+  settings,
   reload,
 }: {
   selection: Selection
   people: People['people']
   today: DayString
   versions: Versions['versions']
+  settings: Settings
   reload: () => Promise<void>
 }) {
-  const [act, setAct] = useState<ClassAct>('orientation')
+  // An act for a Setting the Organisation does not require is not offered
+  // (ADR 0031): recording an Orientation nobody asks for is a write the
+  // server would refuse in words anyway.
+  const offered = CLASS_ACTS.filter(
+    (choice) =>
+      (choice !== 'orientation' || settings.orientation_required) &&
+      (choice !== 'release' || settings.release_required),
+  )
+  const [act, setAct] = useState<ClassAct>(offered[0] ?? 'role')
   const [day, setDay] = useState<string>(today)
   // The default is the current Version: newest first, so the first one already
   // in force today — a Version published ahead of its valid-from is not
@@ -522,7 +551,7 @@ function ClassBar({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {CLASS_ACTS.map((choice) => (
+            {offered.map((choice) => (
               <SelectItem key={choice} value={choice}>
                 {CLASS_ACT_LABEL[choice]}
               </SelectItem>
@@ -770,18 +799,28 @@ function PersonRecord({
   person,
   today,
   versions,
+  settings,
   reload,
   onClose,
 }: {
   person: Person
   today: DayString
   versions: Versions['versions']
+  settings: Settings
   reload: () => Promise<void>
   onClose: () => void
 }) {
   const content: Record<TabId, ReactNode> = {
     details: <DetailsTab person={person} today={today} reload={reload} />,
-    paperwork: <PaperworkTab person={person} today={today} versions={versions} reload={reload} />,
+    paperwork: (
+      <PaperworkTab
+        person={person}
+        today={today}
+        versions={versions}
+        settings={settings}
+        reload={reload}
+      />
+    ),
     roles: <RolesTab person={person} reload={reload} />,
     departure: <DepartureTab person={person} reload={reload} />,
   }
@@ -1090,20 +1129,26 @@ function PaperworkTab({
   person,
   today,
   versions,
+  settings,
   reload,
 }: {
   person: Person
   today: DayString
   versions: Versions['versions']
+  settings: Settings
   reload: () => Promise<void>
 }) {
   const behind = person.behindRoster
   if (behind === null) return <BehindRoster />
 
+  // A gate the Organisation does not require takes its paper with it (ADR
+  // 0031); what was recorded under it stays on the record, never deleted.
   return (
     <>
       <ul className="m-0 mb-4 list-none p-0">
-        <li className={RECORD_ROW}>Orientation: {behind.orientedOn ?? 'not recorded'}</li>
+        {settings.orientation_required && (
+          <li className={RECORD_ROW}>Orientation: {behind.orientedOn ?? 'not recorded'}</li>
+        )}
         <li className={RECORD_ROW}>
           Consent: {behind.consentedOn ?? 'none'}
           {behind.parentName !== null && ` (${behind.parentName})`}
@@ -1111,11 +1156,15 @@ function PaperworkTab({
         </li>
       </ul>
 
-      {behind.orientedOn === null && (
+      {settings.orientation_required && behind.orientedOn === null && (
         <RecordOrientation person={person} today={today} reload={reload} />
       )}
-      {person.isMinor && <RecordConsent person={person} today={today} reload={reload} />}
-      <RecordRelease person={person} today={today} versions={versions} reload={reload} />
+      {settings.consent_required && person.isMinor && (
+        <RecordConsent person={person} today={today} reload={reload} />
+      )}
+      {settings.release_required && (
+        <RecordRelease person={person} today={today} versions={versions} reload={reload} />
+      )}
       <Signatures person={person} reload={reload} />
     </>
   )

@@ -50,6 +50,7 @@ import {
 import { dayString, type DayString } from '../../shared/time'
 import { isRole, scopesOf, type Role } from '../api/authorization'
 import { obsoletingVersions } from './gates'
+import { settingsHere } from '../organisation/settings'
 
 /** What everyone in the organisation may read about a Volunteer. */
 export interface PersonOnTheFloor {
@@ -127,57 +128,68 @@ export async function peopleList(
   today: DayString,
   seesRoster: boolean,
 ): Promise<readonly Person[]> {
-  const [rows, roleRows, authorityRows, accountRows, consentRows, signatureRows, obsoleting] =
-    await Promise.all([
-      db
-        .select({
-          id: volunteers.id,
-          name: volunteers.name,
-          email: volunteers.email,
-          mobile: volunteers.mobile,
-          smsConsentAt: volunteers.smsConsentAt,
-          smsStoppedAt: volunteers.smsStoppedAt,
-          dateOfBirth: volunteers.dateOfBirth,
-          dateOfBirthProvenance: volunteers.dateOfBirthProvenance,
-          orientedOn: volunteers.orientedOn,
-        })
-        .from(volunteers)
-        .where(isNull(volunteers.removedAt))
-        .orderBy(volunteers.name),
-      db
-        .select({ volunteerId: volunteerRoles.volunteerId, role: volunteerRoles.role })
-        .from(volunteerRoles),
-      db
-        .select({ volunteerId: medicationAuthority.volunteerId })
-        .from(medicationAuthority)
-        .where(isNull(medicationAuthority.revokedAt)),
-      db
-        .select({ volunteerId: volunteerAccounts.volunteerId })
-        .from(volunteerAccounts)
-        .where(isNull(volunteerAccounts.revokedAt)),
-      db
-        .select({
-          volunteerId: volunteerConsents.volunteerId,
-          consentedOn: volunteerConsents.consentedOn,
-          parentName: volunteerConsents.parentName,
-        })
-        .from(volunteerConsents),
-      db
-        .select({
-          id: releaseSignatures.id,
-          volunteerId: releaseSignatures.volunteerId,
-          signedOn: releaseSignatures.signedOn,
-          byParent: releaseSignatures.byParent,
-          revokedAt: releaseSignatures.revokedAt,
-          versionLabel: releaseVersions.label,
-          // Staleness is decided by which text was signed rather than by when.
-          versionValidFrom: releaseVersions.validFrom,
-        })
-        .from(releaseSignatures)
-        .innerJoin(releaseVersions, eq(releaseVersions.id, releaseSignatures.releaseVersionId))
-        .orderBy(desc(releaseSignatures.signedOn)),
-      obsoletingVersions(db),
-    ])
+  const [
+    rows,
+    roleRows,
+    authorityRows,
+    accountRows,
+    consentRows,
+    signatureRows,
+    obsoleting,
+    settings,
+  ] = await Promise.all([
+    db
+      .select({
+        id: volunteers.id,
+        name: volunteers.name,
+        email: volunteers.email,
+        mobile: volunteers.mobile,
+        smsConsentAt: volunteers.smsConsentAt,
+        smsStoppedAt: volunteers.smsStoppedAt,
+        dateOfBirth: volunteers.dateOfBirth,
+        dateOfBirthProvenance: volunteers.dateOfBirthProvenance,
+        orientedOn: volunteers.orientedOn,
+      })
+      .from(volunteers)
+      .where(isNull(volunteers.removedAt))
+      .orderBy(volunteers.name),
+    db
+      .select({ volunteerId: volunteerRoles.volunteerId, role: volunteerRoles.role })
+      .from(volunteerRoles),
+    db
+      .select({ volunteerId: medicationAuthority.volunteerId })
+      .from(medicationAuthority)
+      .where(isNull(medicationAuthority.revokedAt)),
+    db
+      .select({ volunteerId: volunteerAccounts.volunteerId })
+      .from(volunteerAccounts)
+      .where(isNull(volunteerAccounts.revokedAt)),
+    db
+      .select({
+        volunteerId: volunteerConsents.volunteerId,
+        consentedOn: volunteerConsents.consentedOn,
+        parentName: volunteerConsents.parentName,
+      })
+      .from(volunteerConsents),
+    db
+      .select({
+        id: releaseSignatures.id,
+        volunteerId: releaseSignatures.volunteerId,
+        signedOn: releaseSignatures.signedOn,
+        byParent: releaseSignatures.byParent,
+        revokedAt: releaseSignatures.revokedAt,
+        versionLabel: releaseVersions.label,
+        // Staleness is decided by which text was signed rather than by when.
+        versionValidFrom: releaseVersions.validFrom,
+      })
+      .from(releaseSignatures)
+      .innerJoin(releaseVersions, eq(releaseVersions.id, releaseSignatures.releaseVersionId))
+      .orderBy(desc(releaseSignatures.signedOn)),
+    obsoletingVersions(db),
+    // The Organisation's Compliance Settings (ADR 0031): every gate is read
+    // here and nowhere else, so this is the one place they arrive.
+    settingsHere(db),
+  ])
 
   const rolesBy = groupBy(roleRows, (row) => row.volunteerId)
   const signaturesBy = groupBy(signatureRows, (row) => row.volunteerId)
@@ -207,12 +219,15 @@ export async function peopleList(
         consentedOn,
       },
       today,
+      settings,
     )
 
     return {
       id: row.id,
       name: row.name,
-      state: orientedOn === null ? 'candidate' : 'volunteer',
+      // A Candidate is somebody the Orientation is still owed by. Where the
+      // Organisation does not require one, nobody is (ADR 0031).
+      state: settings.orientation_required && orientedOn === null ? 'candidate' : 'volunteer',
       rosterable: derived.rosterable,
       gaps: derived.gaps,
       isMinor: derived.isMinor,

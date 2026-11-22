@@ -69,7 +69,8 @@ const REFUSALS: Record<string, string> = {
   pattern_not_found: 'That shift pattern is gone.',
   shift_not_found: 'That shift is gone.',
   not_rosterable:
-    'They cannot be put on a roster yet — the orientation, release or consent is missing.',
+    'They cannot be put on a roster yet — the orientation, release, date of birth or consent is missing.',
+  no_account: 'You need to have signed in to the app before you can cover a shift.',
   no_orientation: 'An orientation is recorded before anyone takes a shift. Ask the coordinator.',
   lead_already_held: 'Somebody already holds Lead here. Take them off first, or use Co-Lead.',
   already_led: 'Somebody is already leading this shift.',

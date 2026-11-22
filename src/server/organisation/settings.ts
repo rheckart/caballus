@@ -15,6 +15,7 @@ import { forOrg, type OrgId, type OrgScopedDatabase } from '../../db/for-org'
 import { orgs } from '../../db/schema'
 import {
   blockedBy,
+  RESCUE_SHAPE,
   SETTINGS,
   type Feature,
   type Setting,
@@ -67,6 +68,17 @@ export async function settingsIn(db: OrgScopedDatabase, orgId: OrgId): Promise<S
     >
   }
   return row
+}
+
+/**
+ * The values of whichever Organisation this handle is scoped to — the `orgs`
+ * policy shows it exactly one row, which is how `clockHere` reads the
+ * timezone. For derivations handed a scoped handle and no id, like the people
+ * list every rostering gate is read from.
+ */
+export async function settingsHere(db: OrgScopedDatabase): Promise<Settings> {
+  const [row] = await db.select(COLUMN).from(orgs).limit(1)
+  return row ?? RESCUE_SHAPE
 }
 
 /** The same, outside any transaction — for `mutation`'s gate, which runs before one opens. */

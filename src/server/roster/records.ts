@@ -25,6 +25,7 @@ import {
 } from '../../db/schema'
 import { normaliseMobile } from '../../shared/mobile'
 import { rosterability } from '../../shared/rostering'
+import { RESCUE_SHAPE } from '../../shared/settings'
 import { type DayString } from '../../shared/time'
 import { audit, type AuditEntry } from './audit'
 import { gatesFor } from './gates'
@@ -451,7 +452,8 @@ export async function recordConsent(
   const gates = await gatesFor(db, about.volunteerId)
   if (gates === null) return refused('volunteer_not_found')
   if (gates.dateOfBirth === null) return refused('date_of_birth_not_established')
-  if (!rosterability(gates, about.today).isMinor) return refused('not_a_minor')
+  // Whether she is a minor is a fact about the date, whatever the Settings ask.
+  if (!rosterability(gates, about.today, RESCUE_SHAPE).isMinor) return refused('not_a_minor')
 
   await db
     .insert(volunteerConsents)

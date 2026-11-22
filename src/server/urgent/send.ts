@@ -55,6 +55,8 @@ import { log } from '../observability'
 import { originOf, rescueOfOrg } from '../rescues'
 import { peopleList, type Person } from '../roster/people'
 import { mayCover } from '../shifts/gates'
+import { settingsHere } from '../organisation/settings'
+import type { Settings } from '../../shared/settings'
 import { shiftList } from '../shifts/list'
 import { sendText, smsIsConfigured, wasUnsubscribed, TextNotSentError } from '../sms'
 import { now } from '../../shared/time'
@@ -96,11 +98,12 @@ export async function reachFor(
   today: DayString,
   timeZone: string,
 ): Promise<ReachReport> {
-  const [people, schedule] = await Promise.all([
+  const [people, schedule, settings] = await Promise.all([
     // `true`, like `notify.ts` and `digest.ts`: this read is *addressing*
     // people, and nothing from it reaches a screen but a count.
     peopleList(db, today, true),
     shiftList(db, today, timeZone),
+    settingsHere(db),
   ])
 
   const byId = new Map(people.map((person) => [person.id, person]))
@@ -109,7 +112,7 @@ export async function reachFor(
     everyone: countOf(people),
     shifts: schedule.map((shift) => ({
       shiftId: shift.id,
-      reach: countOf(coverersOf(people, byId, shift)),
+      reach: countOf(coverersOf(people, byId, shift, settings)),
     })),
   }
 }
@@ -154,13 +157,14 @@ export async function sendShortText(
   // same Shift is a second thing worth saying.
   if (shift.sentAt !== null && shift.sentAt >= declaredAt) return refused('already_sent')
 
-  const [people, schedule] = await Promise.all([
+  const [people, schedule, settings] = await Promise.all([
     peopleList(db, about.today, true),
     shiftList(db, about.today, about.timeZone),
+    settingsHere(db),
   ])
   const byId = new Map(people.map((person) => [person.id, person]))
   const listed = schedule.find((one) => one.id === about.shiftId)
-  const audience = listed === undefined ? [] : coverersOf(people, byId, listed)
+  const audience = listed === undefined ? [] : coverersOf(people, byId, listed, settings)
 
   // Stamped before the fan-out: everything after this is HTTP and a log line,
   // so the transaction has nothing left that can fail on its own account.
@@ -355,9 +359,12 @@ function coverersOf(
       readonly endedAs: string | null
     }[]
   },
+  settings: Settings,
 ): readonly Person[] {
   const standing = new Set(
     shift.roster.filter((row) => row.endedAs === null).map((row) => row.volunteerId),
   )
-  return people.filter((person) => !standing.has(person.id) && mayCover(byId, person.id).ok)
+  return people.filter(
+    (person) => !standing.has(person.id) && mayCover(byId, person.id, settings).ok,
+  )
 }

@@ -35,6 +35,7 @@ import { now, type DayString } from '../../shared/time'
 import { audit } from '../roster/audit'
 import { timestampOf } from '../time'
 import { assignable, gatesOf, mayCover } from './gates'
+import { settingsHere } from '../organisation/settings'
 import { recorded, refused, type Recorded } from './outcome'
 
 export { type Recorded, type Refusal } from './outcome'
@@ -140,8 +141,8 @@ export async function coverShift(
   // reading of it: a day that is over.
   if (shift.day < about.today) return refused('shift_is_over')
 
-  const people = await gatesOf(db, about.today)
-  const allowed = mayCover(people, actorVolunteerId)
+  const [people, settings] = await Promise.all([gatesOf(db, about.today), settingsHere(db)])
+  const allowed = mayCover(people, actorVolunteerId, settings)
   if (!allowed.ok) return refused(allowed.because)
 
   return place(db, orgId, actorVolunteerId, {

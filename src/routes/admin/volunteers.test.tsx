@@ -41,7 +41,6 @@ const joy = {
   behindRoster: {
     smsConsentAt: null,
     smsStoppedAt: null,
-    settings: RESCUE_SHAPE,
     email: 'joy@example.com',
     mobile: null,
     dateOfBirth: '1990-04-02',
@@ -67,6 +66,61 @@ async function openRecord(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: 'Edit' }))
   return await screen.findByRole('dialog')
 }
+
+function meWith(settings: typeof RESCUE_SHAPE) {
+  return {
+    volunteerId: 'coordinator',
+    name: 'Coordinator',
+    email: 'c@example.com',
+    mobile: null,
+    smsConsentAt: null,
+    smsStoppedAt: null,
+    domainScopes: ['roster'],
+    settings,
+  }
+}
+
+describe('an Organisation that requires no Orientation (ADR 0031)', () => {
+  it('drops the Orientation from the record and from the bulk acts', async () => {
+    const user = userEvent.setup()
+    const candidate = {
+      ...joy,
+      behindRoster: { ...joy.behindRoster, orientedOn: null },
+    }
+    stubApi({
+      '/volunteers': { people: [candidate], today: '2026-08-23', unstaffedScopes: [] },
+      '/release-versions': { versions: [] },
+      '/me': meWith({ ...RESCUE_SHAPE, orientation_required: false }),
+    })
+    renderDesk()
+
+    const dialog = await openRecord(user)
+    await user.click(within(dialog).getByRole('tab', { name: 'Paperwork' }))
+    expect(within(dialog).queryByText(/Orientation:/)).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Record the orientation' })).toBeNull()
+    expect(screen.queryByText('awaiting orientation')).toBeNull()
+  })
+
+  it('still offers the Orientation where it is required', async () => {
+    const user = userEvent.setup()
+    stubApi({
+      '/volunteers': {
+        people: [{ ...joy, behindRoster: { ...joy.behindRoster, orientedOn: null } }],
+        today: '2026-08-23',
+        unstaffedScopes: [],
+      },
+      '/release-versions': { versions: [] },
+      '/me': meWith(RESCUE_SHAPE),
+    })
+    renderDesk()
+
+    const dialog = await openRecord(user)
+    await user.click(within(dialog).getByRole('tab', { name: 'Paperwork' }))
+    expect(
+      await within(dialog).findByRole('button', { name: 'Record the orientation' }),
+    ).toBeTruthy()
+  })
+})
 
 describe('the volunteer record', () => {
   it('opens from Edit as a modal of four tabs', async () => {
