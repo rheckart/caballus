@@ -22,6 +22,7 @@ import {
   type StaffingSubject,
 } from './staffing'
 import { dayString } from './time'
+import { FARM_SHAPE, RESCUE_SHAPE } from './settings'
 
 function member(overrides: Partial<StaffingMember> = {}): StaffingMember {
   return {
@@ -41,7 +42,7 @@ function shift(overrides: Partial<StaffingSubject> = {}): StaffingSubject {
 
 describe('staffingGaps', () => {
   it('answers Unstaffed alone, and never the other three beside it', () => {
-    expect(staffingGaps(shift({ needsMedication: true }))).toEqual(['unstaffed'])
+    expect(staffingGaps(shift({ needsMedication: true }), RESCUE_SHAPE)).toEqual(['unstaffed'])
   })
 
   it('reads a Shift everybody dropped as Unstaffed, not as a Shift with people on it', () => {
@@ -52,7 +53,7 @@ describe('staffingGaps', () => {
       ],
     })
 
-    expect(staffingGaps(abandoned)).toEqual(['unstaffed'])
+    expect(staffingGaps(abandoned, RESCUE_SHAPE)).toEqual(['unstaffed'])
   })
 
   it('finds nothing missing on a full Shift with a Lead', () => {
@@ -64,7 +65,7 @@ describe('staffingGaps', () => {
       ],
     })
 
-    expect(staffingGaps(full)).toEqual([])
+    expect(staffingGaps(full, RESCUE_SHAPE)).toEqual([])
   })
 
   it('counts a dropped row for nothing, which is what puts a full Shift below target', () => {
@@ -76,7 +77,7 @@ describe('staffingGaps', () => {
       ],
     })
 
-    expect(staffingGaps(dropped)).toEqual(['below_target_headcount'])
+    expect(staffingGaps(dropped, RESCUE_SHAPE)).toEqual(['below_target_headcount'])
   })
 
   it('reads a Co-Lead as leadership, because no check distinguishes the two', () => {
@@ -85,7 +86,7 @@ describe('staffingGaps', () => {
       roster: [member({ volunteerId: 'v-valerie', position: 'co_lead' })],
     })
 
-    expect(staffingGaps(coLed)).toEqual([])
+    expect(staffingGaps(coLed, RESCUE_SHAPE)).toEqual([])
   })
 
   it('reads an Acting Lead as leadership, because the claim carries the full set', () => {
@@ -94,7 +95,7 @@ describe('staffingGaps', () => {
       roster: [member({ volunteerId: 'v-nora', position: 'acting_lead' })],
     })
 
-    expect(staffingGaps(claimed)).toEqual([])
+    expect(staffingGaps(claimed, RESCUE_SHAPE)).toEqual([])
   })
 
   it('says no Lead when the Lead dropped and the volunteers stayed', () => {
@@ -107,7 +108,7 @@ describe('staffingGaps', () => {
       ],
     })
 
-    expect(staffingGaps(leaderless)).toEqual(['no_lead'])
+    expect(staffingGaps(leaderless, RESCUE_SHAPE)).toEqual(['no_lead'])
   })
 
   it('says nobody can medicate only where the feeding needs it', () => {
@@ -117,10 +118,10 @@ describe('staffingGaps', () => {
       member({ volunteerId: 'v-nora' }),
     ]
 
-    expect(staffingGaps(shift({ needsMedication: true, roster }))).toEqual([
+    expect(staffingGaps(shift({ needsMedication: true, roster }), RESCUE_SHAPE)).toEqual([
       'no_medication_authority',
     ])
-    expect(staffingGaps(shift({ needsMedication: false, roster }))).toEqual([])
+    expect(staffingGaps(shift({ needsMedication: false, roster }), RESCUE_SHAPE)).toEqual([])
   })
 
   it('takes the qualification from anybody standing, not from the Lead', () => {
@@ -133,7 +134,7 @@ describe('staffingGaps', () => {
       ],
     })
 
-    expect(staffingGaps(covered)).toEqual([])
+    expect(staffingGaps(covered, RESCUE_SHAPE)).toEqual([])
   })
 
   it('does not take it from somebody who dropped', () => {
@@ -148,7 +149,10 @@ describe('staffingGaps', () => {
 
     expect(gone.roster).toHaveLength(3)
     expect(standing(gone.roster)).toHaveLength(2)
-    expect(staffingGaps(gone)).toEqual(['below_target_headcount', 'no_medication_authority'])
+    expect(staffingGaps(gone, RESCUE_SHAPE)).toEqual([
+      'below_target_headcount',
+      'no_medication_authority',
+    ])
   })
 
   it('answers three at once for a Shift down to one un-led volunteer', () => {
@@ -157,7 +161,7 @@ describe('staffingGaps', () => {
       roster: [member({ volunteerId: 'v-nora' })],
     })
 
-    expect(staffingGaps(thin)).toEqual([
+    expect(staffingGaps(thin, RESCUE_SHAPE)).toEqual([
       'no_lead',
       'below_target_headcount',
       'no_medication_authority',
@@ -174,7 +178,20 @@ describe('staffingGaps', () => {
       ],
     })
 
-    expect(staffingGaps(over)).toEqual([])
+    expect(staffingGaps(over, RESCUE_SHAPE)).toEqual([])
+  })
+})
+
+describe('staffingGaps, where the Organisation does not use Medication Authority (ADR 0031)', () => {
+  it('never reports nobody who can give medication, even on a Shift that doses', () => {
+    const roster = [member({ position: 'lead' }), member({ volunteerId: 'v-nora' })]
+
+    expect(
+      staffingGaps(shift({ needsMedication: true, targetHeadcount: 2, roster }), {
+        ...RESCUE_SHAPE,
+        medication_authority: false,
+      }),
+    ).toEqual([])
   })
 })
 
@@ -187,11 +204,11 @@ describe('suggestedActingLead', () => {
       ],
     })
 
-    expect(suggestedActingLead(led)).toBeNull()
+    expect(suggestedActingLead(led, RESCUE_SHAPE)).toBeNull()
   })
 
   it('suggests nobody on an empty Shift, because there is nobody to claim it', () => {
-    expect(suggestedActingLead(shift())).toBeNull()
+    expect(suggestedActingLead(shift(), RESCUE_SHAPE)).toBeNull()
   })
 
   it('suggests Medication Authority ahead of longer tenure', () => {
@@ -206,7 +223,22 @@ describe('suggestedActingLead', () => {
       ],
     })
 
-    expect(suggestedActingLead(leaderless)).toBe('v-valerie')
+    expect(suggestedActingLead(leaderless, RESCUE_SHAPE)).toBe('v-valerie')
+  })
+
+  it('falls back to tenure alone where the Organisation does not use Medication Authority', () => {
+    const leaderless = shift({
+      roster: [
+        member({ volunteerId: 'v-beth', since: dayString('2015-01-01') }),
+        member({
+          volunteerId: 'v-valerie',
+          since: dayString('2025-06-01'),
+          medicationAuthority: true,
+        }),
+      ],
+    })
+
+    expect(suggestedActingLead(leaderless, FARM_SHAPE)).toBe('v-beth')
   })
 
   it('breaks a tie on tenure, oldest first', () => {
@@ -217,7 +249,7 @@ describe('suggestedActingLead', () => {
       ],
     })
 
-    expect(suggestedActingLead(leaderless)).toBe('v-beth')
+    expect(suggestedActingLead(leaderless, RESCUE_SHAPE)).toBe('v-beth')
   })
 
   it('sorts an unknown joining date last rather than treating it as long service', () => {
@@ -228,7 +260,7 @@ describe('suggestedActingLead', () => {
       ],
     })
 
-    expect(suggestedActingLead(leaderless)).toBe('v-nora')
+    expect(suggestedActingLead(leaderless, RESCUE_SHAPE)).toBe('v-nora')
   })
 
   it('breaks a dead heat on the id, so the same roster suggests the same name twice', () => {
@@ -237,8 +269,10 @@ describe('suggestedActingLead', () => {
       member({ volunteerId: 'v-beth', since: dayString('2024-03-01') }),
     ]
 
-    expect(suggestedActingLead(shift({ roster }))).toBe('v-beth')
-    expect(suggestedActingLead(shift({ roster: [...roster].reverse() }))).toBe('v-beth')
+    expect(suggestedActingLead(shift({ roster }), RESCUE_SHAPE)).toBe('v-beth')
+    expect(suggestedActingLead(shift({ roster: [...roster].reverse() }), RESCUE_SHAPE)).toBe(
+      'v-beth',
+    )
   })
 
   it('passes over somebody who dropped', () => {
@@ -254,7 +288,7 @@ describe('suggestedActingLead', () => {
       ],
     })
 
-    expect(suggestedActingLead(leaderless)).toBe('v-nora')
+    expect(suggestedActingLead(leaderless, RESCUE_SHAPE)).toBe('v-nora')
   })
 })
 

@@ -343,12 +343,15 @@ function ItemLine({
   shiftId,
   queue,
   myVolunteerId,
+  asksMedicationAuthority,
   onChanged,
 }: {
   readonly item: Item
   readonly shiftId: string
   readonly queue: TickQueue
   readonly myVolunteerId: string | null
+  /** Whether this Organisation asks for the qualification at all (ADR 0031). */
+  readonly asksMedicationAuthority: boolean
   readonly onChanged: () => void
 }) {
   const unsent = queue.isUnsent(item.id)
@@ -375,7 +378,9 @@ function ItemLine({
         />
         <span className="min-w-0">
           <strong>{KIND_LABEL[item.kind]}</strong> — {item.instructionText}
-          {item.requiresMedicationAuthority && <em> (needs Medication Authority)</em>}
+          {item.requiresMedicationAuthority && asksMedicationAuthority && (
+            <em> (needs Medication Authority)</em>
+          )}
           {item.priority === 'discretionary' && (
             <span className="text-muted-foreground"> (discretionary)</span>
           )}
@@ -667,6 +672,9 @@ export function ShiftChecklist() {
   const [checklist, setChecklist] = useState<Checklist | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [myVolunteerId, setMyVolunteerId] = useState<string | null>(null)
+  // Today's shape until `/me` answers, so a rescue's Medicate line never
+  // flickers without its warning.
+  const [asksMedicationAuthority, setAsksMedicationAuthority] = useState(true)
   const queue = useTickQueue()
 
   const load = useCallback(async () => {
@@ -689,7 +697,9 @@ export function ShiftChecklist() {
     client
       .get('/me')
       .then((me) => {
-        if (current) setMyVolunteerId(me.volunteerId)
+        if (!current) return
+        setMyVolunteerId(me.volunteerId)
+        setAsksMedicationAuthority(me.settings.medication_authority)
       })
       .catch((error: unknown) => report(error, { where: 'shift-checklist-me' }))
     return () => {
@@ -842,6 +852,7 @@ export function ShiftChecklist() {
                     shiftId={shiftId}
                     queue={queue}
                     myVolunteerId={myVolunteerId}
+                    asksMedicationAuthority={asksMedicationAuthority}
                     onChanged={() => void load()}
                   />
                 ))}
@@ -860,6 +871,7 @@ export function ShiftChecklist() {
                     shiftId={shiftId}
                     queue={queue}
                     myVolunteerId={myVolunteerId}
+                    asksMedicationAuthority={asksMedicationAuthority}
                     onChanged={() => void load()}
                   />
                 ))}
@@ -878,6 +890,7 @@ export function ShiftChecklist() {
                     shiftId={shiftId}
                     queue={queue}
                     myVolunteerId={myVolunteerId}
+                    asksMedicationAuthority={asksMedicationAuthority}
                     onChanged={() => void load()}
                   />
                 ))}

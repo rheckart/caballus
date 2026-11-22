@@ -56,6 +56,7 @@ import {
 import type { TaskPriority } from '../../shared/materialization'
 import { now } from '../../shared/time'
 import { timestampOf } from '../time'
+import { settingsIn } from '../organisation/settings'
 
 export type Refusal =
   | 'shift_not_found'
@@ -241,7 +242,12 @@ export async function tickItemDone(
 
   if (!(await isRostered(db, about.shiftId, actorVolunteerId))) return refused('not_rostered')
 
-  if (item.requiresMedicationAuthority) {
+  // `requiresMedicationAuthority` means *ask for the qualification where the
+  // Organisation asks for it* (ADR 0031). Where the Medication Authority
+  // Feature is off, anybody rostered gives the dose — and the dose is still its
+  // own Item, because a missed dose folded into a feeding tick is the failure
+  // ADR 0013's separate Medicate Item exists to prevent.
+  if (item.requiresMedicationAuthority && (await settingsIn(db, orgId)).medication_authority) {
     const [held] = await db
       .select({ volunteerId: medicationAuthority.volunteerId })
       .from(medicationAuthority)

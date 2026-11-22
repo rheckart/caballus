@@ -90,6 +90,7 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
 
   afterEach(async () => {
     await wipe({ keepOrg: true })
+    await owner`update orgs set uses_medication_authority = true where id = ${FIELD_BARN}`
   })
 
   afterAll(async () => {
@@ -327,6 +328,38 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
     expect(granted.status).toBe(204)
 
     const ticked = await post(apiAs(qualified, []), '/items/done', {
+      shiftId,
+      itemId: medicateItem.id,
+    })
+    expect(ticked.status).toBe(201)
+  })
+
+  it('lets anybody rostered tick a Medicate Item where the Organisation does not use Medication Authority (ADR 0031)', async () => {
+    const shiftId = await todaysShift()
+    const desk = await horseCareHolder()
+    const horseId = (await post(desk, '/horses', { name: 'Dawson' })).body.horseId as string
+    const bute = (
+      await post(desk, '/products', { name: 'Bute', kind: 'medication', prescription: false })
+    ).body.productId as string
+    await post(desk, '/feed-schedules', {
+      horseId,
+      shiftType: 'feed_am',
+      validFrom: '2020-01-01',
+      lines: [{ productId: bute, amount: '1 g', route: 'oral_syringe' }],
+    })
+    await owner`update orgs set uses_medication_authority = false where id = ${FIELD_BARN}`
+    await materialize()
+
+    // The dose is still its own Item, still asking for the qualification where
+    // an Organisation asks for it — this one does not.
+    const checklist = shiftChecklist.parse((await get(desk, `/shifts/${shiftId}`)).body)
+    const medicateItem = checklist.items.find((each) => each.kind === 'medicate')
+    if (medicateItem === undefined) throw new Error('The Medicate Item did not materialize.')
+    expect(medicateItem.requiresMedicationAuthority).toBe(true)
+
+    const unqualified = await volunteer('Unqualified Uma')
+    await rosterOnto(shiftId, unqualified)
+    const ticked = await post(apiAs(unqualified, []), '/items/done', {
       shiftId,
       itemId: medicateItem.id,
     })

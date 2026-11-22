@@ -24,7 +24,15 @@
  * Thursday.
  */
 import { carriesShiftAuthority, type RosterEndKind, type ShiftPosition } from './shifts'
+import type { Settings } from './settings'
 import type { DayString } from './time'
+
+/**
+ * The Settings a staffing fact depends on (ADR 0031). Required rather than
+ * defaulted, so a caller cannot forget that an Organisation without Medication
+ * Authority has no _nobody who can give medication_ to report.
+ */
+export type StaffingSettings = Pick<Settings, 'medication_authority'>
 
 /**
  * The four gaps ADR 0011 names, **and no others**. A fifth is a decision
@@ -117,14 +125,21 @@ export function standing<T extends { readonly endedAs: RosterEndKind | null }>(
  * an Unstaffed Shift is never cancelled or removed (ADR 0001), it is the first
  * thing in the digest.
  */
-export function staffingGaps(shift: StaffingSubject): readonly StaffingGap[] {
+export function staffingGaps(
+  shift: StaffingSubject,
+  settings: StaffingSettings,
+): readonly StaffingGap[] {
   const present = standing(shift.roster)
   if (present.length === 0) return ['unstaffed']
 
   const gaps: StaffingGap[] = []
   if (!present.some((member) => carriesShiftAuthority(member.position))) gaps.push('no_lead')
   if (present.length < shift.targetHeadcount) gaps.push('below_target_headcount')
-  if (shift.needsMedication && !present.some((member) => member.medicationAuthority)) {
+  if (
+    settings.medication_authority &&
+    shift.needsMedication &&
+    !present.some((member) => member.medicationAuthority)
+  ) {
     gaps.push('no_medication_authority')
   }
   return gaps
@@ -144,16 +159,27 @@ export function staffingGaps(shift: StaffingSubject): readonly StaffingGap[] {
  * claim it. The final tie-break is the id: two volunteers oriented on the same
  * day must not have the app offer a different name on each refresh.
  */
-export function suggestedActingLead(shift: StaffingSubject): string | null {
+export function suggestedActingLead(
+  shift: StaffingSubject,
+  settings: StaffingSettings,
+): string | null {
   const present = standing(shift.roster)
   if (present.some((member) => carriesShiftAuthority(member.position))) return null
 
-  const [first] = [...present].sort(byAuthorityThenTenure)
+  // Without the Medication Authority Feature nobody's qualification is a reason
+  // to lead, so the ranking falls back to tenure alone (ADR 0031).
+  const [first] = [...present].sort((left, right) =>
+    byAuthorityThenTenure(left, right, settings.medication_authority),
+  )
   return first?.volunteerId ?? null
 }
 
-function byAuthorityThenTenure(left: StaffingMember, right: StaffingMember): number {
-  if (left.medicationAuthority !== right.medicationAuthority) {
+function byAuthorityThenTenure(
+  left: StaffingMember,
+  right: StaffingMember,
+  rankByAuthority: boolean,
+): number {
+  if (rankByAuthority && left.medicationAuthority !== right.medicationAuthority) {
     return left.medicationAuthority ? -1 : 1
   }
   // An unknown joining date is not long tenure: it sorts last rather than

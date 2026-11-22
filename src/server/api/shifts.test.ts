@@ -99,6 +99,10 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
 
   afterEach(async () => {
     await wipe({ keepOrg: true })
+    await owner`
+      update orgs set uses_medication_authority = true, uses_leads = true
+      where id = ${FIELD_BARN}
+    `
   })
 
   afterAll(async () => {
@@ -1112,6 +1116,15 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
 
       await feedingWithMedication()
       expect((await staffingOf(desk, shiftId))?.staffing.gaps).toEqual(['no_medication_authority'])
+    })
+
+    it('never says nobody who can give medication where the Organisation does not use it (ADR 0031)', async () => {
+      const { desk, shiftId } = await aShift({ targetHeadcount: 1 })
+      await onIt(desk, shiftId, 'Beth Ann', 'lead')
+      await feedingWithMedication()
+      await owner`update orgs set uses_medication_authority = false where id = ${FIELD_BARN}`
+
+      expect((await staffingOf(desk, shiftId))?.staffing.gaps).toEqual([])
     })
 
     it('takes the qualification from anybody rostered, Lead or not', async () => {

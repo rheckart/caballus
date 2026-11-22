@@ -305,7 +305,7 @@ function Volunteers() {
               <TableHead scope="col">State</TableHead>
               <TableHead scope="col">Rosterable</TableHead>
               <TableHead scope="col">Roles</TableHead>
-              <TableHead scope="col">Medication</TableHead>
+              {settings.medication_authority && <TableHead scope="col">Medication</TableHead>}
               <TableHead scope="col" />
             </TableRow>
           </TableHeader>
@@ -338,7 +338,9 @@ function Volunteers() {
                 <TableCell>
                   {person.roles.map((role) => ROLE_NAMES[role]).join(', ') || 'None'}
                 </TableCell>
-                <TableCell>{person.medicationAuthority ? 'Yes' : 'No'}</TableCell>
+                {settings.medication_authority && (
+                  <TableCell>{person.medicationAuthority ? 'Yes' : 'No'}</TableCell>
+                )}
                 <TableCell>
                   <Button
                     type="button"
@@ -443,7 +445,9 @@ function ClassBar({
   const offered = CLASS_ACTS.filter(
     (choice) =>
       (choice !== 'orientation' || settings.orientation_required) &&
-      (choice !== 'release' || settings.release_required),
+      (choice !== 'release' || settings.release_required) &&
+      ((choice !== 'medication_on' && choice !== 'medication_off') ||
+        settings.medication_authority),
   )
   const [act, setAct] = useState<ClassAct>(offered[0] ?? 'role')
   const [day, setDay] = useState<string>(today)
@@ -821,7 +825,7 @@ function PersonRecord({
         reload={reload}
       />
     ),
-    roles: <RolesTab person={person} reload={reload} />,
+    roles: <RolesTab person={person} settings={settings} reload={reload} />,
     departure: <DepartureTab person={person} reload={reload} />,
   }
 
@@ -1451,7 +1455,15 @@ function Signatures({ person, reload }: { person: Person; reload: () => Promise<
  * and a button that is not there is indistinguishable from a broken app
  * (ADR 0011's argument for the disabled-and-explained Cover action).
  */
-function RolesTab({ person, reload }: { person: Person; reload: () => Promise<void> }) {
+function RolesTab({
+  person,
+  settings,
+  reload,
+}: {
+  person: Person
+  settings: Settings
+  reload: () => Promise<void>
+}) {
   const { refusal, pending, run } = useButtonAct(reload)
   const held = new Set<Role>(person.roles)
 
@@ -1503,28 +1515,37 @@ function RolesTab({ person, reload }: { person: Person; reload: () => Promise<vo
         ))}
       </ul>
 
-      <h3>Medication Authority</h3>
-      {/* A qualification on the person, granted under `horse_care` and not a
-          Domain Scope (ADR 0010). */}
-      <p className="mb-2 text-[13px] leading-snug text-muted-foreground">
-        Not a Role and not a Domain Scope. It is what lets somebody give medication on a Shift.
-      </p>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={pending}
-        onClick={() => {
-          run(() =>
-            client.post('/volunteers/medication-authority', {
-              volunteerId: person.id,
-              granted: !person.medicationAuthority,
-              reason: null,
-            }),
-          )
-        }}
-      >
-        {person.medicationAuthority ? 'Revoke medication authority' : 'Grant medication authority'}
-      </Button>
+      {/* Hidden with its Feature (ADR 0031): where the Organisation does not
+          use Medication Authority, anybody rostered gives the dose and the
+          grant would be refused in words anyway. */}
+      {settings.medication_authority && (
+        <>
+          <h3>Medication Authority</h3>
+          {/* A qualification on the person, granted under `horse_care` and not a
+              Domain Scope (ADR 0010). */}
+          <p className="mb-2 text-[13px] leading-snug text-muted-foreground">
+            Not a Role and not a Domain Scope. It is what lets somebody give medication on a Shift.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            onClick={() => {
+              run(() =>
+                client.post('/volunteers/medication-authority', {
+                  volunteerId: person.id,
+                  granted: !person.medicationAuthority,
+                  reason: null,
+                }),
+              )
+            }}
+          >
+            {person.medicationAuthority
+              ? 'Revoke medication authority'
+              : 'Grant medication authority'}
+          </Button>
+        </>
+      )}
       {refusal !== null && <InlineRefusal>{refusal}</InlineRefusal>}
     </>
   )

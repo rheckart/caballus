@@ -45,6 +45,7 @@ import { shiftAttendanceSummaries } from '../attendance/list'
 import { gatesOf } from './gates'
 import { staffingInputs } from './staffing'
 import { instantOfTimestamp, startOfShift } from '../time'
+import { settingsHere } from '../organisation/settings'
 
 export interface StandingRosterMember {
   readonly volunteerId: string
@@ -211,7 +212,7 @@ export async function shiftList(
   today: DayString,
   timeZone: string,
 ): Promise<readonly ShiftRecord[]> {
-  const [shiftRows, rosterRows, people, inputs, attendanceRows] = await Promise.all([
+  const [shiftRows, rosterRows, people, inputs, attendanceRows, settings] = await Promise.all([
     db
       .select({
         id: shifts.id,
@@ -248,6 +249,8 @@ export async function shiftList(
     gatesOf(db, today),
     staffingInputs(db),
     shiftAttendanceSummaries(db),
+    // Which staffing facts this Organisation has at all (ADR 0031).
+    settingsHere(db),
   ])
 
   const attendanceBy = new Map<string, ShiftAttendanceMember[]>()
@@ -320,8 +323,8 @@ export async function shiftList(
         // behind `roster` — both answered before this point, so the arithmetic
         // itself stays a table of inputs (`src/shared/staffing.ts`).
         staffing: {
-          gaps: staffingGaps(subject),
-          suggestedActingLead: suggestedActingLead(subject),
+          gaps: staffingGaps(subject, settings),
+          suggestedActingLead: suggestedActingLead(subject, settings),
         },
         // Declared and cleared by people. `clearedAt` after `declaredAt` is a
         // Shift that is no longer Short — read here rather than sent, because
