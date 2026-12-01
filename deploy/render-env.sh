@@ -120,9 +120,9 @@ with open(sys.argv[1], encoding="utf-8") as lines:
         if not isinstance(host, str) or not host_shape.match(host):
             sys.exit(where + " has a host that is not one: " + repr(host))
         if host in ("caballus.tech", "www.caballus.tech"):
-            # docker-compose.yml redirects both to the existing rescue's own
-            # host, so a rescue mapped here would never be reached.
-            sys.exit(where + " names " + host + ", which only redirects; a rescue is <slug>.caballus.tech")
+            # caballus.tech and www.caballus.tech are served by the separate
+            # `/docker/caballus-site` company website stack, never as a rescue.
+            sys.exit(where + " names " + host + ", which is reserved for the company site; a rescue is <slug>.caballus.tech")
         if host in rescues:
             sys.exit("RESCUES names the host " + host + " twice")
         org = rescue["orgId"]
