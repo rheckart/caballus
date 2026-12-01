@@ -34,11 +34,12 @@ services:
     # Postgres is on internal networks only, one per stack that uses it, so
     # the stacks can reach the database but not each other, and the database
     # has no route to the internet. The `pg-*` names are fixed because the
-    # pet-meds and taskrx stacks join them as external networks.
+    # pet-meds, taskrx and envelopes stacks join them as external networks.
     networks:
       - pg-caballus
       - pg-petmeds
       - pg-taskrx
+      - pg-envelopes
     volumes:
       # One mount at /var/lib/postgresql, which is what the 18 image wants: it
       # puts the cluster in a version-named subdirectory so a later
@@ -122,6 +123,9 @@ networks:
     internal: true
   pg-taskrx:
     name: pg-taskrx
+    internal: true
+  pg-envelopes:
+    name: pg-envelopes
     internal: true
 
 volumes:
