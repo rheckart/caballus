@@ -222,30 +222,12 @@ describe('render-env.sh', () => {
     expect(compose.match(/traefik\.http\.routers\.[a-z-]+\.rule=/g)).toHaveLength(1)
   })
 
-  it('sends the bare domain and www to the existing rescue, and nothing else', async () => {
+  it('leaves the bare domain and www unrouted so /docker/caballus-site can serve them', async () => {
     const compose = await readFile(join(ROOT, 'deploy/docker-compose.yml'), 'utf8')
-    const label = (name) =>
-      new RegExp(
-        `- traefik\\.http\\.middlewares\\.caballus-bare\\.redirectregex\\.${name}=(.*)$`,
-        'm',
-      ).exec(compose)?.[1] ?? ''
-    // Traefik's regex is Go's; this one uses nothing JavaScript reads differently.
-    const regex = new RegExp(label('regex'))
-    // Compose turns `$$` into `$`, and Traefik's `${1}` is JavaScript's `$1`.
-    const replacement = label('replacement').replace('$${1}', '$1')
-    const redirect = (url) => (regex.test(url) ? url.replace(regex, replacement) : null)
-
-    expect(redirect('https://caballus.tech/privacy')).toBe(
-      'https://freedom-hill.caballus.tech/privacy',
-    )
-    expect(redirect('https://www.caballus.tech/shifts')).toBe(
-      'https://freedom-hill.caballus.tech/shifts',
-    )
-    expect(redirect('https://caballus.tech/')).toBe('https://freedom-hill.caballus.tech/')
-    expect(redirect('https://freedom-hill.caballus.tech/login')).toBeNull()
-    expect(redirect('https://dar.caballus.tech/login')).toBeNull()
-    expect(label('permanent')).toBe('false')
-    expect(compose).toContain('traefik.http.routers.caballus.middlewares=caballus-bare@docker')
+    const rule = /- traefik\.http\.routers\.caballus\.rule=(.*)$/m.exec(compose)?.[1] ?? ''
+    expect(rule).not.toContain('Host(`caballus.tech`)')
+    expect(rule).not.toContain('Host(`www.caballus.tech`)')
+    expect(compose).not.toContain('caballus-bare')
   })
 
   it.each([
@@ -260,14 +242,14 @@ describe('render-env.sh', () => {
       /two hosts to the same organisation/,
     ],
     [
-      'the bare domain, which only redirects',
+      'the bare domain, reserved for the company site',
       `{"host":"caballus.tech","orgId":"${SECOND_ORG}"}`,
-      /names caballus\.tech, which only redirects/,
+      /names caballus\.tech, which is reserved for the company site/,
     ],
     [
-      'www, which only redirects',
+      'www, reserved for the company site',
       `{"host":"www.caballus.tech","orgId":"${SECOND_ORG}"}`,
-      /names www\.caballus\.tech, which only redirects/,
+      /names www\.caballus\.tech, which is reserved for the company site/,
     ],
     ['a line that is not JSON', '{"host": caballus', /is not JSON/],
     [

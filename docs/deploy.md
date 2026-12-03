@@ -584,6 +584,14 @@ host's DNS has to resolve before it is routed (step 1 above), so:
 5. Re-enrol the tablet at
    `https://freedom-hill.caballus.tech/board?token=<board-token>`.
 
+**2026-12-01 update — bare domain moved to `/docker/caballus-site`.** The
+temporary `caballus-bare` redirect has been removed from
+`deploy/docker-compose.yml`. `caballus.tech` and `www.caballus.tech` are now
+served by the standalone `/docker/caballus-site` company website stack, which
+preserves `302` redirects for legacy rescue app paths (`/shifts`, `/login`,
+`/board`, `/horses`, `/home`, `/admin`, `/volunteers`, `/reports`) to
+`https://freedom-hill.caballus.tech`.
+
 ## The image, and why it is the size it is
 
 The heavy layer is `node_modules`; the runtime stage installs `--omit=dev`
