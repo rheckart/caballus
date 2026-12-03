@@ -46,6 +46,7 @@ import { sendEmail } from '../email'
 import { homePage } from '../home/page'
 import { shiftHistory } from '../shifts/history'
 import { changeSetting, settingsHere, settingsIn } from '../organisation/settings'
+import { pipelineFor, pipelineHere } from '../composition'
 import { addItemByHand } from '../checklist/hand'
 import { notUsedSentence } from '../../shared/settings'
 import { auditLog, peopleList, unstaffedScopes } from '../roster/people'
@@ -127,9 +128,10 @@ import {
 } from '../shifts/roster'
 import { declareShort } from '../shifts/short'
 import { editShift } from '../shifts/edit'
-import { reachFor, sendAnnouncementText, sendShortText } from '../urgent/send'
+import { enqueueAnnouncementText, enqueueShortText, reachFor } from '../urgent/send'
 import type { Refusal as UrgentRefusal } from '../urgent/outcome'
-import { sendText } from '../sms'
+import { drainEmailBatch } from '../../core/outbox/email'
+import { drainSmsBatch, enqueueSmsBatch } from '../../core/outbox/sms'
 import {
   applyMobileChange,
   checkMobileChange,
@@ -137,7 +139,7 @@ import {
   type MobileRefusal,
 } from '../auth/mobile-change'
 import { sendVerification } from '../auth/verify'
-import { sendStaffingDigest } from '../shifts/digest'
+import { enqueueStaffingDigest } from '../shifts/digest'
 import { closeCountsFor, closeShift } from '../shifts/close'
 import { addShiftNote, shiftNotesFor } from '../shifts/notes'
 import type { Refusal as ShiftRefusal } from '../shifts/outcome'
@@ -362,6 +364,16 @@ export function buildApi(
 
   /** And again for Tasks and Task Assignments (ADR 0013). */
   function checklistRefusal(because: ChecklistRefusal) {
+    if (because === 'horse_records_not_used') {
+      return json(
+        {
+          error: 'feature_not_used',
+          feature: 'horse_records',
+          message: notUsedSentence('horse_records'),
+        },
+        403,
+      )
+    }
     const missing =
       because === 'task_not_found' || because === 'horse_not_found' || because === 'space_not_found'
     return json({ error: because }, missing ? 404 : 409)
@@ -523,6 +535,76 @@ export function buildApi(
       smsStoppedAt: volunteer.smsStoppedAt?.getTime() ?? null,
       domainScopes: [...actor.domainScopes],
       settings,
+    })
+  })
+
+  /**
+   * Composed shell chrome & active surface capabilities for this Organisation
+   * and signed-in actor, assembled exclusively via `CoreModuleHost` (ADR 0033).
+   */
+  api.route('GET', '/shell', readEverything(), async ({ context }) => {
+    const actor = actorOf(context)
+
+    const [[org], [volunteer], settings] = await forOrg(context.orgId).run((db) =>
+      Promise.all([
+        db.select({ name: orgs.name }).from(orgs).limit(1),
+        db
+          .select({
+            name: volunteers.name,
+            email: volunteers.email,
+            mobile: volunteers.mobile,
+            smsConsentAt: volunteers.smsConsentAt,
+            smsStoppedAt: volunteers.smsStoppedAt,
+          })
+          .from(volunteers)
+          .where(eq(volunteers.id, actor.volunteerId))
+          .limit(1),
+        settingsIn(db, context.orgId),
+      ]),
+    )
+
+    if (volunteer === undefined) {
+      return json({ error: 'volunteer_not_found' }, 503)
+    }
+    if (org === undefined) {
+      return json({ error: 'organisation_not_found' }, 503)
+    }
+
+    const pipeline = pipelineFor(settings)
+
+    return json({
+      organisation: org.name,
+      me: {
+        volunteerId: actor.volunteerId,
+        name: volunteer.name,
+        email: volunteer.email,
+        mobile: volunteer.mobile,
+        smsConsentAt: volunteer.smsConsentAt?.getTime() ?? null,
+        smsStoppedAt: volunteer.smsStoppedAt?.getTime() ?? null,
+        domainScopes: [...actor.domainScopes],
+        settings,
+      },
+      groups: pipeline.navigationFor(actor.domainScopes).map((group) => ({
+        group: group.group,
+        name: group.name,
+        destinations: group.destinations.map((dest) => ({ ...dest })),
+      })),
+      mobileTabs: pipeline.mobileTabs.map((tab) => ({ ...tab })),
+      activeFeatures: [...pipeline.activeFeatures],
+      surfaceCapabilities: {
+        allowedTaskSubjects: [...pipeline.allowedTaskSubjects],
+        allowedWhiteboardPanels: [...pipeline.allowedWhiteboardPanels],
+        volunteerTabs: [...pipeline.volunteerTabs],
+        volunteerKpis: [...pipeline.volunteerKpis],
+        volunteerBulkActions: [...pipeline.volunteerBulkActions],
+        urgentSmsEnabled: pipeline.hasCapability('urgent_sms'),
+        shiftReportEnabled: pipeline.observationAttachmentMode === 'shift',
+        leadsEnabled: pipeline.hasCapability('leads'),
+        weatherEnabled: pipeline.hasCapability('weather_conditions'),
+        horseRecordsEnabled: pipeline.hasCapability('horse_records'),
+        medicationAuthorityEnabled: pipeline.hasCapability('medication_authority'),
+        perHorseThresholdsEnabled: pipeline.hasCapability('per_horse_thresholds'),
+      },
     })
   })
 
@@ -871,7 +953,7 @@ export function buildApi(
   api.mutation(
     '/me/mobile',
     floor('edit-your-own-contact-details'),
-    async (input, { context, db }) => {
+    async (input, { context, db, afterCommit }) => {
       const actor = actorOf(context)
       const changed = await applyMobileChange(
         db,
@@ -883,14 +965,27 @@ export function buildApi(
       if (!changed.ok) return mobileRefusal(changed.because)
 
       if (changed.value.from !== null) {
-        try {
-          await sendText(context.orgId, {
-            to: changed.value.from,
-            text: 'Caballus: the mobile number on your volunteer record has been changed. If that was not you, tell a coordinator.',
+        const enqueued = await enqueueSmsBatch(
+          db,
+          context.orgId,
+          [
+            {
+              kind: 'mobile_change_notice',
+              // Null volunteerId so a 21610 bounce from the OLD number cannot
+              // stamp sms_stopped_at against the volunteer's NEW handset.
+              volunteerId: null,
+              recipient: changed.value.from,
+              body: 'Caballus: the mobile number on your volunteer record has been changed. If that was not you, tell a coordinator.',
+            },
+          ],
+          { about: { volunteerId: actor.volunteerId }, logEvent: 'mobile_change_notice_not_sent' },
+        )
+        afterCommit(async () => {
+          await drainSmsBatch(context.orgId, enqueued.batchId, {
+            about: { volunteerId: actor.volunteerId },
+            logEvent: 'mobile_change_notice_not_sent',
           })
-        } catch {
-          log('warn', 'mobile_change_notice_not_sent', { volunteerId: actor.volunteerId })
-        }
+        })
       }
 
       return noContent()
@@ -1589,12 +1684,18 @@ export function buildApi(
    */
   api.route('GET', '/thresholds', readEverything(), async ({ context }) => {
     const current = await forOrg(context.orgId).run(async (db) => {
-      const on = await dayHere(db)
-      return { on, thresholds: await currentThresholds(db, on) }
+      const [on, pipeline] = await Promise.all([dayHere(db), pipelineHere(db)])
+      const perHorseEnabled = pipeline.hasCapability('per_horse_thresholds')
+      return {
+        on,
+        perHorseEnabled,
+        thresholds: await currentThresholds(db, on, { includeHorses: perHorseEnabled }),
+      }
     })
 
     return json({
       today: current.on,
+      perHorseEnabled: current.perHorseEnabled,
       defaults: current.thresholds.defaults.map((record) => ({ ...record })),
       horses: current.thresholds.horses.map((horse) => ({
         horseId: horse.horseId,
@@ -1651,14 +1752,15 @@ export function buildApi(
    */
   api.route('GET', '/task-assignments', readEverything(), async ({ context }) => {
     const answered = await forOrg(context.orgId).run(async (db) => {
-      const on = await dayHere(db)
-      const [catalog, assignments] = await Promise.all([
+      const [on, pipeline, catalog] = await Promise.all([
+        dayHere(db),
+        pipelineHere(db),
         taskList(db),
-        currentTaskAssignments(db, on),
       ])
+      const assignments = await currentTaskAssignments(db, on)
       const tasks = await Promise.all(
         catalog.map(async (item) => {
-          const subjects = await subjectsFor(db, item.subjectKind)
+          const subjects = await subjectsFor(db, item.subjectKind, pipeline.allowedTaskSubjects)
           const forTask = assignments.filter((row) => row.taskId === item.id)
           const known = (row: (typeof subjects)[number]) =>
             forTask.some((each) => each.horseId === row.horseId && each.spaceId === row.spaceId)
@@ -1963,14 +2065,34 @@ export function buildApi(
    * authorship axis for *the author may also send it* to lean on, and any Scope
    * holder is the whole of the check here as it is there.
    */
-  api.mutation('/announcements/text', anyScopeHolder(), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await sendAnnouncementText(db, context.orgId, actor.volunteerId, {
-      announcementId: input.announcementId,
-      today: await dayHere(db),
-    })
-    return outcome.ok ? json(outcome.value) : urgentRefusal(outcome.because)
-  })
+  api.mutation(
+    '/announcements/text',
+    anyScopeHolder(),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await enqueueAnnouncementText(db, context.orgId, actor.volunteerId, {
+        announcementId: input.announcementId,
+        today: await dayHere(db),
+      })
+      if (!outcome.ok) return urgentRefusal(outcome.because)
+      const enqueued = outcome.value
+      afterCommit(async () => {
+        const drained = await drainSmsBatch(context.orgId, enqueued.batchId, {
+          about: enqueued.about,
+        })
+        return json({
+          recipients: enqueued.recipients,
+          sent: drained.sent,
+          unreachable: enqueued.unreachable,
+        })
+      })
+      return json({
+        recipients: enqueued.recipients,
+        sent: 0,
+        unreachable: enqueued.unreachable,
+      })
+    },
+  )
 
   api.mutation('/announcements/edit', anyScopeHolder(), async (input, { context, db }) => {
     const actor = actorOf(context)
@@ -2232,15 +2354,31 @@ export function buildApi(
   api.mutation(
     '/shifts/short/text',
     shiftAuthority(DOMAIN_SCOPES),
-    async (input, { context, db }) => {
+    async (input, { context, db, afterCommit }) => {
       const actor = actorOf(context)
       const clock = await clockHere(db)
-      const outcome = await sendShortText(db, context.orgId, actor.volunteerId, {
+      const outcome = await enqueueShortText(db, context.orgId, actor.volunteerId, {
         shiftId: input.shiftId,
         today: clock.today,
         timeZone: clock.timeZone,
       })
-      return outcome.ok ? json(outcome.value) : urgentRefusal(outcome.because)
+      if (!outcome.ok) return urgentRefusal(outcome.because)
+      const enqueued = outcome.value
+      afterCommit(async () => {
+        const drained = await drainSmsBatch(context.orgId, enqueued.batchId, {
+          about: enqueued.about,
+        })
+        return json({
+          recipients: enqueued.recipients,
+          sent: drained.sent,
+          unreachable: enqueued.unreachable,
+        })
+      })
+      return json({
+        recipients: enqueued.recipients,
+        sent: 0,
+        unreachable: enqueued.unreachable,
+      })
     },
   )
 
@@ -2277,9 +2415,23 @@ export function buildApi(
    * is right for the one message the app sends about staffing. The counts come
    * back so a send that failed is visible rather than assumed.
    */
-  api.mutation('/shifts/digest', domainScope('roster'), async (_input, { db }) => {
-    return json(await sendStaffingDigest(db, await clockHere(db)), 200)
-  })
+  api.mutation(
+    '/shifts/digest',
+    domainScope('roster'),
+    async (_input, { context, db, afterCommit }) => {
+      const enqueued = await enqueueStaffingDigest(db, context.orgId, await clockHere(db))
+      afterCommit(async () => {
+        const drained = await drainEmailBatch(context.orgId, enqueued.batchId, {
+          logEvent: 'digest_not_sent',
+        })
+        return json(
+          { recipients: enqueued.recipients, sent: drained.sent, shifts: enqueued.shifts },
+          200,
+        )
+      })
+      return json({ recipients: enqueued.recipients, sent: 0, shifts: enqueued.shifts }, 200)
+    },
+  )
 
   /**
    * Adding a Task to the catalogue, under `horse_care` — the scope that owns
@@ -2492,10 +2644,10 @@ export function buildApi(
    */
   api.mutation('/thresholds', domainScope('horse_care'), async (input, { context, db }) => {
     const actor = actorOf(context)
-    // The per-horse half of Weather needs horse records (ADR 0031); the
-    // Organisation-wide numbers do not, so the contract's `weather` gate is not
-    // the whole of it.
-    if (input.horseId !== null && !(await settingsHere(db)).horse_records) {
+    // The per-horse half of Weather needs horse records (ADR 0031, ADR 0033);
+    // the Organisation-wide numbers do not, so per-horse writes consult the
+    // active capability pipeline before publishing.
+    if (input.horseId !== null && !(await pipelineHere(db)).hasCapability('per_horse_thresholds')) {
       return json(
         {
           error: 'feature_not_used',

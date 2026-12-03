@@ -96,6 +96,7 @@ export const orgs = pgTable(
     usesBoard: boolean('uses_board').notNull().default(true),
     usesAttendance: boolean('uses_attendance').notNull().default(true),
     usesHorseRecords: boolean('uses_horse_records').notNull().default(true),
+    usesUrgentSms: boolean('uses_urgent_sms').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -2332,5 +2333,70 @@ export const reorderComments = pgTable(
   (table) => [
     index('reorder_comments_reorder').on(table.orgId, table.reorderId),
     inScope('reorder_comments_in_scope'),
+  ],
+).enableRLS()
+
+/**
+ * Org-local transactional SMS outbox (ADR 0033).
+ *
+ * Queued atomically inside short DB transactions (alongside `urgent_sent_at`
+ * stamps or contact-change writes) and drained outside any transaction so slow
+ * carrier HTTP calls never hold database locks. Also tracks the durable
+ * rolling 24-hour cap per Organisation across restarts.
+ */
+export const outboxSms = pgTable(
+  'outbox_sms',
+  {
+    id: uuid('id').primaryKey(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => orgs.id, { onDelete: 'cascade' }),
+    batchId: uuid('batch_id').notNull(),
+    kind: text('kind').notNull(),
+    volunteerId: uuid('volunteer_id').references(() => volunteers.id, { onDelete: 'set null' }),
+    recipient: text('recipient').notNull(),
+    body: text('body').notNull(),
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('outbox_sms_org_created_idx').on(table.orgId, table.createdAt),
+    index('outbox_sms_batch_idx').on(table.orgId, table.batchId),
+    index('outbox_sms_pending_idx').on(table.orgId, table.status, table.createdAt),
+    inScope('outbox_sms_in_scope'),
+  ],
+).enableRLS()
+
+/**
+ * Org-local transactional email outbox (ADR 0033).
+ *
+ * Enqueued inside transactions (e.g., `/shifts/digest`) and drained over SMTP
+ * outside any transaction so mail latency never stalls concurrent Shift work.
+ */
+export const outboxEmail = pgTable(
+  'outbox_email',
+  {
+    id: uuid('id').primaryKey(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => orgs.id, { onDelete: 'cascade' }),
+    batchId: uuid('batch_id').notNull(),
+    kind: text('kind').notNull(),
+    recipient: text('recipient').notNull(),
+    subject: text('subject').notNull(),
+    body: text('body').notNull(),
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('outbox_email_batch_idx').on(table.orgId, table.batchId),
+    index('outbox_email_pending_idx').on(table.orgId, table.status, table.createdAt),
+    inScope('outbox_email_in_scope'),
   ],
 ).enableRLS()

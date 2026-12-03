@@ -113,6 +113,13 @@ export type Handler<TAnswer> = (
  */
 export interface MutationContext extends HandlerContext {
   readonly db: OrgScopedDatabase
+  /**
+   * Registers post-commit side-effect work to run ONLY after `idempotency.once`
+   * commits (`outcome.kind === 'performed'`). Replays never re-run hooks.
+   * Returning an `ApiResponse` updates the stored idempotency response and
+   * becomes the response sent to the client.
+   */
+  readonly afterCommit: (work: () => Promise<ApiResponse | void>) => void
 }
 
 /**
@@ -696,6 +703,8 @@ export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = 
         requestId: ctx.context.requestId,
       })
 
+      let hooks: (() => Promise<ApiResponse | void>)[] = []
+
       const outcome = await idempotency.once(
         {
           orgId: ctx.context.orgId,
@@ -707,14 +716,38 @@ export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = 
         // can be read only once, and the thing that gets stored has to be the
         // thing the caller is handed back (#30).
         async (db) => {
+          hooks = []
           // `schema` is this path's `accepts` with the key added, so what it
           // parsed *is* `Received`. Inside the generic that is a fact about
           // `queueable` that the checker cannot follow, so it is said here
           // once rather than being unsaid at every call site.
-          const answered = await handler(parsed.data as Received<C, P>, { ...ctx, db })
+          const answered = await handler(parsed.data as Received<C, P>, {
+            ...ctx,
+            db,
+            afterCommit(work) {
+              hooks.push(work)
+            },
+          })
           return { status: answered.status, body: await answered.text() }
         },
       )
+
+      if (outcome.kind === 'performed' && hooks.length > 0) {
+        let finalAnswered = outcome.answered
+        for (const work of hooks) {
+          const next = await work()
+          if (next !== undefined) {
+            finalAnswered = { status: next.status, body: await next.text() }
+          }
+        }
+        if (finalAnswered !== outcome.answered) {
+          await idempotency.updateAnswer(ctx.context.orgId, key, finalAnswered)
+        }
+        return respond(
+          { ...outcome, answered: finalAnswered },
+          { route, key, requestId: ctx.context.requestId },
+        )
+      }
 
       return respond(outcome, { route, key, requestId: ctx.context.requestId })
     })

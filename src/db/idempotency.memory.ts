@@ -14,7 +14,7 @@
  */
 import { now, type Instant } from '../shared/time'
 import type { Answered, Attempt, Idempotency, Outcome, Work } from './idempotency'
-import type { OrgScopedDatabase } from './for-org'
+import type { OrgId, OrgScopedDatabase } from './for-org'
 
 /** A row, as this store keeps one. */
 interface Recorded {
@@ -62,6 +62,14 @@ export function memoryIdempotency(): Idempotency {
       })
 
       return { kind: 'performed', answered }
+    },
+
+    async updateAnswer(orgId: OrgId, key: string, answered: Answered): Promise<void> {
+      const id = `${orgId}:${key}`
+      const first = keys.get(id)
+      if (first !== undefined) {
+        keys.set(id, { ...first, answered })
+      }
     },
   }
 }

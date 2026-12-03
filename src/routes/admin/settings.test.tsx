@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RESCUE_SHAPE } from '../../shared/settings'
 import { stubApi } from '../../test/api-stub'
 import { renderRoutes } from '../../test/route-harness'
+import { SHELL_REFRESH_EVENT } from '../__root'
 import { Route } from './settings'
 
 afterEach(() => {
@@ -76,5 +77,32 @@ describe('the settings desk', () => {
       reason: 'Nobody counts the feed here.',
     })
     expect(await screen.findByRole('button', { name: 'Switch on Supplies' })).toBeTruthy()
+  })
+
+  it('dispatches SHELL_REFRESH_EVENT after saving a setting change', async () => {
+    const user = userEvent.setup()
+    stubApi({
+      '/me': me(),
+      '/organisation/settings': () => ({
+        settings: { ...RESCUE_SHAPE, supplies: false },
+      }),
+    })
+    const dispatchSpy = vi.spyOn(window, 'dispatchEvent')
+    try {
+      renderDesk()
+
+      await user.click(await screen.findByRole('button', { name: 'Switch off Supplies' }))
+      await user.type(await screen.findByLabelText('Reason'), 'Switching off supplies.')
+      await user.click(screen.getByRole('button', { name: 'Switch off' }))
+
+      expect(await screen.findByRole('button', { name: 'Switch on Supplies' })).toBeTruthy()
+      expect(
+        dispatchSpy.mock.calls.some(
+          ([event]) => event instanceof CustomEvent && event.type === SHELL_REFRESH_EVENT,
+        ),
+      ).toBe(true)
+    } finally {
+      dispatchSpy.mockRestore()
+    }
   })
 })

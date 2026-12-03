@@ -68,11 +68,11 @@ export interface Destination {
    */
   readonly scopes: readonly DomainScope[]
   /**
-   * The Feature this Destination belongs to, or `null` (ADR 0031). Hidden
-   * while the Organisation does not use it — cosmetic like the rest of this
-   * file, since `mutation` refuses the writes on its own.
+   * The Feature or Features this Destination belongs to, or `null` (ADR 0031, ADR 0033).
+   * Hidden while none of its Features are in use — cosmetic like the rest of this
+   * file, since `mutation` refuses writes on its own.
    */
-  readonly feature: FeatureGate | null
+  readonly feature: FeatureGate | readonly FeatureGate[] | null
 }
 
 /**
@@ -129,7 +129,7 @@ export const DESTINATIONS = [
     to: '/admin/products',
     label: 'Products',
     group: 'admin',
-    feature: null,
+    feature: ['horse_records', 'supplies'],
     scopes: ['horse_care', 'supplies'],
   },
   {
@@ -231,6 +231,12 @@ export interface OfferedGroup {
   readonly destinations: readonly ListedDestination[]
 }
 
+function destinationInUse(feature: Destination['feature'], settings: Settings): boolean {
+  if (feature === null) return true
+  if (typeof feature === 'string') return isInUse(feature, settings)
+  return feature.some((gate) => isInUse(gate, settings))
+}
+
 /**
  * What to offer somebody holding `held`.
  *
@@ -247,7 +253,7 @@ export function navigationFor(
     const destinations = DESTINATIONS.filter(
       (destination) =>
         destination.group === group &&
-        isInUse(destination.feature, settings) &&
+        destinationInUse(destination.feature, settings) &&
         (destination.scopes.length === 0 || destination.scopes.some((scope) => holds.has(scope))),
     )
     return destinations.length === 0 ? [] : [{ group, name: GROUP_NAMES[group], destinations }]

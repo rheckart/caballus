@@ -628,3 +628,61 @@ describe('changing just this Shift (#70)', () => {
     expect(screen.queryByText('Change this Shift')).toBeNull()
   })
 })
+
+describe('AddByHand feature gating', () => {
+  it('filters horse tasks out of AddByHand and skips fetching /horses when horse_records is off', async () => {
+    stubApi({
+      '/shifts/shift-1': checklistBody({ materialized: true, closedAt: null }),
+      '/me': {
+        volunteerId: 'mike',
+        name: 'Mike',
+        email: 'mike@farm.test',
+        mobile: null,
+        smsConsentAt: null,
+        smsStoppedAt: null,
+        domainScopes: ['roster'],
+        settings: { ...RESCUE_SHAPE, horse_records: false },
+      },
+      '/tasks': {
+        tasks: [
+          {
+            id: 'hooves',
+            subjectKind: 'horse',
+            priority: 'essential',
+            period: 'day',
+            requiresMedicationAuthority: false,
+            conditionName: null,
+            prepForShiftType: null,
+            toleranceCount: null,
+            closing: false,
+            instructionText: 'Check hooves.',
+            position: 1,
+          },
+          {
+            id: 'sweep',
+            subjectKind: 'rescue',
+            priority: 'essential',
+            period: 'day',
+            requiresMedicationAuthority: false,
+            conditionName: null,
+            prepForShiftType: null,
+            toleranceCount: null,
+            closing: false,
+            instructionText: 'Sweep.',
+            position: 2,
+          },
+        ],
+      },
+      '/spaces': { spaces: [] },
+    })
+    renderAt('shift-1')
+
+    expect(await screen.findByRole('option', { name: 'Sweep.' })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: 'Check hooves.' })).toBeNull()
+
+    const requestedUrls = vi
+      .mocked(fetch)
+      .mock.calls.map(([input]) => (input instanceof Request ? input.url : String(input)))
+    expect(requestedUrls.some((url) => /\/horses(?:\?|$)/.test(url))).toBe(false)
+  })
+})

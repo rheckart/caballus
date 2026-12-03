@@ -25,6 +25,7 @@
 import type { OrgScopedDatabase } from '../../db/for-org'
 import type { DayString } from '../../shared/time'
 import type { Settings } from '../../shared/settings'
+import { pipelineFor } from '../composition'
 import { peopleList, type Person } from '../roster/people'
 
 /** Everybody still at the rescue, with their gates derived against `on`. */
@@ -61,7 +62,7 @@ export function assignable(
 export function mayCover(
   people: ReadonlyMap<string, Person>,
   volunteerId: string,
-  required: Pick<Settings, 'orientation_required'>,
+  required: Settings,
 ):
   | { readonly ok: true; readonly person: Person }
   | {
@@ -70,14 +71,6 @@ export function mayCover(
     } {
   const person = people.get(volunteerId)
   if (person === undefined) return { ok: false, because: 'volunteer_not_found' }
-  // Where the Organisation requires no Orientation, Cover needs an Account and
-  // nothing else (ADR 0031): somebody who has signed in at least once, so the
-  // Shift they offer for reaches a person who can open the app to find it.
-  if (!required.orientation_required) {
-    return person.hasAccount ? { ok: true, person } : { ok: false, because: 'no_account' }
-  }
-  // `state` is `volunteer` from the Orientation onwards and `candidate` before
-  // it, which is the same fact the gap list carries and the word the barn uses.
-  if (person.gaps.includes('no_orientation')) return { ok: false, because: 'no_orientation' }
-  return { ok: true, person }
+  const gate = pipelineFor(required).mayCover(person)
+  return gate.ok ? { ok: true, person } : gate
 }

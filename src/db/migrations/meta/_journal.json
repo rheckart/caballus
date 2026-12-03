@@ -232,6 +232,13 @@
       "when": 1795319876562,
       "tag": "0032_each_organisation_names_its_own_shift_types",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796334869696,
+      "tag": "0033_outbox_and_urgent_sms",
+      "breakpoints": true
     }
   ]
 }

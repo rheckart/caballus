@@ -21,10 +21,10 @@ import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { attendance, horses, observations, products, shiftRoster, spaces } from '../../db/schema'
 import { isObservationSubjectKind, type ObservationSubjectKind } from '../../shared/observations'
 import { now } from '../../shared/time'
+import { pipelineHere } from '../composition'
 import type { Actor } from '../request-context'
 import { holdsShiftAuthority } from '../shifts/authority'
 import { addShiftNote } from '../shifts/notes'
-import { settingsHere } from '../organisation/settings'
 import { timestampOf } from '../time'
 import { recorded, refused, type Recorded } from './outcome'
 
@@ -113,8 +113,8 @@ async function anchorFor(
 ): Promise<
   Recorded<{ attendanceId: string; shiftId: null } | { attendanceId: null; shiftId: string }>
 > {
-  const settings = await settingsHere(db)
-  if (settings.attendance) {
+  const pipeline = await pipelineHere(db)
+  if (pipeline.observationAttachmentMode === 'attendance') {
     const open = await openAttendanceRow(db, volunteerId, shiftId)
     if (open === null) return refused('attendance_not_found')
     return recorded({ attendanceId: open.id, shiftId: null })

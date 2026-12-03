@@ -28,6 +28,7 @@ export const SETTINGS = [
   'board',
   'attendance',
   'horse_records',
+  'urgent_sms',
 ] as const
 
 export type Setting = (typeof SETTINGS)[number]
@@ -61,6 +62,7 @@ export const FEATURES = {
   board: { settings: ['board'], needs: ['horse_records'] },
   attendance: { settings: ['attendance'], needs: [] },
   horse_records: { settings: ['horse_records'], needs: [] },
+  urgent_sms: { settings: ['urgent_sms'], needs: [] },
 } as const satisfies Readonly<
   Record<string, { readonly settings: readonly Setting[]; readonly needs: readonly string[] }>
 >
@@ -77,6 +79,7 @@ export const FEATURE_LIST = [
   'board',
   'attendance',
   'horse_records',
+  'urgent_sms',
 ] as const satisfies readonly Feature[]
 
 const everyFeatureIsListed: Feature extends (typeof FEATURE_LIST)[number] ? true : never = true
@@ -99,6 +102,7 @@ export const FEATURE_NAMES: Readonly<Record<Feature, string>> = {
   board: 'the Board',
   attendance: 'Attendance',
   horse_records: 'horse records',
+  urgent_sms: 'Urgent SMS',
 }
 
 /** What the screens call each Setting, and what it means when it is on. */
@@ -127,6 +131,10 @@ export const SETTING_TEXT: Readonly<Record<Setting, { name: string; on: string }
   horse_records: {
     name: 'Horse records',
     on: 'Each horse has a profile, a Feed Schedule and Alerts.',
+  },
+  urgent_sms: {
+    name: 'Urgent SMS',
+    on: 'Short Shifts and urgent Announcements can be texted to reachable Workers.',
   },
 }
 

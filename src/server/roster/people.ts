@@ -42,13 +42,13 @@ import { DOMAIN_SCOPES, type DomainScope } from '../../shared/domain-scopes'
 import {
   ageOn,
   birthdayOf,
-  rosterability,
   type Birthday,
   type ReleaseSignature,
   type RosterGap,
 } from '../../shared/rostering'
 import { dayString, type DayString } from '../../shared/time'
 import { isRole, scopesOf, type Role } from '../api/authorization'
+import { pipelineFor } from '../composition'
 import { obsoletingVersions } from './gates'
 import { settingsHere } from '../organisation/settings'
 
@@ -197,6 +197,7 @@ export async function peopleList(
   const consentBy = new Map(consentRows.map((row) => [row.volunteerId, row]))
   const hasAuthority = new Set(authorityRows.map((row) => row.volunteerId))
   const hasAccount = new Set(accountRows.map((row) => row.volunteerId))
+  const pipeline = pipelineFor(settings)
 
   return rows.map((row): Person => {
     const held = (rolesBy.get(row.id) ?? []).map((entry) => entry.role).filter(isRole)
@@ -206,7 +207,7 @@ export async function peopleList(
     const orientedOn = row.orientedOn === null ? null : dayString(row.orientedOn)
     const consentedOn = consent === undefined ? null : dayString(consent.consentedOn)
 
-    const derived = rosterability(
+    const derived = pipeline.rosterability(
       {
         orientedOn,
         dateOfBirth,
@@ -220,15 +221,17 @@ export async function peopleList(
         consentedOn,
       },
       today,
-      settings,
     )
 
     return {
       id: row.id,
       name: row.name,
-      // A Candidate is somebody the Orientation is still owed by. Where the
+      // A Candidate is somebody an Orientation is still owed by. Where the
       // Organisation does not require one, nobody is (ADR 0031).
-      state: settings.orientation_required && orientedOn === null ? 'candidate' : 'volunteer',
+      state:
+        pipeline.hasCapability('orientation_required') && orientedOn === null
+          ? 'candidate'
+          : 'volunteer',
       rosterable: derived.rosterable,
       gaps: derived.gaps,
       isMinor: derived.isMinor,

@@ -27,5 +27,5 @@
 # even inside a comment: `op inject` scans the whole file for it and fails on a
 # bare one. That is why this header says "reference" instead of showing one.
 
-{"host":"{{ op://Caballus/rescue-freedom-hill/hostname }}","orgId":"{{ op://Caballus/rescue-freedom-hill/org-id }}","boardToken":"{{ op://Caballus/rescue-freedom-hill/board-token }}","sms":true}
+{"host":"{{ op://Caballus/rescue-freedom-hill/hostname }}","orgId":"{{ op://Caballus/rescue-freedom-hill/org-id }}","boardToken":"{{ op://Caballus/rescue-freedom-hill/board-token }}","sms":{"accountSid":"{{ op://Caballus/twilio/account-sid }}","authToken":"{{ op://Caballus/twilio/auth-token }}","fromNumber":"{{ op://Caballus/twilio/from-number }}"}}
 {"host":"{{ op://Caballus/rescue-dar/hostname }}","orgId":"{{ op://Caballus/rescue-dar/org-id }}","boardToken":"{{ op://Caballus/rescue-dar/board-token }}"}

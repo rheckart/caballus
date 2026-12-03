@@ -157,7 +157,9 @@ interface VersionRow {
 export async function currentThresholds(
   db: OrgScopedDatabase,
   today: DayString,
+  options: { readonly includeHorses?: boolean } = {},
 ): Promise<CurrentThresholds> {
+  const includeHorses = options.includeHorses ?? true
   const [versionRows, horseRows] = await Promise.all([
     db
       .select({
@@ -171,10 +173,12 @@ export async function currentThresholds(
         createdAt: thresholdVersions.createdAt,
       })
       .from(thresholdVersions),
-    db
-      .select({ id: horses.id, name: horses.name, departedOn: horses.departedOn })
-      .from(horses)
-      .orderBy(horses.name),
+    includeHorses
+      ? db
+          .select({ id: horses.id, name: horses.name, departedOn: horses.departedOn })
+          .from(horses)
+          .orderBy(horses.name)
+      : Promise.resolve([]),
   ])
 
   // The latest version per (horse, kind), by valid-from and then by when it was
@@ -182,6 +186,7 @@ export async function currentThresholds(
   // `currentFeedSchedulesByHorse` makes.
   const latest = new Map<string, VersionRow>()
   for (const row of versionRows) {
+    if (!includeHorses && row.horseId !== null) continue
     if (!isThresholdKind(row.kind) || !isStance(row.stance)) continue
     if (!isMetric(row.metric) || !isWeatherProvider(row.provider)) continue
     // A version that takes effect tomorrow is not in force today.

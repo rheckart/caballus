@@ -27,7 +27,8 @@ import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { horses, items, shifts, spaces, tasks } from '../../db/schema'
-import { settingsHere } from '../organisation/settings'
+import { isTaskSubjectKind } from '../../shared/materialization'
+import { pipelineHere } from '../composition'
 
 export type HandRefusal =
   | 'shift_not_found'
@@ -91,16 +92,19 @@ export async function addItemByHand(
     .limit(1)
   if (task === undefined) return { ok: false, because: 'task_not_found' }
 
+  const pipeline = await pipelineHere(db)
+  if (
+    !isTaskSubjectKind(task.subjectKind) ||
+    !pipeline.allowedTaskSubjects.includes(task.subjectKind)
+  ) {
+    return { ok: false, because: 'horse_records_not_used' }
+  }
+
   const subjectId = adding.subjectId ?? null
   let horseId: string | null = null
   let spaceId: string | null = null
   switch (task.subjectKind) {
     case 'horse': {
-      // Materialization makes no per-horse Item with horse records off (#132),
-      // and neither may this door.
-      if (!(await settingsHere(db)).horse_records) {
-        return { ok: false, because: 'horse_records_not_used' }
-      }
       if (subjectId === null) return { ok: false, because: 'subject_kind_mismatch' }
       const [horse] = await db
         .select({ id: horses.id })

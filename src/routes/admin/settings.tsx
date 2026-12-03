@@ -31,6 +31,7 @@ import { Button } from '../../components/ui/button'
 import { Textarea } from '../../components/ui/textarea'
 import { client } from '../../shared/api-client'
 import { refusalText } from '../../shared/refusals'
+import { SHELL_REFRESH_EVENT } from '../__root'
 import {
   blockedBy,
   FEATURE_LIST,
@@ -96,6 +97,7 @@ function OrganisationSettings() {
         .then((answered) => {
           setSettings(answered.settings)
           setChanging(null)
+          window.dispatchEvent(new CustomEvent(SHELL_REFRESH_EVENT))
         })
         .catch((error: unknown) => {
           setProblem(refusalText(error))

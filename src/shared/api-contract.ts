@@ -42,7 +42,7 @@ import {
 import { PRODUCT_KINDS } from './products'
 import { ROLES } from './roles'
 import { ROSTER_GAPS } from './rostering'
-import { SETTINGS, type FeatureGate } from './settings'
+import { FEATURE_LIST, SETTINGS, type FeatureGate } from './settings'
 import { HERD_KINDS, MOST_SPACES_AT_ONCE, SPACE_KINDS } from './spaces'
 import {
   MOST_IMAGE_BASE64_CHARS,
@@ -247,6 +247,46 @@ export const me = z.object({
    * What hides is cosmetic; the server refuses on its own.
    */
   settings: organisationSettings,
+})
+
+/** Server-composed shell navigation & surface capability flags (ADR 0033). */
+export const shell = z.object({
+  organisation: z.string(),
+  me,
+  groups: z.array(
+    z.object({
+      group: z.enum(['general', 'admin']),
+      name: z.string(),
+      destinations: z.array(
+        z.object({
+          to: z.string(),
+          label: z.string(),
+          group: z.enum(['general', 'admin']),
+        }),
+      ),
+    }),
+  ),
+  mobileTabs: z.array(
+    z.object({
+      to: z.string(),
+      label: z.string(),
+    }),
+  ),
+  activeFeatures: z.array(z.enum(FEATURE_LIST)),
+  surfaceCapabilities: z.object({
+    allowedTaskSubjects: z.array(z.enum(TASK_SUBJECT_KINDS)),
+    allowedWhiteboardPanels: z.array(z.enum(WHITEBOARD_PANELS)),
+    volunteerTabs: z.array(z.string()),
+    volunteerKpis: z.array(z.string()),
+    volunteerBulkActions: z.array(z.string()),
+    urgentSmsEnabled: z.boolean(),
+    shiftReportEnabled: z.boolean(),
+    leadsEnabled: z.boolean(),
+    weatherEnabled: z.boolean(),
+    horseRecordsEnabled: z.boolean(),
+    medicationAuthorityEnabled: z.boolean(),
+    perHorseThresholdsEnabled: z.boolean(),
+  }),
 })
 
 /**
@@ -939,6 +979,7 @@ const horseThresholds = z.object({
 
 export const thresholds = z.object({
   today: dayOfTheOrganisation,
+  perHorseEnabled: z.boolean(),
   /** The rescue-wide numbers — the board's *Rest of Horses*, as a real record. */
   defaults: z.array(thresholdRecord),
   horses: z.array(horseThresholds),
@@ -1783,6 +1824,8 @@ export const contract = {
   reads: {
     '/day': { feature: null, answers: day },
     '/me': { feature: null, answers: me },
+    /** Server-composed shell chrome, navigation, and active Feature capabilities (ADR 0033). */
+    '/shell': { feature: null, answers: shell },
     /** The barn's dashboard: what is happening today, composed by the server (#67). */
     '/home': { feature: null, answers: homePage },
     '/volunteers': { feature: null, answers: people },
@@ -1791,7 +1834,7 @@ export const contract = {
      * is a count and never a contact detail, and the two carve-outs ADR 0010
      * makes from the floor are the details themselves and the audit log.
      */
-    '/reach': { feature: null, answers: reachReport },
+    '/reach': { feature: 'urgent_sms', answers: reachReport },
     '/release-versions': { feature: 'release_required', answers: releaseVersionList },
     '/audit': { feature: null, answers: auditLog },
     '/spaces': { feature: null, answers: spaceList },
@@ -1960,7 +2003,7 @@ export const contract = {
      * only find the column already clear.
      */
     '/me/sms-stop-clearance': {
-      feature: null,
+      feature: 'urgent_sms',
       accepts: z.object({}),
       answers: z.void(),
     },
@@ -2043,7 +2086,7 @@ export const contract = {
      * on without waiting for the carrier to hear it.
      */
     '/volunteers/sms-consent': {
-      feature: null,
+      feature: 'urgent_sms',
       accepts: z.object({ volunteerId, consented: z.boolean() }),
       answers: z.void(),
     },
@@ -2062,7 +2105,7 @@ export const contract = {
      * sentence and it has its own column above.
      */
     '/volunteers/sms-stop-clearance': {
-      feature: null,
+      feature: 'urgent_sms',
       accepts: z.object({ volunteerId }),
       answers: z.void(),
     },
@@ -2179,7 +2222,7 @@ export const contract = {
      * not parse.
      */
     '/volunteers/sms-consent/batch': {
-      feature: null,
+      feature: 'urgent_sms',
       accepts: z.object({ volunteerIds, consented: z.literal(false) }),
       answers: volunteerBatchAnswer('smsConsent'),
     },
@@ -2470,7 +2513,7 @@ export const contract = {
      * as medium, not as ledger.
      */
     '/announcements/text': {
-      feature: null,
+      feature: 'urgent_sms',
       accepts: z.object({ announcementId }),
       answers: urgentSent,
       neverQueued: true,
@@ -2759,7 +2802,7 @@ export const contract = {
      * visible rather than assumed.
      */
     '/shifts/short/text': {
-      feature: null,
+      feature: 'urgent_sms',
       accepts: z.object({ shiftId: z.uuid() }),
       answers: urgentSent,
       neverQueued: true,

@@ -138,10 +138,22 @@ describe('what a person is offered', () => {
       '/supplies',
       '/attendance',
       '/admin/horses',
+      '/admin/products',
       '/admin/thresholds',
       '/admin/attendance',
       '/admin/release-versions',
     ])
+  })
+
+  it('offers /admin/products whenever horse_records OR supplies is on, and hides it when both are off', () => {
+    const hasProducts = (settings: typeof RESCUE_SHAPE) =>
+      navigationFor(DOMAIN_SCOPES, settings)
+        .flatMap((group) => group.destinations)
+        .some((destination) => destination.to === '/admin/products')
+
+    expect(hasProducts({ ...FARM_SHAPE, horse_records: true })).toBe(true)
+    expect(hasProducts({ ...FARM_SHAPE, supplies: true })).toBe(true)
+    expect(hasProducts({ ...FARM_SHAPE })).toBe(false)
   })
 
   it('offers the supplies desk to a holder of `supplies` and nothing else of the desk', () => {

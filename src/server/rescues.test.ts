@@ -45,18 +45,45 @@ describe('RESCUES, the one piece of configuration keyed by host', () => {
     expect(parsed.get('localhost:3000')?.orgId).toBe(B)
   })
 
-  it('carries each rescue’s kiosk token and whether it may text (#113)', () => {
+  it('carries each rescue’s kiosk token and whether it may text (#113, ADR 0033)', () => {
+    const sender = {
+      accountSid: 'AC123',
+      authToken: 'secret-token',
+      fromNumber: '+15555550100',
+    }
     const parsed = parseRescues(
       JSON.stringify({
-        'caballus.tech': { orgId: A, boardToken: 'a-token-long-enough-to-matter', sms: true },
+        'caballus.tech': { orgId: A, boardToken: 'a-token-long-enough-to-matter', sms: sender },
+        'legacy.caballus.tech': { orgId: '00000000-0000-0000-0000-0000000000b8', sms: true },
         'rescue-b.caballus.tech': { orgId: B },
       }),
     )
     expect(parsed.get('caballus.tech')).toMatchObject({
       boardToken: 'a-token-long-enough-to-matter',
-      sms: true,
+      sms: sender,
     })
+    expect(parsed.get('legacy.caballus.tech')).toMatchObject({ sms: true })
     expect(parsed.get('rescue-b.caballus.tech')).toMatchObject({ boardToken: null, sms: false })
+  })
+
+  it('accepts messagingServiceSid on per-org sms sender configs', () => {
+    const parsed = parseRescues(
+      JSON.stringify({
+        'farm.caballus.tech': {
+          orgId: A,
+          sms: {
+            accountSid: 'AC999',
+            authToken: 'tok999',
+            messagingServiceSid: 'MG123',
+          },
+        },
+      }),
+    )
+    expect(parsed.get('farm.caballus.tech')?.sms).toEqual({
+      accountSid: 'AC999',
+      authToken: 'tok999',
+      messagingServiceSid: 'MG123',
+    })
   })
 
   it('finds a rescue by its organisation, and names its origin', () => {
@@ -103,6 +130,23 @@ describe('RESCUES, the one piece of configuration keyed by host', () => {
     [
       'sms that is not a yes or a no',
       JSON.stringify({ 'caballus.tech': { orgId: A, sms: 'yes' } }),
+      /malformed/,
+    ],
+    [
+      'sms sender without fromNumber or messagingServiceSid',
+      JSON.stringify({
+        'caballus.tech': { orgId: A, sms: { accountSid: 'AC1', authToken: 'tok1' } },
+      }),
+      /malformed/,
+    ],
+    [
+      'sms sender with a single quote that compose would misread',
+      JSON.stringify({
+        'caballus.tech': {
+          orgId: A,
+          sms: { accountSid: 'AC1', authToken: "tok'1", fromNumber: '+15555550100' },
+        },
+      }),
       /malformed/,
     ],
     [

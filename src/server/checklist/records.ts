@@ -21,6 +21,7 @@ import { tasks } from '../../db/schema'
 import type { TaskPeriod, TaskPriority, TaskSubjectKind } from '../../shared/materialization'
 import type { ConditionName } from '../../shared/weather'
 import { audit, type AuditEntry } from '../roster/audit'
+import { pipelineHere } from '../composition'
 import { recorded, refused, type Recorded } from './outcome'
 import { shiftTypeForNewWork } from '../shifts/types'
 
@@ -45,6 +46,10 @@ export async function createTask(
   actorVolunteerId: string,
   details: NewTask,
 ): Promise<Recorded<{ id: string }>> {
+  const pipeline = await pipelineHere(db)
+  if (!pipeline.allowedTaskSubjects.includes(details.subjectKind)) {
+    return refused('horse_records_not_used')
+  }
   if (details.prepForShiftType !== undefined && details.prepForShiftType !== null) {
     const named = await shiftTypeForNewWork(db, details.prepForShiftType)
     if (!named.ok) return refused(named.because)

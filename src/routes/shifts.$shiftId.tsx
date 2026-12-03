@@ -717,9 +717,11 @@ type Tasks = Answers<typeof contract, '/tasks'>['tasks']
  */
 function AddByHand({
   shiftId,
+  horseRecordsEnabled,
   onChanged,
 }: {
   readonly shiftId: string
+  readonly horseRecordsEnabled: boolean
   readonly onChanged: () => void
 }) {
   const [tasks, setTasks] = useState<Tasks | null>(null)
@@ -737,10 +739,14 @@ function AddByHand({
     let current = true
     Promise.all([client.get('/tasks'), client.get('/spaces')])
       .then(async ([catalogue, spaces]) => {
-        const needsHorses = catalogue.tasks.some((task) => task.subjectKind === 'horse')
+        const visibleTasks = horseRecordsEnabled
+          ? catalogue.tasks
+          : catalogue.tasks.filter((task) => task.subjectKind !== 'horse')
+        const needsHorses =
+          horseRecordsEnabled && visibleTasks.some((task) => task.subjectKind === 'horse')
         const horses = needsHorses ? (await client.get('/horses')).horses : []
         if (!current) return
-        setTasks(catalogue.tasks)
+        setTasks(visibleTasks)
         setSubjects({
           horse: horses.filter((horse) => horse.departedOn === null),
           space: spaces.spaces.filter((space) => space.retiredOn === null),
@@ -752,7 +758,7 @@ function AddByHand({
     return () => {
       current = false
     }
-  }, [])
+  }, [horseRecordsEnabled])
 
   const task = tasks?.find((candidate) => candidate.id === taskId) ?? null
   const choices = task === null || task.subjectKind === 'rescue' ? [] : subjects[task.subjectKind]
@@ -945,6 +951,7 @@ export function ShiftChecklist() {
   const [meAnswered, setMeAnswered] = useState(false)
   const [asksMedicationAuthority, setAsksMedicationAuthority] = useState(true)
   const [usesAttendance, setUsesAttendance] = useState(true)
+  const [usesHorseRecords, setUsesHorseRecords] = useState(true)
   const [addsByHand, setAddsByHand] = useState(false)
   const queue = useTickQueue()
 
@@ -972,6 +979,7 @@ export function ShiftChecklist() {
         setMyVolunteerId(me.volunteerId)
         setAsksMedicationAuthority(me.settings.medication_authority)
         setUsesAttendance(me.settings.attendance)
+        setUsesHorseRecords(me.settings.horse_records)
         setAddsByHand(me.domainScopes.includes('roster') || me.domainScopes.includes('horse_care'))
         setMeAnswered(true)
       })
@@ -1183,7 +1191,11 @@ export function ShiftChecklist() {
       )}
 
       {addsByHand && checklist.closedAt === null && (
-        <AddByHand shiftId={shiftId} onChanged={() => void load()} />
+        <AddByHand
+          shiftId={shiftId}
+          horseRecordsEnabled={usesHorseRecords}
+          onChanged={() => void load()}
+        />
       )}
 
       {!usesAttendance && checklist.closedAt === null && (

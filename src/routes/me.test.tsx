@@ -231,6 +231,14 @@ describe('the texting section, which is two facts and not one', () => {
     ).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'I have started again' })).toBeNull()
   })
+
+  it('hides the Texting section when urgent_sms is off', async () => {
+    stubApi({ '/me': me({ settings: { ...RESCUE_SHAPE, urgent_sms: false } }) })
+    renderMe()
+
+    expect(await screen.findByRole('heading', { name: 'Sign-in address' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Texting' })).toBeNull()
+  })
 })
 
 describe('changing the address you sign in with', () => {

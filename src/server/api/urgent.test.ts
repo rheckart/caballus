@@ -120,6 +120,7 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
   })
 
   async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
+    await owner`delete from outbox_sms where org_id = ${SHOUT_BARN}`
     await owner`delete from audit_entries where org_id = ${SHOUT_BARN}`
     await owner`delete from shift_roster where org_id = ${SHOUT_BARN}`
     await owner`delete from shifts where org_id = ${SHOUT_BARN}`

@@ -205,10 +205,10 @@ describe.skipIf(!reachable)('bootstrap', () => {
       const [org] = await owner`
         select orientation_required, release_required, consent_required,
           uses_medication_authority, uses_leads, uses_weather, uses_supplies, uses_board,
-          uses_attendance, uses_horse_records
+          uses_attendance, uses_horse_records, uses_urgent_sms
         from orgs where id = ${FRONT_BARN}
       `
-      expect(Object.values(org ?? {})).toEqual(Array(10).fill(false))
+      expect(Object.values(org ?? {})).toEqual(Array(11).fill(false))
       expect(await owner`select id from shift_types where org_id = ${FRONT_BARN}`).toEqual([])
     })
 

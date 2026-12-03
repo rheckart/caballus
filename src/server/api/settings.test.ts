@@ -82,7 +82,7 @@ describe.skipIf(!reachable)("An Organisation's Settings, through the API", () =>
       update orgs set orientation_required = true, release_required = true,
         consent_required = true, uses_medication_authority = true, uses_leads = true,
         uses_weather = true, uses_supplies = true, uses_board = true,
-        uses_attendance = true, uses_horse_records = true
+        uses_attendance = true, uses_horse_records = true, uses_urgent_sms = true
       where id = ${CHORE_FARM}
     `
   })

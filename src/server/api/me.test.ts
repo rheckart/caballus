@@ -217,6 +217,7 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
     // Better Auth's three first, by this organisation's Volunteers rather than
     // wholesale — see the module note and `src/test/identities.ts`.
     await forgetIdentities(owner, HILL_BARN)
+    await owner`delete from outbox_sms where org_id = ${HILL_BARN}`
     await owner`delete from verification where identifier like ${`%${OURS}`}`
     await owner`delete from audit_entries where org_id = ${HILL_BARN}`
     await owner`delete from idempotency_keys where org_id = ${HILL_BARN}`

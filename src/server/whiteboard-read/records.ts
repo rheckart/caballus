@@ -53,7 +53,7 @@ import {
   type WhiteboardRecord,
 } from '../../shared/whiteboard'
 import { createContact, createStandingRule } from '../contacts/records'
-import { settingsHere } from '../organisation/settings'
+import { pipelineHere } from '../composition'
 import { publishFeedSchedule } from '../horses/feed-schedules'
 import { assignHorseSpace, createHorse, createSpaces } from '../horses/records'
 import { createProduct } from '../products/records'
@@ -106,16 +106,11 @@ export async function recordWhiteboardRead(
     return { ok: false, because: 'not_authorized_for_panel' }
   }
 
-  // This write reaches `createHorse` and `publishFeedSchedule` without passing
-  // through `mutation`'s Feature gate — the route belongs to no Feature,
-  // because three of its four panels write nothing about a horse — so the one
-  // panel that does is refused here, before the paid call (ADR 0031, #132).
-  if (
-    PANEL_RECORDS[input.panel].some((record) => record === 'horse' || record === 'feed_schedule')
-  ) {
-    if (!(await settingsHere(db)).horse_records) {
-      return { ok: false, because: 'horse_records_not_used' }
-    }
+  // Gate panels against the active module pipeline so Panels writing per-horse
+  // records are refused cleanly before calling the paid model (ADR 0033).
+  const pipeline = await pipelineHere(db)
+  if (!pipeline.allowedWhiteboardPanels.includes(input.panel)) {
+    return { ok: false, because: 'horse_records_not_used' }
   }
 
   const reader = whiteboardReader()

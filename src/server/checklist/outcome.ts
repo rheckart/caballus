@@ -18,6 +18,8 @@ export type Refusal =
   /** Not one of this Organisation's Shift Types, or Retired (#135). */
   | 'shift_type_not_found'
   | 'shift_type_retired'
+  /** A horse-subject Task or Task Assignment when `horse_records` is off (ADR 0033). */
+  | 'horse_records_not_used'
 
 export type Recorded<T = null> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly because: Refusal }

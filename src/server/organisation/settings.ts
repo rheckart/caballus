@@ -35,6 +35,7 @@ const COLUMN = {
   board: orgs.usesBoard,
   attendance: orgs.usesAttendance,
   horse_records: orgs.usesHorseRecords,
+  urgent_sms: orgs.usesUrgentSms,
 } as const satisfies Record<Setting, unknown>
 
 /** The same, as the property name Drizzle's `set` takes. */
@@ -49,6 +50,7 @@ const PROPERTY = {
   board: 'usesBoard',
   attendance: 'usesAttendance',
   horse_records: 'usesHorseRecords',
+  urgent_sms: 'usesUrgentSms',
 } as const satisfies Record<Setting, keyof typeof orgs.$inferSelect>
 
 /**

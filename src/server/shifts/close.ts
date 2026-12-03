@@ -16,13 +16,12 @@
  */
 import { and, eq, gte, inArray, isNull, lte, or } from 'drizzle-orm'
 
-import { settingsHere } from '../organisation/settings'
+import { pipelineHere } from '../composition'
 import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { attendance, itemOutcomes, items, observations, shifts } from '../../db/schema'
 import { isItemOutcome } from '../../shared/item-outcomes'
-import { closeBlockers } from '../../shared/shift-close'
 import { dayString, now, type DayString } from '../../shared/time'
 import { addDays, timestampOf } from '../time'
 import { recorded, refused, type Recorded } from './outcome'
@@ -93,8 +92,11 @@ export async function closeShift(
   if (shift === undefined) return refused('shift_not_found')
   if (shift.closedAt !== null) return refused('shift_already_closed')
 
-  const counts = await closeCountsFor(db, about.shiftId)
-  const blockers = closeBlockers({ unsentCount: 0, ...counts }, await settingsHere(db))
+  const [counts, pipeline] = await Promise.all([
+    closeCountsFor(db, about.shiftId),
+    pipelineHere(db),
+  ])
+  const blockers = pipeline.closeBlockers({ unsentCount: 0, ...counts })
   if (blockers.length > 0) return refused('close_blocked')
 
   // A Pop-up names no Shift Type, so nothing was ever Prep owed to it (#135).

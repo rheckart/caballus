@@ -43,7 +43,7 @@
 import type { OrgId } from '../db/for-org'
 import { elapsed, now, type Instant } from '../shared/time'
 import { log } from './observability'
-import { rescueOfOrg } from './rescues'
+import { isSmsSenderConfig, rescueOfOrg, smsSenderOfOrg, type SmsSenderConfig } from './rescues'
 
 export interface OutgoingText {
   /** E.164, as `src/shared/mobile.ts` normalises it. */
@@ -86,75 +86,94 @@ export class TextNotSentError extends Error {
 }
 
 let transport: SmsTransport | null | undefined
-let sentAt: Instant[] = []
+let sentByOrg = new Map<string, Instant[]>()
+const orgTransports = new Map<
+  string,
+  { readonly cacheKey: string; readonly sender: SmsTransport }
+>()
 
 /**
  * Overrides the transport, or turns sending off entirely with `null`.
  *
  * `null` is the kill switch, reachable from configuration through the Twilio
- * variables being unset and from a running process through this. `undefined` —
- * the initial state — means fall back to the real one.
+ * credentials being unset and from a running process through this.
+ * `undefined` — the initial state — means fall back to the Organisation's own
+ * Twilio sender in `RESCUES` (or legacy `TWILIO_*` when `sms: true`).
  */
-export function setSmsTransport(replacement: SmsTransport | null): void {
+export function setSmsTransport(replacement: SmsTransport | null | undefined): void {
   transport = replacement
+  if (replacement === undefined) orgTransports.clear()
 }
 
 /**
- * The kill switch's own words, for a rescue that may not text as much as for a
- * box with no Twilio at all: from the sender's chair the two are the same fact
- * — nothing will leave — and the screen already says so in one sentence.
+ * The kill switch's own words, for an organisation that may not text as much as
+ * for a box with no Twilio configured: from the sender's chair the two are the
+ * same fact — nothing will leave — and the screen already says so in one sentence.
  */
 const NOT_CONFIGURED = 'no sms transport is configured'
 
-/** Whether this rescue's `RESCUES` entry lets it text through the one sender. */
+/** Whether this organisation's `RESCUES` entry enables Urgent SMS. */
 function mayText(orgId: OrgId): boolean {
-  return rescueOfOrg(orgId)?.sms === true
+  const rescue = rescueOfOrg(orgId)
+  if (rescue === null) return false
+  return rescue.sms === true || isSmsSenderConfig(rescue.sms)
 }
 
-/** Empties the cap's window. For tests, which each start from nothing sent. */
+/** Empties the cap windows and cached transports. For tests, which start clean. */
 export function forgetTextsForTest(): void {
-  sentAt = []
+  sentByOrg = new Map<string, Instant[]>()
+  orgTransports.clear()
+}
+
+function resolveTransport(orgId: OrgId): SmsTransport | null {
+  if (!mayText(orgId)) return null
+  return transport === undefined ? twilioFor(orgId) : transport
 }
 
 /**
- * Whether there is a transport at all.
+ * Whether there is a transport configured for `orgId`.
  *
  * Asked **before** a fan-out rather than discovered sixty times inside one.
- * ADR 0028 wants a failed send to be loud, and *nothing was configured* is a
- * fact about the deployment that a sender should be told once and plainly —
- * not sixty warn lines and a `sent: 0` that reads like everybody has left the
- * rescue.
  */
 export function smsIsConfigured(orgId: OrgId): boolean {
-  return mayText(orgId) && (transport === undefined ? twilio() : transport) !== null
+  return resolveTransport(orgId) !== null
 }
 
-export async function sendText(orgId: OrgId, message: OutgoingText): Promise<void> {
-  const sender = mayText(orgId) ? (transport === undefined ? twilio() : transport) : null
+export async function sendText(
+  orgId: OrgId,
+  message: OutgoingText,
+  options: { readonly skipInMemoryCap?: boolean } = {},
+): Promise<void> {
+  const sender = resolveTransport(orgId)
   if (sender === null) {
     throw new TextNotSentError(NOT_CONFIGURED)
   }
 
   const at = now()
-  // A rolling twenty-four hours rather than a calendar day: a day has no
-  // meaning without a timezone (ADR 0007) and elapsed time has the same answer
-  // in all of them.
-  sentAt = sentAt.filter((earlier) => elapsed(earlier, at) < WINDOW_MILLIS)
-  if (sentAt.length >= DAILY_CAP) {
-    throw new TextNotSentError(`the cap of ${String(DAILY_CAP)} in twenty-four hours is spent`)
+  let timestamps: Instant[] | undefined
+  if (!options.skipInMemoryCap) {
+    // A rolling twenty-four hours per Organisation rather than process-wide or
+    // by calendar day (ADR 0007, ADR 0033).
+    timestamps = (sentByOrg.get(orgId) ?? []).filter(
+      (earlier) => elapsed(earlier, at) < WINDOW_MILLIS,
+    )
+    if (timestamps.length >= DAILY_CAP) {
+      sentByOrg.set(orgId, timestamps)
+      throw new TextNotSentError(`the cap of ${String(DAILY_CAP)} in twenty-four hours is spent`)
+    }
+    // Claimed before the send so concurrent fan-outs share one count.
+    timestamps.push(at)
+    sentByOrg.set(orgId, timestamps)
   }
 
-  // Claimed before the send, not after it: a fan-out to sixty people is sixty
-  // concurrent calls, and every one of them would otherwise measure the same
-  // pre-send count and pass a cap that is already spent.
-  sentAt.push(at)
   try {
     await sender(message)
   } catch (cause) {
-    // Given back on failure: a send that never left must not spend the cap, or
-    // one broken afternoon leaves a genuinely short Shift unsendable.
-    const spent = sentAt.indexOf(at)
-    if (spent !== -1) sentAt.splice(spent, 1)
+    // Given back on failure: a send that never left must not spend the cap.
+    if (timestamps !== undefined) {
+      const spent = timestamps.indexOf(at)
+      if (spent !== -1) timestamps.splice(spent, 1)
+    }
     throw new TextNotSentError(cause instanceof Error ? cause.message : String(cause))
   }
 
@@ -179,46 +198,35 @@ export function wasUnsubscribed(cause: unknown): boolean {
   return cause instanceof TextNotSentError && cause.because.includes(String(UNSUBSCRIBED))
 }
 
-let twilioTransport: SmsTransport | null | undefined
-
-/**
- * The real one, built on first use.
- *
- * Absent the three variables there is no transport at all, which is the right
- * default for a development box: nothing leaves the machine and nobody is
- * billed, and a send fails loudly instead of appearing to work. Twilio's own
- * test credentials and magic numbers are the documented development path (ADR
- * 0028) and need no special case here — they are these three variables with
- * different values.
- *
- * `fetch` rather than the Twilio SDK: this is one form-encoded POST with basic
- * auth, and a dependency for it would be a second thing to keep current for no
- * behaviour we do not already have. `src/server/weather/providers.ts` holds the
- * same line about a forecast URL.
- */
-function twilio(): SmsTransport | null {
-  if (twilioTransport === undefined) {
-    const account = process.env.TWILIO_ACCOUNT_SID ?? ''
-    const token = process.env.TWILIO_AUTH_TOKEN ?? ''
-    const from = process.env.TWILIO_FROM_NUMBER ?? ''
-    twilioTransport =
-      account === '' || token === '' || from === '' ? null : messagesApi(account, token, from)
-  }
-  return twilioTransport
+function twilioFor(orgId: OrgId): SmsTransport | null {
+  const config = smsSenderOfOrg(orgId)
+  if (config === null) return null
+  const cacheKey = `${config.accountSid}:${config.authToken}:${config.fromNumber ?? ''}:${config.messagingServiceSid ?? ''}`
+  const cached = orgTransports.get(orgId)
+  if (cached !== undefined && cached.cacheKey === cacheKey) return cached.sender
+  const sender = messagesApi(config)
+  orgTransports.set(orgId, { cacheKey, sender })
+  return sender
 }
 
-function messagesApi(account: string, token: string, from: string): SmsTransport {
-  const url = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(account)}/Messages.json`
-  const authorization = `Basic ${Buffer.from(`${account}:${token}`).toString('base64')}`
+function messagesApi(sender: SmsSenderConfig): SmsTransport {
+  const url = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sender.accountSid)}/Messages.json`
+  const authorization = `Basic ${Buffer.from(`${sender.accountSid}:${sender.authToken}`).toString('base64')}`
 
   return async (message) => {
+    const form = new URLSearchParams({ To: message.to, Body: message.text })
+    if (sender.messagingServiceSid !== undefined) {
+      form.set('MessagingServiceSid', sender.messagingServiceSid)
+    } else if (sender.fromNumber !== undefined) {
+      form.set('From', sender.fromNumber)
+    }
     const response = await fetch(url, {
       method: 'POST',
       headers: {
         authorization,
         'content-type': 'application/x-www-form-urlencoded',
       },
-      body: new URLSearchParams({ To: message.to, From: from, Body: message.text }),
+      body: form,
     })
     if (response.ok) return
 

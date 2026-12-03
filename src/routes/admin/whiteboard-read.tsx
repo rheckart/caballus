@@ -18,7 +18,7 @@
  * button again rather than by holding five megabytes in a pocket (ADR 0018).
  */
 import { createFileRoute } from '@tanstack/react-router'
-import { useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 
 import { Actions, Empty, Field, Fields, SaveButton, useSaving } from '../../components/forms'
 import { Refusal } from '../../components/refusal'
@@ -65,11 +65,36 @@ interface Photo {
 }
 
 function WhiteboardRead() {
+  const [allowedPanels, setAllowedPanels] = useState<readonly WhiteboardPanel[]>(WHITEBOARD_PANELS)
   const [panel, setPanel] = useState<WhiteboardPanel>('grid')
   const [photo, setPhoto] = useState<Photo | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [report, setReport] = useState<Report | null>(null)
   const { pending, save } = useSaving()
+
+  useEffect(() => {
+    let current = true
+    client
+      .get('/shell')
+      .then((shell) => {
+        if (!current) return
+        const allowed = shell.surfaceCapabilities.allowedWhiteboardPanels
+        if (allowed.length === 0) return
+        setAllowedPanels(allowed)
+        setPanel((previous) => (allowed.includes(previous) ? previous : (allowed[0] ?? 'hay')))
+      })
+      .catch(() => {
+        // Fallback keeps all panels when `/shell` is unavailable; server still enforces.
+      })
+    return () => {
+      current = false
+    }
+  }, [])
+
+  const effectivePanel: WhiteboardPanel = allowedPanels.includes(panel)
+    ? panel
+    : (allowedPanels[0] ?? 'hay')
+  const panelOptions = PANEL_OPTIONS.filter((option) => allowedPanels.includes(option.value))
 
   const choose = (event: ChangeEvent<HTMLInputElement>) => {
     setProblem(null)
@@ -119,7 +144,7 @@ function WhiteboardRead() {
     void save(() =>
       client
         .post('/whiteboard-read', {
-          panel,
+          panel: effectivePanel,
           mediaType: photo.mediaType,
           image: photo.base64,
         })
@@ -150,9 +175,13 @@ function WhiteboardRead() {
       <form onSubmit={send}>
         <Fields>
           <div className="sm:col-span-2">
-            <Field label="Which panel is this?" htmlFor="whiteboard-panel" hint={PANEL_HINT[panel]}>
+            <Field
+              label="Which panel is this?"
+              htmlFor="whiteboard-panel"
+              hint={PANEL_HINT[effectivePanel]}
+            >
               <Select
-                value={panel}
+                value={effectivePanel}
                 onValueChange={(next) => {
                   setPanel(next as WhiteboardPanel)
                   setReport(null)
@@ -162,7 +191,7 @@ function WhiteboardRead() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {PANEL_OPTIONS.map((option) => (
+                  {panelOptions.map((option) => (
                     <SelectItem key={option.value} value={option.value}>
                       {option.label}
                     </SelectItem>

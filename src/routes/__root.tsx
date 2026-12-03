@@ -160,6 +160,9 @@ type Reader =
   | { readonly state: 'signed-out' }
   | { readonly state: 'unknown' }
 
+/** Dispatched after Settings change so the shell chrome refreshes in place without reload. */
+export const SHELL_REFRESH_EVENT = 'caballus:shell-refresh'
+
 /**
  * The shell, or nothing. `useRouterState` rather than a prop, because the
  * decision is about the path and the path is the router's fact.
@@ -182,21 +185,27 @@ export function Shell() {
   // Who is reading: what the sidebar offers, and whether there is a sidebar.
   useEffect(() => {
     let current = true
-    client
-      .get('/me')
-      .then((answered) => {
-        if (current) setReader({ state: 'signed-in', me: answered })
-      })
-      .catch((error: unknown) => {
-        if (!current) return
-        setReader(
-          error instanceof ApiError && error.status === 401
-            ? { state: 'signed-out' }
-            : { state: 'unknown' },
-        )
-      })
+    const refresh = () => {
+      client
+        .get('/me')
+        .then((answered) => {
+          if (current) setReader({ state: 'signed-in', me: answered })
+        })
+        .catch((error: unknown) => {
+          if (!current) return
+          setReader((previous) => {
+            if (error instanceof ApiError && error.status === 401) {
+              return { state: 'signed-out' }
+            }
+            return previous.state === 'signed-in' ? previous : { state: 'unknown' }
+          })
+        })
+    }
+    refresh()
+    window.addEventListener(SHELL_REFRESH_EVENT, refresh)
     return () => {
       current = false
+      window.removeEventListener(SHELL_REFRESH_EVENT, refresh)
     }
   }, [])
 

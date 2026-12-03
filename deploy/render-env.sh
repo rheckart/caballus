@@ -139,9 +139,34 @@ with open(sys.argv[1], encoding="utf-8") as lines:
                 sys.exit(where + " has a kiosk token shorter than 24 characters, or not base64url")
             entry["boardToken"] = rescue["boardToken"]
         if "sms" in rescue:
-            if not isinstance(rescue["sms"], bool):
-                sys.exit(where + " has an sms that is not true or false")
-            entry["sms"] = rescue["sms"]
+            sms = rescue["sms"]
+            if isinstance(sms, bool):
+                entry["sms"] = sms
+            elif isinstance(sms, dict):
+                allowed = {"accountSid", "authToken", "fromNumber", "messagingServiceSid"}
+                if not set(sms) <= allowed:
+                    sys.exit(where + " has an unexpected field in sms")
+                cleaned_sms = {}
+                for req_key in ("accountSid", "authToken"):
+                    val = sms.get(req_key)
+                    if not isinstance(val, str) or val == "" or "'" in val or any(ch.isspace() for ch in val):
+                        sys.exit(where + " sms." + req_key + " must be a non-empty value without quotes or whitespace")
+                    cleaned_sms[req_key] = val
+                from_number = sms.get("fromNumber")
+                service_sid = sms.get("messagingServiceSid")
+                has_from = from_number is not None
+                has_service = service_sid is not None
+                if not has_from and not has_service:
+                    sys.exit(where + " sms must carry fromNumber or messagingServiceSid")
+                for opt_key, val in (("fromNumber", from_number), ("messagingServiceSid", service_sid)):
+                    if val is None:
+                        continue
+                    if not isinstance(val, str) or val == "" or "'" in val or any(ch.isspace() for ch in val):
+                        sys.exit(where + " sms." + opt_key + " must be a non-empty value without quotes or whitespace")
+                    cleaned_sms[opt_key] = val
+                entry["sms"] = cleaned_sms
+            else:
+                sys.exit(where + " has an sms that is not true, false, or a sender object")
         rescues[host] = entry
 
 if not rescues:

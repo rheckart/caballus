@@ -111,21 +111,32 @@ function Tasks() {
   const [assignments, setAssignments] = useState<AssignmentList | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
-  // Today's shape until `/me` says otherwise: what this changes is what is
-  // offered and what is explained, never what the server takes (ADR 0031).
+  // Today's shape until `/shell` or `/me` says otherwise: what this changes is
+  // what is offered and what is explained, never what the server takes (ADR 0031, ADR 0033).
   const [settings, setSettings] = useState<Settings>(RESCUE_SHAPE)
+  const [allowedSubjects, setAllowedSubjects] =
+    useState<readonly Task['subjectKind'][]>(TASK_SUBJECT_KINDS)
 
   const load = useCallback(async () => {
-    const [listedTasks, listedAssignments, me] = await Promise.all([
+    const [listedTasks, listedAssignments, shell, me] = await Promise.all([
       client.get('/tasks'),
       client.get('/task-assignments'),
-      // Never what stops the catalogue rendering: a missing `/me` leaves
-      // today's shape, and the server still decides.
+      client.get('/shell').catch(() => null),
       client.get('/me').catch(() => null),
     ])
     setTasks(listedTasks)
     setAssignments(listedAssignments)
-    if (me !== null) setSettings(me.settings)
+    if (shell !== null) {
+      setSettings(shell.me.settings)
+      setAllowedSubjects(shell.surfaceCapabilities.allowedTaskSubjects)
+    } else if (me !== null) {
+      setSettings(me.settings)
+      setAllowedSubjects(
+        me.settings.horse_records
+          ? TASK_SUBJECT_KINDS
+          : TASK_SUBJECT_KINDS.filter((k) => k !== 'horse'),
+      )
+    }
   }, [])
 
   useEffect(() => {
@@ -268,19 +279,21 @@ function Tasks() {
         {tasks === null || assignments === null ? (
           <p>One moment…</p>
         ) : (
-          tasks.tasks.map((task) => {
-            const forTask = assignments.tasks.find((each) => each.taskId === task.id)
-            return (
-              <TaskAssignments
-                key={task.id}
-                task={task}
-                forTask={forTask}
-                today={assignments.today}
-                types={tasks.shiftTypes}
-                act={act}
-              />
-            )
-          })
+          tasks.tasks
+            .filter((task) => allowedSubjects.includes(task.subjectKind))
+            .map((task) => {
+              const forTask = assignments.tasks.find((each) => each.taskId === task.id)
+              return (
+                <TaskAssignments
+                  key={task.id}
+                  task={task}
+                  forTask={forTask}
+                  today={assignments.today}
+                  types={tasks.shiftTypes}
+                  act={act}
+                />
+              )
+            })
         )}
       </section>
 
@@ -294,7 +307,7 @@ function Tasks() {
         >
           <NewTask
             act={act}
-            horseRecords={settings.horse_records}
+            allowedSubjects={allowedSubjects}
             onSaved={() => {
               setAdding(false)
             }}
@@ -312,12 +325,12 @@ function Tasks() {
  */
 function NewTask({
   act,
-  horseRecords,
+  allowedSubjects,
   onSaved,
 }: {
   act: (work: () => Promise<unknown>) => Promise<boolean>
-  /** Without horse records there is no horse for a Task to be about (ADR 0031). */
-  horseRecords: boolean
+  /** Active subject kinds permitted by this Organisation's Features (ADR 0033). */
+  allowedSubjects: readonly Task['subjectKind'][]
   onSaved: () => void
 }) {
   const { pending, saved, save } = useSaving()
@@ -366,8 +379,8 @@ function NewTask({
           <Choice
             legend="About"
             name="subjectKind"
-            defaultValue={horseRecords ? 'horse' : 'rescue'}
-            options={TASK_SUBJECT_KINDS.filter((kind) => horseRecords || kind !== 'horse').map(
+            defaultValue={allowedSubjects.includes('horse') ? 'horse' : 'rescue'}
+            options={TASK_SUBJECT_KINDS.filter((kind) => allowedSubjects.includes(kind)).map(
               (kind) => ({
                 value: kind,
                 label: SUBJECT_KIND_LABEL[kind],

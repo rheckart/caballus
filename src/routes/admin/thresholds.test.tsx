@@ -39,6 +39,7 @@ function record(kind: string, extra: Record<string, unknown> = {}) {
 
 const PANEL = {
   today: '2026-08-18',
+  perHorseEnabled: true,
   defaults: [record('sheet', { value: 40 }), record('blanket', { value: 30 })],
   horses: [
     {
@@ -202,5 +203,14 @@ describe('the Thresholds screen', () => {
     expect(
       (await screen.findAllByText(/not set — the rules that use it cannot be answered/)).length,
     ).toBe(5)
+  })
+
+  it('hides the per-horse thresholds when horse_records is off', async () => {
+    stubApi({ '/thresholds': { ...PANEL, perHorseEnabled: false, horses: [] } })
+    renderThresholds()
+
+    expect(await screen.findByText('The rescue’s numbers')).toBeTruthy()
+    expect(screen.queryByText('Decisions owed')).toBeNull()
+    expect(screen.queryByText('Each horse')).toBeNull()
   })
 })

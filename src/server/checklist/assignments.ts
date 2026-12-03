@@ -29,6 +29,7 @@ import {
 } from '../../shared/materialization'
 import { isConditionName, type ConditionName } from '../../shared/weather'
 import { dayString, type DayString } from '../../shared/time'
+import { pipelineHere } from '../composition'
 import { recorded, refused, type Recorded } from './outcome'
 import { shiftTypeForNewWork } from '../shifts/types'
 
@@ -122,6 +123,10 @@ export async function publishTaskAssignment(
   if (task === undefined) return refused('task_not_found')
 
   const subjectKind = isTaskSubjectKind(task.subjectKind) ? task.subjectKind : null
+  const pipeline = await pipelineHere(db)
+  if (subjectKind !== null && !pipeline.allowedTaskSubjects.includes(subjectKind)) {
+    return refused('horse_records_not_used')
+  }
   const namesHorse = about.horseId !== null
   const namesSpace = about.spaceId !== null
   const matchesSubject =
@@ -250,6 +255,7 @@ export async function currentTaskAssignments(
 export async function subjectsFor(
   db: OrgScopedDatabase,
   subjectKind: TaskSubjectKind,
+  allowedSubjects?: readonly TaskSubjectKind[],
 ): Promise<
   readonly {
     readonly horseId: string | null
@@ -257,6 +263,9 @@ export async function subjectsFor(
     readonly name: string
   }[]
 > {
+  if (allowedSubjects !== undefined && !allowedSubjects.includes(subjectKind)) {
+    return []
+  }
   switch (subjectKind) {
     case 'horse': {
       const rows = await db

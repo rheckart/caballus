@@ -7,11 +7,12 @@
  * **in words** here rather than downstream, and the report names all four of
  * its sections rather than only what worked.
  */
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PANEL_LABEL, MOST_IMAGE_BASE64_CHARS } from '../../shared/whiteboard'
+import { RESCUE_SHAPE } from '../../shared/settings'
 import { stubApi } from '../../test/api-stub'
 import { chooseOption, renderRoute } from '../../test/route-harness'
 import { Route } from './whiteboard-read'
@@ -87,8 +88,64 @@ describe('the Whiteboard Read screen', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('too big')
-    // Nothing left the phone: the cap is enforced before the send, not after.
-    expect(vi.mocked(fetch)).not.toHaveBeenCalled()
+    // Nothing left for /whiteboard-read: the cap is enforced before the send, not after.
+    expect(
+      vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes('/whiteboard-read')),
+    ).toBe(false)
+  })
+
+  it('hides the horse grid panel and defaults to Hay amounts when horse_records is off (ADR 0033)', async () => {
+    const farmSettings = {
+      ...RESCUE_SHAPE,
+      horse_records: false,
+      board: false,
+      medication_authority: false,
+    }
+    stubApi({
+      '/shell': {
+        organisation: 'Farm Co',
+        me: {
+          volunteerId: 'mike',
+          name: 'Mike',
+          email: 'mike@farm.test',
+          mobile: null,
+          smsConsentAt: null,
+          smsStoppedAt: null,
+          domainScopes: ['horse_care', 'roster'],
+          settings: farmSettings,
+        },
+        groups: [],
+        mobileTabs: [],
+        activeFeatures: ['weather'],
+        surfaceCapabilities: {
+          allowedTaskSubjects: ['space', 'rescue'],
+          allowedWhiteboardPanels: ['hay', 'contacts', 'rules'],
+          volunteerTabs: ['details', 'roles', 'departure'],
+          volunteerKpis: ['flagged', 'total'],
+          volunteerBulkActions: ['role'],
+          urgentSmsEnabled: false,
+          shiftReportEnabled: true,
+          leadsEnabled: false,
+          weatherEnabled: true,
+          horseRecordsEnabled: false,
+          medicationAuthorityEnabled: false,
+          perHorseThresholdsEnabled: false,
+        },
+      },
+    })
+    renderScreen()
+
+    await photographInput()
+    const trigger = screen.getByRole('combobox', { name: 'Which panel is this?' })
+    await waitFor(() => {
+      expect(trigger.textContent).toContain(PANEL_LABEL.hay)
+    })
+
+    const user = userEvent.setup()
+    await user.click(trigger)
+    const listbox = await screen.findByRole('listbox')
+    expect(within(listbox).queryByRole('option', { name: PANEL_LABEL.grid })).toBeNull()
+    expect(within(listbox).getByRole('option', { name: PANEL_LABEL.hay })).toBeTruthy()
   })
 
   it('sends the panel and the photograph, and shows every section of the report', async () => {

@@ -27,7 +27,8 @@ import { and, eq, isNull } from 'drizzle-orm'
 
 import { forOrg, type OrgId } from '../../db/for-org'
 import { shiftRoster } from '../../db/schema'
-import { carriesShiftAuthority, isShiftPosition } from '../../shared/shifts'
+import { isShiftPosition } from '../../shared/shifts'
+import { pipelineFor } from '../composition'
 import type { Actor } from '../request-context'
 import { settingsIn } from '../organisation/settings'
 
@@ -64,7 +65,8 @@ export async function holdsShiftAuthority(
     ]),
   )
 
+  const pipeline = pipelineFor(settings)
   return rows.some(
-    (row) => isShiftPosition(row.position) && carriesShiftAuthority(row.position, settings),
+    (row) => isShiftPosition(row.position) && pipeline.carriesShiftAuthority(row.position),
   )
 }

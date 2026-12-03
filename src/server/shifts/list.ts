@@ -17,12 +17,8 @@ import { and, eq, gte } from 'drizzle-orm'
 import type { OrgScopedDatabase } from '../../db/for-org'
 import { shiftPatternRoster, shiftPatterns, shiftRoster, shifts, volunteers } from '../../db/schema'
 import type { RosterGap } from '../../shared/rostering'
-import {
-  staffingGaps,
-  suggestedActingLead,
-  type StaffingGap,
-  type StaffingMember,
-} from '../../shared/staffing'
+import { type StaffingGap, type StaffingMember } from '../../shared/staffing'
+import { pipelineFor } from '../composition'
 import {
   asTimeOfDay,
   isRosterEndKind,
@@ -283,6 +279,7 @@ export async function shiftList(
   }
 
   const at = now()
+  const pipeline = pipelineFor(settings)
 
   return shiftRows
     .filter((row) => isStaffingMode(row.staffingMode))
@@ -316,14 +313,9 @@ export async function shiftList(
         // passed is under way; Close is what will end it (ADR 0001).
         state: startOfShift(day, row.startTime, timeZone) <= at ? 'in_progress' : 'scheduled',
         roster,
-        // The pure derivation, handed exactly what it needs and nothing else:
-        // *does this Shift's feeding need medication* is a question about Feed
-        // Schedule versions, and *how long has she been here* is a question
-        // behind `roster` — both answered before this point, so the arithmetic
-        // itself stays a table of inputs (`src/shared/staffing.ts`).
         staffing: {
-          gaps: staffingGaps(subject, settings),
-          suggestedActingLead: suggestedActingLead(subject, settings),
+          gaps: pipeline.staffingGaps(subject),
+          suggestedActingLead: pipeline.suggestedActingLead(subject),
         },
         // Declared and cleared by people. `clearedAt` after `declaredAt` is a
         // Shift that is no longer Short — read here rather than sent, because

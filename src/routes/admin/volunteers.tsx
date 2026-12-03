@@ -134,11 +134,14 @@ function Volunteers() {
   const load = useCallback(async () => {
     // `/me` with the list rather than after it, so a column the Organisation
     // does not use is never drawn and then taken away (#60).
-    const [listed, published, me] = await Promise.all([
+    const [listed, me] = await Promise.all([
       client.get('/volunteers'),
-      client.get('/release-versions'),
       client.get('/me').catch(() => null),
     ])
+    const effective = me?.settings ?? RESCUE_SHAPE
+    const published = effective.release_required
+      ? await client.get('/release-versions')
+      : { versions: [] }
     if (me !== null) setSettings(me.settings)
     setPeople(listed)
     setVersions(published)
@@ -379,6 +382,7 @@ function Volunteers() {
         >
           <NewVolunteer
             act={act}
+            settings={settings}
             onSaved={() => {
               setAdding(false)
             }}
@@ -442,7 +446,8 @@ function ClassBar({
       (choice !== 'orientation' || settings.orientation_required) &&
       (choice !== 'release' || settings.release_required) &&
       ((choice !== 'medication_on' && choice !== 'medication_off') ||
-        settings.medication_authority),
+        settings.medication_authority) &&
+      (choice !== 'sms_off' || settings.urgent_sms),
   )
   const [act, setAct] = useState<ClassAct>(offered[0] ?? 'role')
   const [day, setDay] = useState<string>(today)
@@ -666,9 +671,11 @@ function ClassBar({
 
 function NewVolunteer({
   act,
+  settings,
   onSaved,
 }: {
   act: (work: () => Promise<unknown>) => Promise<void>
+  settings: Settings
   onSaved: () => void
 }) {
   const { pending, saved, save } = useSaving()
@@ -739,35 +746,37 @@ function NewVolunteer({
             nothing ever ticks it — carriers refuse a pre-checked opt-in
             outright, and it is the volunteer's answer rather than the
             coordinator's assumption. */}
-        <WideField label="Texting" htmlFor="new-sms-consent">
-          <label
-            htmlFor="new-sms-consent"
-            className="m-0 flex min-h-11 items-start gap-2 text-sm font-medium text-foreground"
-          >
-            <Checkbox
-              id="new-sms-consent"
-              className="mt-2.5"
-              checked={smsConsent}
-              onCheckedChange={(checked) => {
-                setSmsConsent(checked === true)
-              }}
-            />
-            <span className="py-2.5 font-normal">
-              You read them this, word for word, and they said yes.
-            </span>
-          </label>
-          <blockquote className="m-0 mt-1 border-l-2 border-border pl-4 text-sm text-muted-foreground">
-            {SMS_CONSENT}
-          </blockquote>
-          <p className="m-0 mt-2 text-sm text-muted-foreground">
-            The same words are on this rescue&rsquo;s{' '}
-            <Link to="/" target="_blank" rel="noreferrer">
-              public page
-            </Link>
-            , if they would rather read them themselves. Leave the box empty if they say no, or if
-            you have not asked.
-          </p>
-        </WideField>
+        {settings.urgent_sms && (
+          <WideField label="Texting" htmlFor="new-sms-consent">
+            <label
+              htmlFor="new-sms-consent"
+              className="m-0 flex min-h-11 items-start gap-2 text-sm font-medium text-foreground"
+            >
+              <Checkbox
+                id="new-sms-consent"
+                className="mt-2.5"
+                checked={smsConsent}
+                onCheckedChange={(checked) => {
+                  setSmsConsent(checked === true)
+                }}
+              />
+              <span className="py-2.5 font-normal">
+                You read them this, word for word, and they said yes.
+              </span>
+            </label>
+            <blockquote className="m-0 mt-1 border-l-2 border-border pl-4 text-sm text-muted-foreground">
+              {SMS_CONSENT}
+            </blockquote>
+            <p className="m-0 mt-2 text-sm text-muted-foreground">
+              The same words are on this rescue&rsquo;s{' '}
+              <Link to="/" target="_blank" rel="noreferrer">
+                public page
+              </Link>
+              , if they would rather read them themselves. Leave the box empty if they say no, or if
+              you have not asked.
+            </p>
+          </WideField>
+        )}
       </Fields>
       <Actions>
         <SaveButton pending={pending}>Add the volunteer</SaveButton>
@@ -810,8 +819,12 @@ function PersonRecord({
   reload: () => Promise<void>
   onClose: () => void
 }) {
+  const hasPaperwork =
+    settings.orientation_required || settings.release_required || settings.consent_required
+  const visibleTabs = TAB_IDS.filter((id) => id !== 'paperwork' || hasPaperwork)
+
   const content: Record<TabId, ReactNode> = {
-    details: <DetailsTab person={person} today={today} reload={reload} />,
+    details: <DetailsTab person={person} today={today} settings={settings} reload={reload} />,
     paperwork: (
       <PaperworkTab
         person={person}
@@ -828,7 +841,7 @@ function PersonRecord({
   return (
     <RecordModal
       onClose={onClose}
-      tabs={TAB_IDS.map((id) => ({ id, label: TAB_LABEL[id], content: content[id] }))}
+      tabs={visibleTabs.map((id) => ({ id, label: TAB_LABEL[id], content: content[id] }))}
       header={
         <div>
           <DialogTitle>{person.name}</DialogTitle>
@@ -888,10 +901,12 @@ const RECORD_ROW = 'border-b border-border py-3 first:pt-0 last:border-b-0 last:
 function DetailsTab({
   person,
   today,
+  settings,
   reload,
 }: {
   person: Person
   today: DayString
+  settings: Settings
   reload: () => Promise<void>
 }) {
   const behind = person.behindRoster
@@ -916,21 +931,27 @@ function DetailsTab({
             Turns 18 on {behind.turnsEighteenOn}, which obsoletes a parent&rsquo;s signature
           </li>
         )}
-        <li className={RECORD_ROW}>
-          Texting:{' '}
-          {behind.smsStoppedAt !== null
-            ? 'they replied STOP'
-            : behind.smsConsentAt === null
-              ? 'no consent recorded'
-              : 'agreed'}
-          {behind.mobile === null && ', and there is no number on file'}
-        </li>
+        {settings.urgent_sms && (
+          <li className={RECORD_ROW}>
+            Texting:{' '}
+            {behind.smsStoppedAt !== null
+              ? 'they replied STOP'
+              : behind.smsConsentAt === null
+                ? 'no consent recorded'
+                : 'agreed'}
+            {behind.mobile === null && ', and there is no number on file'}
+          </li>
+        )}
         <li className={RECORD_ROW}>Account: {person.hasAccount ? 'claimed' : 'never signed in'}</li>
       </ul>
 
-      <RecordSmsConsent person={person} reload={reload} />
+      {settings.urgent_sms && (
+        <>
+          <RecordSmsConsent person={person} reload={reload} />
 
-      <ClearSmsStop person={person} reload={reload} />
+          <ClearSmsStop person={person} reload={reload} />
+        </>
+      )}
 
       <RecordDateOfBirth person={person} today={today} reload={reload} />
     </>
@@ -1145,16 +1166,20 @@ function PaperworkTab({
   // 0031); what was recorded under it stays on the record, never deleted.
   return (
     <>
-      <ul className="m-0 mb-4 list-none p-0">
-        {settings.orientation_required && (
-          <li className={RECORD_ROW}>Orientation: {behind.orientedOn ?? 'not recorded'}</li>
-        )}
-        <li className={RECORD_ROW}>
-          Consent: {behind.consentedOn ?? 'none'}
-          {behind.parentName !== null && ` (${behind.parentName})`}
-          {person.consentIsHistorical && ' — historical, and no longer gating'}
-        </li>
-      </ul>
+      {(settings.orientation_required || settings.consent_required) && (
+        <ul className="m-0 mb-4 list-none p-0">
+          {settings.orientation_required && (
+            <li className={RECORD_ROW}>Orientation: {behind.orientedOn ?? 'not recorded'}</li>
+          )}
+          {settings.consent_required && (
+            <li className={RECORD_ROW}>
+              Consent: {behind.consentedOn ?? 'none'}
+              {behind.parentName !== null && ` (${behind.parentName})`}
+              {person.consentIsHistorical && ' — historical, and no longer gating'}
+            </li>
+          )}
+        </ul>
+      )}
 
       {settings.orientation_required && behind.orientedOn === null && (
         <RecordOrientation person={person} today={today} reload={reload} />
@@ -1165,7 +1190,7 @@ function PaperworkTab({
       {settings.release_required && (
         <RecordRelease person={person} today={today} versions={versions} reload={reload} />
       )}
-      <Signatures person={person} reload={reload} />
+      {settings.release_required && <Signatures person={person} reload={reload} />}
     </>
   )
 }

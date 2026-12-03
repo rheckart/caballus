@@ -55,6 +55,7 @@ import {
 } from '../../shared/item-outcomes'
 import type { TaskPriority } from '../../shared/materialization'
 import { now } from '../../shared/time'
+import { pipelineFor } from '../composition'
 import { timestampOf } from '../time'
 import { settingsIn } from '../organisation/settings'
 
@@ -247,12 +248,9 @@ export async function tickItemDone(
 
   if (!(await isRostered(db, about.shiftId, actorVolunteerId))) return refused('not_rostered')
 
-  // `requiresMedicationAuthority` means *ask for the qualification where the
-  // Organisation asks for it* (ADR 0031). Where the Medication Authority
-  // Feature is off, anybody rostered gives the dose — and the dose is still its
-  // own Item, because a missed dose folded into a feeding tick is the failure
-  // ADR 0013's separate Medicate Item exists to prevent.
-  if (item.requiresMedicationAuthority && (await settingsIn(db, orgId)).medication_authority) {
+  const pipeline = pipelineFor(await settingsIn(db, orgId))
+  let actorHasMedicationAuthority = true
+  if (item.requiresMedicationAuthority && pipeline.hasCapability('medication_authority')) {
     const [held] = await db
       .select({ volunteerId: medicationAuthority.volunteerId })
       .from(medicationAuthority)
@@ -263,7 +261,14 @@ export async function tickItemDone(
         ),
       )
       .limit(1)
-    if (held === undefined) return refused('medication_authority_required')
+    actorHasMedicationAuthority = held !== undefined
+  }
+  const guardRefusal = pipeline.checkTickGuards({
+    requiresMedicationAuthority: item.requiresMedicationAuthority,
+    actorHasMedicationAuthority,
+  })
+  if (guardRefusal === 'medication_authority_required') {
+    return refused('medication_authority_required')
   }
 
   return recorded(
