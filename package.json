@@ -21,7 +21,8 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
-    "db:migrate": "drizzle-kit migrate",
+    "db:migrate": "node --env-file-if-exists=.env node_modules/.bin/jiti src/db/migrate.cli.ts",
+    "db:export-pg": "node --env-file-if-exists=.env node_modules/.bin/jiti src/db/export-pg-to-sqlite.cli.ts",
     "verify": "npm run typecheck && npm run lint && npm run lint:fixtures && npm run check:control-bytes && npm run test && npm run db:check"
   },
   "lint-staged": {

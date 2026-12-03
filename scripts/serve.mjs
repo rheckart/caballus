@@ -28,11 +28,11 @@ import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { serve } from '@hono/node-server'
-import postgres from 'postgres'
 
 import handler from '../dist/server/server.js'
 
 import { backupFreshness, readBackupState } from './backup-freshness.mjs'
+import { checkSqliteHealth } from './sqlite-health.mjs'
 
 const port = Number(process.env.PORT ?? 3000)
 
@@ -91,26 +91,13 @@ async function staticFile(pathname) {
 }
 
 /**
- * A connection of its own, and one, because a probe that waits behind the
- * application's ten busy connections reports the queue rather than the
- * database. It is opened on the first check and kept.
+ * Probes SQLite readiness under `DATA_DIR`: verifies every provisioned
+ * `<DATA_DIR>/orgs/*.db` answers `SELECT 1` and has `_migrations` applied, or
+ * `:memory:` SQLite answers when no org database is provisioned yet.
  */
-let probe
-
-function probeSocket() {
-  if (probe === undefined) {
-    const url = process.env.DATABASE_URL
-    if (url === undefined || url === '') {
-      throw new Error('DATABASE_URL is not set')
-    }
-    probe = postgres(url, { max: 1, idle_timeout: 30, connect_timeout: 5 })
-  }
-  return probe
-}
-
 async function databaseAnswers() {
   try {
-    await probeSocket()`select 1`
+    await checkSqliteHealth()
     return 'ok'
   } catch (error) {
     // Unauthenticated, so it says up or down and never why (ADR 0006). The
