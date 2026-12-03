@@ -15,15 +15,24 @@ import { z } from 'zod'
 import {
   contract,
   type Accepts,
+  type AcceptsBatch,
   type Answers,
+  type AnswersBatch,
   type AnswersWrite,
+  type BatchPath,
   type Contract,
   type PathParamNames,
   type PathParams,
   type ReadPath,
   type RoutePath,
+  type StreamEvent,
+  type StreamPath,
   type WritePath,
 } from './api-contract'
+
+export interface ApiRequestInit extends RequestInit {
+  readonly query?: Readonly<Record<string, string | number | undefined>>
+}
 
 /** The version this build speaks. The server serves it; the phone calls it. */
 export const API_VERSION = 'v1'
@@ -147,6 +156,13 @@ export class UnreadableAnswerError extends ApiError {
  * is endpoints in the real contract that exist for the tests, which is the
  * drift the contract was built to remove.
  */
+export interface ApiStreamOptions<Event> {
+  readonly query?: Readonly<Record<string, string | number | undefined>>
+  readonly headers?: HeadersInit
+  readonly signal?: AbortSignal
+  readonly onEvent: (event: Event) => void
+}
+
 export interface ApiClient<C extends Contract> {
   /**
    * A read. The path must be one the contract declares, and the answer is its
@@ -159,8 +175,8 @@ export interface ApiClient<C extends Contract> {
   get<P extends ReadPath<C>>(
     path: P,
     ...args: PathParamNames<P> extends never
-      ? [init?: RequestInit]
-      : [params: PathParams<P>, init?: RequestInit]
+      ? [init?: ApiRequestInit]
+      : [params: PathParams<P>, init?: ApiRequestInit]
   ): Promise<Answers<C, P>>
 
   /**
@@ -176,14 +192,36 @@ export interface ApiClient<C extends Contract> {
     body: Accepts<C, P>,
     options?: { idempotencyKey?: string },
   ): Promise<AnswersWrite<C, P>>
+
+  /** Dispatches a batch of previously-keyed mutations without wrapping them in an outer key. */
+  postBatch<P extends BatchPath<C>>(path: P, body: AcceptsBatch<C, P>): Promise<AnswersBatch<C, P>>
+
+  /** Opens an SSE delta stream and validates each `delta` payload against the contract. */
+  stream<P extends StreamPath<C>>(
+    path: P,
+    options: ApiStreamOptions<StreamEvent<C, P>>,
+  ): Promise<void>
+}
+
+function appendQuery(
+  path: RoutePath,
+  query: Readonly<Record<string, string | number | undefined>> | undefined,
+): RoutePath {
+  if (query === undefined) return path
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) search.set(key, String(value))
+  }
+  const encoded = search.toString()
+  return encoded === '' ? path : (`${path}?${encoded}` as RoutePath)
 }
 
 export function createClient<C extends Contract>(against: C): ApiClient<C> {
   async function get<P extends ReadPath<C>>(
     path: P,
     ...args: PathParamNames<P> extends never
-      ? [init?: RequestInit]
-      : [params: PathParams<P>, init?: RequestInit]
+      ? [init?: ApiRequestInit]
+      : [params: PathParams<P>, init?: ApiRequestInit]
   ): Promise<Answers<C, P>> {
     const read = declared(against.reads[path], path)
     // The generic can't see which branch of the union above a given `P` took,
@@ -191,10 +229,11 @@ export function createClient<C extends Contract>(against: C): ApiClient<C> {
     // read from the pattern itself: a path this build declared with a `:name`
     // segment is one every caller of *that* path was required to give params
     // for, and one without never was.
-    const [params, init] = path.includes(':')
-      ? [args[0] as Record<string, string> | undefined, args[1] as RequestInit | undefined]
-      : [undefined, args[0] as RequestInit | undefined]
-    const resolved = interpolate(path, params)
+    const [params, requestInit] = path.includes(':')
+      ? [args[0] as Record<string, string> | undefined, args[1] as ApiRequestInit | undefined]
+      : [undefined, args[0] as ApiRequestInit | undefined]
+    const { query, ...init } = requestInit ?? {}
+    const resolved = appendQuery(interpolate(path, params), query)
     return (await send(resolved, { ...init, method: 'GET' }, read.answers)) as Answers<C, P>
   }
 
@@ -221,7 +260,102 @@ export function createClient<C extends Contract>(against: C): ApiClient<C> {
     return answered as AnswersWrite<C, P>
   }
 
-  return { get, post }
+  async function postBatch<P extends BatchPath<C>>(
+    path: P,
+    body: AcceptsBatch<C, P>,
+  ): Promise<AnswersBatch<C, P>> {
+    const batch = declared(against.batches?.[path], path)
+    const answered = await send(
+      path,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      batch.answers,
+    )
+    return answered as AnswersBatch<C, P>
+  }
+
+  async function stream<P extends StreamPath<C>>(
+    path: P,
+    options: ApiStreamOptions<StreamEvent<C, P>>,
+  ): Promise<void> {
+    const streamDef = declared(against.streams?.[path], path)
+    const resolved = appendQuery(path, options.query)
+    const headers = new Headers(options.headers)
+    if (!headers.has('accept')) headers.set('accept', 'text/event-stream')
+
+    const response = await fetch(`${API_BASE}${resolved}`, {
+      method: 'GET',
+      headers,
+      signal: options.signal,
+    })
+
+    if (!response.ok) {
+      const body: unknown = await response.json().catch(() => undefined)
+      const rejected = versionRejection(body)
+      throw rejected === undefined
+        ? new ApiError(response.status, body)
+        : versionError(response.status, body, rejected)
+    }
+
+    const contentType = response.headers.get('content-type') ?? ''
+    if (!contentType.includes('text/event-stream') || response.body === null) {
+      return
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+
+    const flushFrame = (frame: string) => {
+      if (frame.trim() === '') return
+      let eventType = 'message'
+      const dataLines: string[] = []
+      for (const rawLine of frame.split('\n')) {
+        if (rawLine.startsWith(':') || rawLine === '') continue
+        if (rawLine.startsWith('event:')) {
+          eventType = rawLine.slice('event:'.length).trim()
+        } else if (rawLine.startsWith('data:')) {
+          dataLines.push(rawLine.slice('data:'.length).trimStart())
+        }
+      }
+      if (dataLines.length === 0 || (eventType !== 'delta' && eventType !== 'message')) return
+      const payloadText = dataLines.join('\n')
+      let rawJson: unknown
+      try {
+        rawJson = JSON.parse(payloadText) as unknown
+      } catch {
+        return
+      }
+      const parsed = streamDef.event.safeParse(rawJson)
+      if (parsed.success) {
+        options.onEvent(parsed.data as StreamEvent<C, P>)
+      }
+    }
+
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+        for (;;) {
+          const sep = buffer.indexOf('\n\n')
+          if (sep === -1) break
+          const frame = buffer.slice(0, sep)
+          buffer = buffer.slice(sep + 2)
+          flushFrame(frame)
+        }
+      }
+      buffer += decoder.decode().replace(/\r\n/g, '\n')
+      if (buffer !== '') flushFrame(buffer)
+    } finally {
+      await reader.cancel().catch(() => {})
+    }
+  }
+
+  return { get, post, postBatch, stream }
 }
 
 /**

@@ -179,10 +179,21 @@ export interface Failure {
   readonly error: string
 }
 
+export interface BatchEndpoint extends BelongsToAFeature {
+  readonly accepts: z.ZodObject<z.ZodRawShape>
+  readonly answers: z.ZodType
+}
+
+export interface StreamEndpoint extends BelongsToAFeature {
+  readonly event: z.ZodType
+}
+
 /** The endpoints of one version, as both sides see them. */
 export interface Contract {
   readonly reads: Readonly<Record<RoutePath, Read>>
   readonly writes: Readonly<Record<RoutePath, Write>>
+  readonly batches?: Readonly<Record<RoutePath, BatchEndpoint>>
+  readonly streams?: Readonly<Record<RoutePath, StreamEndpoint>>
 }
 
 /**
@@ -1820,6 +1831,80 @@ export const history = z.object({
   older: dayOfTheOrganisation.nullable(),
 })
 
+export const SYNC_BATCH_PATHS = [
+  '/items/done',
+  '/items/not-done',
+  '/items/drop',
+  '/items/assign',
+  '/items/hand',
+  '/shifts/notes',
+  '/observations',
+  '/observations/disposition',
+  '/attendance/sign-in',
+  '/attendance/sign-out',
+] as const
+
+export type SyncBatchPath = (typeof SYNC_BATCH_PATHS)[number]
+
+export const syncTopicSchema = z.enum(['shift', 'board'])
+
+export const syncEventSchema = z.object({
+  seq: z.number().int().positive(),
+  topic: syncTopicSchema,
+  entityId: z.string(),
+  kind: z.string(),
+  payload: z.unknown(),
+  recordedAt: z.number().int(),
+})
+
+export type SyncEventWire = z.output<typeof syncEventSchema>
+
+export const syncSnapshotResponse = z.discriminatedUnion('topic', [
+  z.object({
+    topic: z.literal('shift'),
+    cursor: z.number().int().nonnegative(),
+    shift: shiftChecklist,
+  }),
+  z.object({
+    topic: z.literal('board'),
+    cursor: z.number().int().nonnegative(),
+    board,
+  }),
+])
+
+export type SyncSnapshotResponse = z.output<typeof syncSnapshotResponse>
+
+export const syncDeltaResponse = z.object({
+  cursor: z.number().int().nonnegative(),
+  events: z.array(syncEventSchema),
+  hasMore: z.boolean(),
+})
+
+export type SyncDeltaResponse = z.output<typeof syncDeltaResponse>
+
+export const syncBatchMutation = z.object({
+  idempotencyKey: z.string().min(1),
+  path: z.enum(SYNC_BATCH_PATHS),
+  body: z.record(z.string(), z.unknown()),
+})
+
+export const syncBatchRequest = z.object({
+  mutations: z.array(syncBatchMutation).max(50),
+})
+
+export const syncBatchResult = z.object({
+  idempotencyKey: z.string(),
+  status: z.number().int(),
+  body: z.unknown(),
+})
+
+export const syncBatchResponse = z.object({
+  cursor: z.number().int().nonnegative(),
+  results: z.array(syncBatchResult),
+})
+
+export type SyncBatchResponse = z.output<typeof syncBatchResponse>
+
 export const contract = {
   reads: {
     '/day': { feature: null, answers: day },
@@ -1885,6 +1970,18 @@ export const contract = {
      * the typed client interpolates a path's params and has no query (ADR 0021).
      */
     '/history/:whose/:through': { feature: null, answers: history },
+    /** Atomic snapshot + sync cursor for `/shifts/:shiftId` or `/board` (ADR 0033). */
+    '/sync/snapshot': { feature: null, answers: syncSnapshotResponse },
+    /** Sequential delta feed since a known cursor (ADR 0033). */
+    '/sync': { feature: null, answers: syncDeltaResponse },
+  },
+  batches: {
+    /** Replays offline-queued barn mutations sequentially with per-item idempotency (ADR 0033). */
+    '/sync': { feature: null, accepts: syncBatchRequest, answers: syncBatchResponse },
+  },
+  streams: {
+    /** Live SSE delta stream for committed shift and board changes (ADR 0033). */
+    '/sync/events': { feature: null, event: syncEventSchema },
   },
   writes: {
     /**
@@ -3319,3 +3416,39 @@ export type SendsWrite<C extends Contract, P extends WritePath<C>> =
 export type Received<C extends Contract, P extends WritePath<C>> = z.output<
   C['writes'][P]['accepts']
 > & { readonly idempotencyKey: string }
+
+type ContractBatches<C extends Contract> =
+  C['batches'] extends Readonly<Record<RoutePath, BatchEndpoint>> ? C['batches'] : never
+
+type ContractStreams<C extends Contract> =
+  C['streams'] extends Readonly<Record<RoutePath, StreamEndpoint>> ? C['streams'] : never
+
+/** The batch endpoints a contract declares, as a path type. */
+export type BatchPath<C extends Contract> = keyof ContractBatches<C> & RoutePath
+
+/** What a batch endpoint takes. */
+export type AcceptsBatch<C extends Contract, P extends BatchPath<C>> = z.input<
+  ContractBatches<C>[P]['accepts']
+>
+
+/** What a batch endpoint answers, as the caller receives it. */
+export type AnswersBatch<C extends Contract, P extends BatchPath<C>> = z.output<
+  ContractBatches<C>[P]['answers']
+>
+
+/** What a batch endpoint's handler returns, or a refusal. */
+export type SendsBatch<C extends Contract, P extends BatchPath<C>> =
+  z.input<ContractBatches<C>[P]['answers']> | Failure
+
+/** What a batch handler receives. */
+export type ReceivedBatch<C extends Contract, P extends BatchPath<C>> = z.output<
+  ContractBatches<C>[P]['accepts']
+>
+
+/** The SSE streams a contract declares, as a path type. */
+export type StreamPath<C extends Contract> = keyof ContractStreams<C> & RoutePath
+
+/** What an SSE stream emits on `delta`. */
+export type StreamEvent<C extends Contract, P extends StreamPath<C>> = z.output<
+  ContractStreams<C>[P]['event']
+>

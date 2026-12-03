@@ -33,7 +33,7 @@ import { Refusal } from '../components/refusal'
 import { Alert as AlertBox, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
-import { client } from '../shared/api-client'
+import { ApiError, client } from '../shared/api-client'
 import type { Answers, contract } from '../shared/api-contract'
 import { report } from '../shared/observability.browser'
 import { ALERT_KIND_LABEL } from '../shared/alerts'
@@ -41,7 +41,9 @@ import { arrangePrepQueue } from '../shared/prep-queue'
 import { refusalText } from '../shared/refusals'
 import { closeBlockers, type CloseBlockerKind } from '../shared/shift-close'
 import { resolveTickStore } from '../shared/tick-store.browser'
+import { browserSyncStore } from '../shared/sync-store.browser'
 import { TickQueue, type TickDenial } from '../shared/tick-queue'
+import { now } from '../shared/time'
 import { shiftTypeLabel, type ShiftTypeName } from '../shared/shifts'
 
 export const Route = createFileRoute('/shifts/$shiftId')({
@@ -957,18 +959,64 @@ export function ShiftChecklist() {
 
   const load = useCallback(async () => {
     if (shiftId === undefined) return
-    setChecklist(await client.get('/shifts/:shiftId', { shiftId }))
+    const loaded = await client.get('/shifts/:shiftId', { shiftId })
+    setChecklist(loaded)
+    setProblem(null)
+    void browserSyncStore
+      .saveSnapshot({
+        key: `shift:${shiftId}`,
+        cursor: 0,
+        savedAt: now(),
+        data: loaded,
+      })
+      .catch(() => {})
   }, [shiftId])
 
   useEffect(() => {
     let current = true
     load().catch((error: unknown) => {
-      if (current) setProblem(refusalText(error))
+      if (!current) return
+      if (error instanceof ApiError || shiftId === undefined) {
+        setProblem(refusalText(error))
+        return
+      }
+      void browserSyncStore
+        .loadSnapshot<Checklist>(`shift:${shiftId}`)
+        .then((cached) => {
+          if (!current) return
+          if (cached !== null) {
+            setChecklist((prev) => prev ?? cached.data)
+            setProblem(null)
+          } else {
+            setProblem(refusalText(error))
+          }
+        })
+        .catch(() => {
+          if (current) setProblem(refusalText(error))
+        })
     })
     return () => {
       current = false
     }
-  }, [load])
+  }, [load, shiftId])
+
+  const loadedShiftId = checklist !== null ? shiftId : undefined
+  useEffect(() => {
+    if (loadedShiftId === undefined) return
+    const controller = new AbortController()
+    void client
+      .stream('/sync/events', {
+        query: { topic: 'shift', entityId: loadedShiftId },
+        signal: controller.signal,
+        onEvent: () => {
+          void load().catch(() => {})
+        },
+      })
+      .catch(() => {})
+    return () => {
+      controller.abort()
+    }
+  }, [loadedShiftId, load])
 
   useEffect(() => {
     let current = true

@@ -23,9 +23,20 @@
  */
 import { eq } from 'drizzle-orm'
 
-import { forOrg, type OrgScopedDatabase } from '../../db/for-org'
+import { forOrg, type OrgId, type OrgScopedDatabase } from '../../db/for-org'
 import { orgs, volunteers } from '../../db/schema'
+import { syncBus } from '../../core/sync/bus'
+import {
+  appendSyncEvent,
+  isSyncTopic,
+  latestSyncCursor,
+  readSyncEventsSince,
+  type NewSyncEvent,
+  type SyncEventRecord,
+  type SyncTopic,
+} from '../../core/sync/events'
 import type { contract } from '../../shared/api-contract'
+import { API_BASE } from '../../shared/api-client'
 import { isDayString, type DayString } from '../../shared/time'
 import {
   DOMAIN_SCOPES,
@@ -37,7 +48,14 @@ import {
   readEverything,
   shiftAuthority,
 } from './authorization'
-import { createApi, json, noContent, type Api, type ApiOptions } from './route'
+import {
+  createApi,
+  json,
+  noContent,
+  type Api,
+  type ApiOptions,
+  type MutationContext,
+} from './route'
 import type { Actor, RequestContext } from '../request-context'
 import { emailChangeCodeEmail, emailChangedNotice } from '../auth/auth'
 import { askedTooOften } from '../auth/code-budget'
@@ -82,13 +100,7 @@ import {
 } from '../roster/releases'
 import { log, startObservability } from '../observability'
 import { today } from '../time'
-import {
-  endAlert,
-  editAlert,
-  raiseAlert,
-  standingAlertsByHorse,
-  type Alert,
-} from '../horses/alerts'
+import { endAlert, editAlert, raiseAlert, standingAlertsByHorse } from '../horses/alerts'
 import { horseById, horseList, spaceList } from '../horses/list'
 import { horseTimeline, horsesNeedingAttention } from '../horses/timeline'
 import {
@@ -155,7 +167,7 @@ import {
   taskList,
 } from '../checklist/assignments'
 import { createTask, editTask, moveTask } from '../checklist/records'
-import { checklistForShift, materializeDayFor, type Checklist } from '../checklist/materialize'
+import { checklistForShift, materializeDayFor } from '../checklist/materialize'
 import type { Refusal as ChecklistRefusal } from '../checklist/outcome'
 import {
   assignItem,
@@ -173,7 +185,7 @@ import {
   shiftTypesIn,
   type ShiftTypeChange,
 } from '../shifts/types'
-import { POP_UP, type ShiftTypeName } from '../../shared/shifts'
+import { POP_UP } from '../../shared/shifts'
 import { attendanceLedger } from '../attendance/list'
 import { signIn, signOut, type Refusal as AttendanceRefusal } from '../attendance/records'
 import { escalationList, observationsFor, reporterEmail } from '../observations/list'
@@ -192,7 +204,7 @@ import { notifyClosed, notifyCommented, notifyEscalated } from '../observations/
 import { currentAnnouncements } from '../announcements/list'
 import { createAnnouncement, editAnnouncement } from '../announcements/records'
 import type { Refusal as AnnouncementRefusalKind } from '../announcements/outcome'
-import { contactList, pinnedContact, standingRuleList, type Contact } from '../contacts/list'
+import { contactList, pinnedContact, standingRuleList } from '../contacts/list'
 import {
   createContact,
   createStandingRule,
@@ -228,6 +240,98 @@ export function buildApi(
   options: Omit<ApiOptions<typeof contract>, 'contract'> = {},
 ): Api<typeof contract> {
   const api = createApi(options)
+
+  async function emitSync(
+    db: OrgScopedDatabase,
+    afterCommit: MutationContext['afterCommit'],
+    orgId: OrgId,
+    entries: readonly NewSyncEvent[],
+  ): Promise<void> {
+    if (entries.length === 0) return
+    const appended: SyncEventRecord[] = []
+    for (const entry of entries) {
+      appended.push(await appendSyncEvent(db, entry))
+    }
+    afterCommit(() => {
+      syncBus.publish(orgId, appended)
+      return Promise.resolve()
+    })
+  }
+
+  async function loadBoardPayload(db: OrgScopedDatabase) {
+    if (!(await settingsHere(db)).board) return null
+    const on = await dayHere(db)
+    const grid = { ...(await boardGrid(db, on)), shiftTypes: await shiftTypesIn(db) }
+    return {
+      today: grid.today,
+      shiftTypes: [...grid.shiftTypes],
+      weather:
+        grid.weather === null
+          ? null
+          : {
+              ...grid.weather,
+              hours: [...grid.weather.hours],
+              conditions: [...grid.weather.conditions],
+            },
+      sections: grid.sections.map((section) => ({
+        heading: section.heading,
+        rows: section.rows.map((row) => ({
+          stall: row.stall === null ? null : { ...row.stall },
+          horse:
+            row.horse === null
+              ? null
+              : {
+                  id: row.horse.id,
+                  name: row.horse.name,
+                  halterColour: row.horse.halterColour,
+                  pasture: row.horse.pasture === null ? null : { ...row.horse.pasture },
+                  feedings: row.horse.feedings.map((feeding) => ({
+                    ...feeding,
+                    lines: [...feeding.lines],
+                  })),
+                  alerts: row.horse.alerts.map((entry) => ({ ...entry })),
+                },
+        })),
+      })),
+      announcements: grid.announcements.map((announcement) => ({ ...announcement })),
+    }
+  }
+
+  async function loadShiftChecklistPayload(db: OrgScopedDatabase, shiftId: string) {
+    const clock = await clockHere(db)
+    const shift = await shiftById(db, shiftId)
+    if (shift === null || shift.shiftType === POP_UP) return null
+    const shiftType = shift.shiftType
+    const [checklist, counts, notes, alertsBy, boss, shiftTypes] = await Promise.all([
+      checklistForShift(db, { id: shift.id, day: shift.day, shiftType }, clock.timeZone),
+      closeCountsFor(db, shift.id),
+      shiftNotesFor(db, shift.day, clock.timeZone),
+      standingAlertsByHorse(db),
+      pinnedContact(db),
+      shiftTypesIn(db),
+    ])
+    const onThisShift = new Set(
+      checklist.items.map((item) => item.horseId).filter((id) => id !== null),
+    )
+    const alerts = [...onThisShift].flatMap((horseId) => alertsBy.get(horseId) ?? [])
+    return {
+      shiftId: shift.id,
+      shiftTypes: [...shiftTypes],
+      day: shift.day,
+      shiftType,
+      startTime: shift.startTime,
+      targetHeadcount: shift.targetHeadcount,
+      materialized: checklist.materialized,
+      items: checklist.items.map((item) => ({ ...item })),
+      prepOwed: checklist.prepOwed.map((item) => ({ ...item })),
+      closedAt: shift.closedAt,
+      openAttendanceCount: counts.openAttendanceCount,
+      undispositionedObservationCount: counts.undispositionedObservationCount,
+      shiftNotes: notes.map((note) => ({ ...note })),
+      alerts: alerts.map((entry) => ({ ...entry })),
+      boss: boss === null ? null : { ...boss },
+    }
+  }
 
   /**
    * The actor, where the authorization already guaranteed one.
@@ -1442,11 +1546,7 @@ export function buildApi(
     // Board records nothing — it is the kiosk itself — so at an Organisation
     // that does not use it, a correct kiosk token is refused in words, and so
     // is a person who typed the path. The Board screen says the sentence.
-    const grid = await forOrg(context.orgId).run(async (db) => {
-      if (!(await settingsHere(db)).board) return null
-      const on = await dayHere(db)
-      return { ...(await boardGrid(db, on)), shiftTypes: await shiftTypesIn(db) }
-    })
+    const grid = await forOrg(context.orgId).run((db) => loadBoardPayload(db))
     if (grid === null) {
       return json(
         { error: 'feature_not_used', feature: 'board', message: notUsedSentence('board') },
@@ -1454,39 +1554,7 @@ export function buildApi(
       )
     }
 
-    return json({
-      today: grid.today,
-      shiftTypes: [...grid.shiftTypes],
-      weather:
-        grid.weather === null
-          ? null
-          : {
-              ...grid.weather,
-              hours: [...grid.weather.hours],
-              conditions: [...grid.weather.conditions],
-            },
-      sections: grid.sections.map((section) => ({
-        heading: section.heading,
-        rows: section.rows.map((row) => ({
-          stall: row.stall === null ? null : { ...row.stall },
-          horse:
-            row.horse === null
-              ? null
-              : {
-                  id: row.horse.id,
-                  name: row.horse.name,
-                  halterColour: row.horse.halterColour,
-                  pasture: row.horse.pasture === null ? null : { ...row.horse.pasture },
-                  feedings: row.horse.feedings.map((feeding) => ({
-                    ...feeding,
-                    lines: [...feeding.lines],
-                  })),
-                  alerts: row.horse.alerts.map((entry) => ({ ...entry })),
-                },
-        })),
-      })),
-      announcements: grid.announcements.map((announcement) => ({ ...announcement })),
-    })
+    return json(grid)
   })
 
   /**
@@ -1601,86 +1669,12 @@ export function buildApi(
    * that already hangs on the barn wall.
    */
   api.route('GET', '/shifts/:shiftId', readEverything(), async ({ context, params }) => {
-    interface Found {
-      readonly id: string
-      readonly day: DayString
-      readonly shiftType: string
-      readonly shiftTypes: readonly ShiftTypeName[]
-      readonly startTime: string
-      readonly targetHeadcount: number
-      readonly closedAt: number | null
-      readonly checklist: Checklist
-      readonly openAttendanceCount: number
-      readonly undispositionedObservationCount: number
-      readonly shiftNotes: Awaited<ReturnType<typeof shiftNotesFor>>
-      /**
-       * Standing Alerts on the horses this Shift has a card for (ADR 0024,
-       * #60). On this read rather than a second one: a card that renders
-       * before its warnings arrive is a volunteer who has already walked into
-       * the stall.
-       */
-      readonly alerts: readonly Alert[]
-      /** The pinned Contact — the Boss — or null (#141). */
-      readonly boss: Contact | null
-    }
-
-    const found: Found | null = await forOrg(context.orgId).run(
-      async (db): Promise<Found | null> => {
-        const clock = await clockHere(db)
-        const shift = await shiftById(db, params.shiftId ?? '')
-        if (shift === null || shift.shiftType === POP_UP) return null
-        const shiftType = shift.shiftType
-        const [checklist, counts, notes, alertsBy, boss, shiftTypes] = await Promise.all([
-          checklistForShift(db, { id: shift.id, day: shift.day, shiftType }, clock.timeZone),
-          closeCountsFor(db, shift.id),
-          shiftNotesFor(db, shift.day, clock.timeZone),
-          standingAlertsByHorse(db),
-          pinnedContact(db),
-          shiftTypesIn(db),
-        ])
-        // `items` alone, because `arrangePrepQueue` builds the cards from
-        // `items` alone: Prep owed renders as a flat list with no horse card
-        // under it, so an Alert sent for a prep-only horse would render
-        // nowhere. A card is what carries a warning.
-        const onThisShift = new Set(
-          checklist.items.map((item) => item.horseId).filter((id) => id !== null),
-        )
-        return {
-          id: shift.id,
-          day: shift.day,
-          shiftType,
-          shiftTypes,
-          startTime: shift.startTime,
-          targetHeadcount: shift.targetHeadcount,
-          closedAt: shift.closedAt,
-          checklist,
-          openAttendanceCount: counts.openAttendanceCount,
-          undispositionedObservationCount: counts.undispositionedObservationCount,
-          shiftNotes: notes,
-          alerts: [...onThisShift].flatMap((horseId) => alertsBy.get(horseId) ?? []),
-          boss,
-        }
-      },
+    const found = await forOrg(context.orgId).run((db) =>
+      loadShiftChecklistPayload(db, params.shiftId ?? ''),
     )
     if (found === null) return json({ error: 'shift_not_found' }, 404)
 
-    return json({
-      shiftId: found.id,
-      shiftTypes: [...found.shiftTypes],
-      day: found.day,
-      shiftType: found.shiftType,
-      startTime: found.startTime,
-      targetHeadcount: found.targetHeadcount,
-      materialized: found.checklist.materialized,
-      items: found.checklist.items.map((item) => ({ ...item })),
-      prepOwed: found.checklist.prepOwed.map((item) => ({ ...item })),
-      closedAt: found.closedAt,
-      openAttendanceCount: found.openAttendanceCount,
-      undispositionedObservationCount: found.undispositionedObservationCount,
-      shiftNotes: found.shiftNotes.map((note) => ({ ...note })),
-      alerts: found.alerts.map((entry) => ({ ...entry })),
-      boss: found.boss === null ? null : { ...found.boss },
-    })
+    return json(found)
   })
 
   /**
@@ -1840,80 +1834,198 @@ export function buildApi(
     })
   })
 
-  api.mutation('/spaces', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await createSpace(db, context.orgId, actor.volunteerId, input)
-    if (!outcome.ok) return horseRefusal(outcome.because)
-    return json({ spaceId: outcome.value.id }, 201)
-  })
+  api.mutation(
+    '/spaces',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await createSpace(db, context.orgId, actor.volunteerId, input)
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'space.created',
+          payload: { spaceId: outcome.value.id },
+        },
+      ])
+      return json({ spaceId: outcome.value.id }, 201)
+    },
+  )
 
   /**
    * Several Spaces in one act — the ten-stalls-in-the-Big-Barn write. The
    * names arrive already made (`seriesNames` on the screen), and what already
    * existed comes back named rather than silently dropped.
    */
-  api.mutation('/spaces/batch', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await createSpaces(db, context.orgId, actor.volunteerId, input)
-    if (!outcome.ok) return horseRefusal(outcome.because)
-    return json(
-      {
-        spaceIds: outcome.value.created.map((space) => space.id),
-        skipped: outcome.value.skipped,
-      },
-      201,
-    )
-  })
+  api.mutation(
+    '/spaces/batch',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await createSpaces(db, context.orgId, actor.volunteerId, input)
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      const spaceIds = outcome.value.created.map((space) => space.id)
+      if (spaceIds.length > 0) {
+        await emitSync(db, afterCommit, context.orgId, [
+          { topic: 'board', entityId: 'board', kind: 'spaces.created', payload: { spaceIds } },
+        ])
+      }
+      return json(
+        {
+          spaceIds,
+          skipped: outcome.value.skipped,
+        },
+        201,
+      )
+    },
+  )
 
-  api.mutation('/spaces/edit', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await editSpace(db, context.orgId, actor.volunteerId, input)
-    return outcome.ok ? noContent() : horseRefusal(outcome.because)
-  })
+  api.mutation(
+    '/spaces/edit',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await editSpace(db, context.orgId, actor.volunteerId, input)
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'space.updated',
+          payload: { spaceId: input.spaceId },
+        },
+      ])
+      return noContent()
+    },
+  )
 
-  api.mutation('/spaces/retirement', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await recordSpaceRetirement(db, context.orgId, actor.volunteerId, input)
-    return outcome.ok ? noContent() : horseRefusal(outcome.because)
-  })
+  api.mutation(
+    '/spaces/retirement',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await recordSpaceRetirement(db, context.orgId, actor.volunteerId, input)
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'space.retired',
+          payload: { spaceId: input.spaceId },
+        },
+      ])
+      return noContent()
+    },
+  )
 
-  api.mutation('/horses', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await createHorse(db, context.orgId, actor.volunteerId, {
-      name: input.name,
-      halterColour: input.halterColour ?? null,
-      blanketSize: input.blanketSize ?? null,
-      height: input.height ?? null,
-      photoUrl: input.photoUrl ?? null,
-    })
-    if (!outcome.ok) return horseRefusal(outcome.because)
-    return json({ horseId: outcome.value.id }, 201)
-  })
+  api.mutation(
+    '/horses',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await createHorse(db, context.orgId, actor.volunteerId, {
+        name: input.name,
+        halterColour: input.halterColour ?? null,
+        blanketSize: input.blanketSize ?? null,
+        height: input.height ?? null,
+        photoUrl: input.photoUrl ?? null,
+      })
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'horse.created',
+          payload: { horseId: outcome.value.id },
+        },
+      ])
+      return json({ horseId: outcome.value.id }, 201)
+    },
+  )
 
-  api.mutation('/horses/attributes', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await editHorseAttributes(db, context.orgId, actor.volunteerId, input)
-    return outcome.ok ? noContent() : horseRefusal(outcome.because)
-  })
+  api.mutation(
+    '/horses/attributes',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await editHorseAttributes(db, context.orgId, actor.volunteerId, input)
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'horse.updated',
+          payload: { horseId: input.horseId },
+        },
+      ])
+      return noContent()
+    },
+  )
 
-  api.mutation('/horses/space', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await assignHorseSpace(db, context.orgId, actor.volunteerId, input)
-    return outcome.ok ? noContent() : horseRefusal(outcome.because)
-  })
+  api.mutation(
+    '/horses/space',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await assignHorseSpace(db, context.orgId, actor.volunteerId, input)
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'horse.space_assigned',
+          payload: { horseId: input.horseId, kind: input.kind, spaceId: input.spaceId },
+        },
+      ])
+      return noContent()
+    },
+  )
 
   /** A herd moved in one act (#99): the write above, repeated under one key. */
-  api.mutation('/horses/space/batch', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await assignHerdSpace(db, context.orgId, actor.volunteerId, input)
-    return outcome.ok ? json(outcome.value) : horseRefusal(outcome.because)
-  })
+  api.mutation(
+    '/horses/space/batch',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await assignHerdSpace(db, context.orgId, actor.volunteerId, input)
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      if (outcome.value.assigned.length > 0) {
+        await emitSync(db, afterCommit, context.orgId, [
+          {
+            topic: 'board',
+            entityId: 'board',
+            kind: 'horses.space_assigned',
+            payload: {
+              horseIds: outcome.value.assigned,
+              kind: input.kind,
+              spaceId: input.spaceId,
+            },
+          },
+        ])
+      }
+      return json(outcome.value)
+    },
+  )
 
-  api.mutation('/horses/departure', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await recordHorseDeparture(db, context.orgId, actor.volunteerId, input)
-    return outcome.ok ? noContent() : horseRefusal(outcome.because)
-  })
+  api.mutation(
+    '/horses/departure',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await recordHorseDeparture(db, context.orgId, actor.volunteerId, input)
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'horse.departed',
+          payload: { horseId: input.horseId },
+        },
+      ])
+      return noContent()
+    },
+  )
 
   /**
    * Raises a standing Alert on a horse — `horse_care` and nobody else, which
@@ -1922,30 +2034,68 @@ export function buildApi(
    * an Alert anybody may post is a wall nobody reads, and it is permanent
    * where a Saturday's delay is not.
    */
-  api.mutation('/alerts', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await raiseAlert(db, context.orgId, actor.volunteerId, input)
-    if (!outcome.ok) return horseRefusal(outcome.because)
-    return json({ alertId: outcome.value.id }, 201)
-  })
+  api.mutation(
+    '/alerts',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await raiseAlert(db, context.orgId, actor.volunteerId, input)
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'alert.raised',
+          payload: { alertId: outcome.value.id, horseId: input.horseId },
+        },
+      ])
+      return json({ alertId: outcome.value.id }, 201)
+    },
+  )
 
   /** Edits an Alert's text and kind in place — current state with an audit entry (ADR 0003, 0024). */
-  api.mutation('/alerts/edit', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await editAlert(db, context.orgId, actor.volunteerId, input)
-    return outcome.ok ? noContent() : horseRefusal(outcome.because)
-  })
+  api.mutation(
+    '/alerts/edit',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await editAlert(db, context.orgId, actor.volunteerId, input)
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'alert.updated',
+          payload: { alertId: input.alertId },
+        },
+      ])
+      return noContent()
+    },
+  )
 
   /**
    * Ends an Alert: never a delete, and the reason is required by the contract
    * rather than optional the way every other `reason` on this desk is (ADR
    * 0024). The row stays readable in the profile's ended section.
    */
-  api.mutation('/alerts/end', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await endAlert(db, context.orgId, actor.volunteerId, input)
-    return outcome.ok ? noContent() : horseRefusal(outcome.because)
-  })
+  api.mutation(
+    '/alerts/end',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await endAlert(db, context.orgId, actor.volunteerId, input)
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'alert.ended',
+          payload: { alertId: input.alertId },
+        },
+      ])
+      return noContent()
+    },
+  )
 
   api.mutation(
     '/suppliers',
@@ -2054,10 +2204,18 @@ export function buildApi(
    * Posts an Announcement. Any single Domain Scope — the check ADR 0018 asks
    * for, unnamed rather than enumerated (`anyScopeHolder`).
    */
-  api.mutation('/announcements', anyScopeHolder(), async (input, { context, db }) => {
+  api.mutation('/announcements', anyScopeHolder(), async (input, { context, db, afterCommit }) => {
     const actor = actorOf(context)
     const outcome = await createAnnouncement(db, context.orgId, actor.volunteerId, input)
     if (!outcome.ok) return announcementRefusal(outcome.because)
+    await emitSync(db, afterCommit, context.orgId, [
+      {
+        topic: 'board',
+        entityId: 'board',
+        kind: 'announcement.created',
+        payload: { announcementId: outcome.value.id },
+      },
+    ])
     return json({ announcementId: outcome.value.id }, 201)
   })
 
@@ -2102,27 +2260,52 @@ export function buildApi(
     },
   )
 
-  api.mutation('/announcements/edit', anyScopeHolder(), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await editAnnouncement(db, context.orgId, actor.volunteerId, {
-      announcementId: input.announcementId,
-      text: input.text,
-      expiresOn: input.expiresOn,
-    })
-    return outcome.ok ? noContent() : announcementRefusal(outcome.because)
-  })
+  api.mutation(
+    '/announcements/edit',
+    anyScopeHolder(),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await editAnnouncement(db, context.orgId, actor.volunteerId, {
+        announcementId: input.announcementId,
+        text: input.text,
+        expiresOn: input.expiresOn,
+      })
+      if (!outcome.ok) return announcementRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'announcement.updated',
+          payload: { announcementId: input.announcementId },
+        },
+      ])
+      return noContent()
+    },
+  )
 
   /**
    * Publishing a Feed Schedule version. Under `horse_care` — a care
    * instruction, not a catalogue fact, so `supplies` does not reach it even
    * though it reaches the Product a line names (ADR 0003, ADR 0019).
    */
-  api.mutation('/feed-schedules', domainScope('horse_care'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await publishFeedSchedule(db, context.orgId, actor.volunteerId, input)
-    if (!outcome.ok) return horseRefusal(outcome.because)
-    return json({ feedScheduleVersionId: outcome.value.id }, 201)
-  })
+  api.mutation(
+    '/feed-schedules',
+    domainScope('horse_care'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await publishFeedSchedule(db, context.orgId, actor.volunteerId, input)
+      if (!outcome.ok) return horseRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'feed_schedule.published',
+          payload: { feedScheduleVersionId: outcome.value.id, horseId: input.horseId },
+        },
+      ])
+      return json({ feedScheduleVersionId: outcome.value.id }, 201)
+    },
+  )
 
   /**
    * A Shift Pattern, under `roster` — the Domain Scope that owns who is on a
@@ -2390,14 +2573,27 @@ export function buildApi(
     },
   )
 
-  api.mutation('/shifts/short', shiftAuthority(['roster']), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await declareShort(db, actor.volunteerId, {
-      shiftId: input.shiftId,
-      short: input.short,
-    })
-    return outcome.ok ? noContent() : shiftRefusal(outcome.because)
-  })
+  api.mutation(
+    '/shifts/short',
+    shiftAuthority(['roster']),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await declareShort(db, actor.volunteerId, {
+        shiftId: input.shiftId,
+        short: input.short,
+      })
+      if (!outcome.ok) return shiftRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'shift',
+          entityId: input.shiftId,
+          kind: 'shift.short',
+          payload: { shiftId: input.shiftId, short: input.short },
+        },
+      ])
+      return noContent()
+    },
+  )
 
   /**
    * *Change just Thursday* (ADR 0001, #70). `shiftAuthority(['roster'])`, the
@@ -2405,16 +2601,29 @@ export function buildApi(
    * or an officer reaching one they are not on. `mutation` runs the roster join
    * before this handler, so nothing here decides who may.
    */
-  api.mutation('/shifts/edit', shiftAuthority(['roster']), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await editShift(db, context.orgId, actor.volunteerId, {
-      shiftId: input.shiftId,
-      startTime: input.startTime,
-      targetHeadcount: input.targetHeadcount,
-      reason: input.reason ?? null,
-    })
-    return outcome.ok ? noContent() : shiftRefusal(outcome.because)
-  })
+  api.mutation(
+    '/shifts/edit',
+    shiftAuthority(['roster']),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await editShift(db, context.orgId, actor.volunteerId, {
+        shiftId: input.shiftId,
+        startTime: input.startTime,
+        targetHeadcount: input.targetHeadcount,
+        reason: input.reason ?? null,
+      })
+      if (!outcome.ok) return shiftRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'shift',
+          entityId: input.shiftId,
+          kind: 'shift.edited',
+          payload: { shiftId: input.shiftId },
+        },
+      ])
+      return noContent()
+    },
+  )
 
   /**
    * The evening digest, sent on a deliberate press (ADR 0011).
@@ -2503,13 +2712,21 @@ export function buildApi(
   api.mutation(
     '/items/done',
     floor('work-on-a-shift-you-are-rostered-on'),
-    async (input, { context, db }) => {
+    async (input, { context, db, afterCommit }) => {
       const actor = actorOf(context)
       const outcome = await tickItemDone(db, context.orgId, actor.volunteerId, {
         shiftId: input.shiftId,
         itemId: input.itemId,
       })
       if (!outcome.ok) return tickRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'shift',
+          entityId: input.shiftId,
+          kind: 'item.done',
+          payload: { itemId: input.itemId, itemOutcomeId: outcome.value.id },
+        },
+      ])
       return json({ itemOutcomeId: outcome.value.id }, 201)
     },
   )
@@ -2520,7 +2737,7 @@ export function buildApi(
    * Shift named; `dropItem` checks what that join cannot — whether the Item
    * is Discretionary at all, and whether it has already gone overdue.
    */
-  api.mutation('/items/drop', shiftAuthority(), async (input, { context, db }) => {
+  api.mutation('/items/drop', shiftAuthority(), async (input, { context, db, afterCommit }) => {
     const actor = actorOf(context)
     const outcome = await dropItem(db, context.orgId, actor.volunteerId, {
       shiftId: input.shiftId,
@@ -2528,6 +2745,14 @@ export function buildApi(
       reason: input.reason ?? null,
     })
     if (!outcome.ok) return tickRefusal(outcome.because)
+    await emitSync(db, afterCommit, context.orgId, [
+      {
+        topic: 'shift',
+        entityId: input.shiftId,
+        kind: 'item.drop',
+        payload: { itemId: input.itemId, itemOutcomeId: outcome.value.id },
+      },
+    ])
     return json({ itemOutcomeId: outcome.value.id }, 201)
   })
 
@@ -2540,7 +2765,7 @@ export function buildApi(
   api.mutation(
     '/items/not-done',
     floor('work-on-a-shift-you-are-rostered-on'),
-    async (input, { context, db }) => {
+    async (input, { context, db, afterCommit }) => {
       const actor = actorOf(context)
       const outcome = await notDoneItem(db, context.orgId, actor.volunteerId, {
         shiftId: input.shiftId,
@@ -2548,6 +2773,14 @@ export function buildApi(
         reason: input.reason,
       })
       if (!outcome.ok) return tickRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'shift',
+          entityId: input.shiftId,
+          kind: 'item.not_done',
+          payload: { itemId: input.itemId, itemOutcomeId: outcome.value.id },
+        },
+      ])
       return json({ itemOutcomeId: outcome.value.id }, 201)
     },
   )
@@ -2559,10 +2792,20 @@ export function buildApi(
   api.mutation(
     '/items/hand',
     anyDomainScope(['roster', 'horse_care']),
-    async (input, { context, db }) => {
+    async (input, { context, db, afterCommit }) => {
       const actor = actorOf(context)
       const added = await addItemByHand(db, context.orgId, actor.volunteerId, input)
-      if (added.ok) return json({ itemId: added.itemId }, 201)
+      if (added.ok) {
+        await emitSync(db, afterCommit, context.orgId, [
+          {
+            topic: 'shift',
+            entityId: input.shiftId,
+            kind: 'item.hand_added',
+            payload: { itemId: added.itemId },
+          },
+        ])
+        return json({ itemId: added.itemId }, 201)
+      }
       if (added.because === 'horse_records_not_used') {
         return json(
           {
@@ -2588,7 +2831,7 @@ export function buildApi(
   api.mutation(
     '/items/assign',
     floor('work-on-a-shift-you-are-rostered-on'),
-    async (input, { context, db }) => {
+    async (input, { context, db, afterCommit }) => {
       const actor = actorOf(context)
       const holdsAuthority = await holdsShiftAuthorityIn(db, context.orgId, actor, input.shiftId)
       const outcome = await assignItem(
@@ -2596,7 +2839,16 @@ export function buildApi(
         { volunteerId: actor.volunteerId, holdsShiftAuthority: holdsAuthority },
         { shiftId: input.shiftId, itemId: input.itemId, volunteerId: input.volunteerId },
       )
-      return outcome.ok ? noContent() : tickRefusal(outcome.because)
+      if (!outcome.ok) return tickRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'shift',
+          entityId: input.shiftId,
+          kind: 'item.assigned',
+          payload: { itemId: input.itemId, volunteerId: input.volunteerId },
+        },
+      ])
+      return noContent()
     },
   )
 
@@ -2606,17 +2858,32 @@ export function buildApi(
    * settles both, and `addShiftNote` refuses the one case that check cannot:
    * Shift Authority alone, against a Shift that has already closed.
    */
-  api.mutation('/shifts/notes', shiftAuthority(['horse_care']), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await addShiftNote(
-      db,
-      context.orgId,
-      { volunteerId: actor.volunteerId, holdsHorseCare: actor.domainScopes.includes('horse_care') },
-      { shiftId: input.shiftId, text: input.text, horseId: input.horseId ?? null },
-    )
-    if (!outcome.ok) return shiftRefusal(outcome.because)
-    return json({ shiftNoteId: outcome.value.id }, 201)
-  })
+  api.mutation(
+    '/shifts/notes',
+    shiftAuthority(['horse_care']),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await addShiftNote(
+        db,
+        context.orgId,
+        {
+          volunteerId: actor.volunteerId,
+          holdsHorseCare: actor.domainScopes.includes('horse_care'),
+        },
+        { shiftId: input.shiftId, text: input.text, horseId: input.horseId ?? null },
+      )
+      if (!outcome.ok) return shiftRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'shift',
+          entityId: input.shiftId,
+          kind: 'shift.note_added',
+          payload: { shiftNoteId: outcome.value.id },
+        },
+      ])
+      return json({ shiftNoteId: outcome.value.id }, 201)
+    },
+  )
 
   /**
    * Closes a Shift — the record becoming true (ADR 0013, ADR 0014, #45).
@@ -2624,7 +2891,7 @@ export function buildApi(
    * concrete blockers a refusal here answers with are the same read the phone
    * already had before it ever attempted this.
    */
-  api.mutation('/shifts/close', shiftAuthority(), async (input, { context, db }) => {
+  api.mutation('/shifts/close', shiftAuthority(), async (input, { context, db, afterCommit }) => {
     const actor = actorOf(context)
     const clock = await clockHere(db)
     const outcome = await closeShift(
@@ -2635,6 +2902,14 @@ export function buildApi(
       clock.timeZone,
     )
     if (!outcome.ok) return shiftRefusal(outcome.because)
+    await emitSync(db, afterCommit, context.orgId, [
+      {
+        topic: 'shift',
+        entityId: input.shiftId,
+        kind: 'shift.closed',
+        payload: { shiftId: input.shiftId },
+      },
+    ])
     return json({ closedAt: outcome.value.closedAt }, 200)
   })
 
@@ -2689,25 +2964,41 @@ export function buildApi(
    * read with a side effect, because everything downstream reads the row it
    * wrote rather than the internet.
    */
-  api.mutation('/weather/readings', domainScope('horse_care'), async (_input, { context, db }) => {
-    const actor = actorOf(context)
-    const [org] = await db.select({ timeZone: orgs.timeZone }).from(orgs).limit(1)
-    if (org === undefined) {
-      throw new Error(
-        'The organisation is not visible; RESCUES maps this host to one that does not exist.',
-      )
-    }
+  api.mutation(
+    '/weather/readings',
+    domainScope('horse_care'),
+    async (_input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const [org] = await db.select({ timeZone: orgs.timeZone }).from(orgs).limit(1)
+      if (org === undefined) {
+        throw new Error(
+          'The organisation is not visible; RESCUES maps this host to one that does not exist.',
+        )
+      }
 
-    const outcome = await recordReading(db, context.orgId, actor.volunteerId, {
-      day: await dayHere(db),
-      timeZone: org.timeZone,
-    })
-    if (!outcome.ok) return weatherRefusal(outcome.because)
-    return json(
-      { readingId: outcome.value.id, provider: outcome.value.provider, stale: outcome.value.stale },
-      201,
-    )
-  })
+      const outcome = await recordReading(db, context.orgId, actor.volunteerId, {
+        day: await dayHere(db),
+        timeZone: org.timeZone,
+      })
+      if (!outcome.ok) return weatherRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'board',
+          entityId: 'board',
+          kind: 'weather.reading_recorded',
+          payload: { readingId: outcome.value.id },
+        },
+      ])
+      return json(
+        {
+          readingId: outcome.value.id,
+          provider: outcome.value.provider,
+          stale: outcome.value.stale,
+        },
+        201,
+      )
+    },
+  )
 
   /**
    * A weight or body-condition entry, on the floor: any signed-in Volunteer
@@ -2738,7 +3029,7 @@ export function buildApi(
   api.mutation(
     '/attendance/sign-in',
     floor('record-your-own-presence'),
-    async (input, { context, db }) => {
+    async (input, { context, db, afterCommit }) => {
       const actor = actorOf(context)
       const outcome = await signIn(db, context.orgId, actor.volunteerId, {
         volunteerId: input.volunteerId,
@@ -2747,6 +3038,16 @@ export function buildApi(
         category: input.category ?? null,
       })
       if (!outcome.ok) return attendanceRefusal(outcome.because)
+      if (input.shiftId != null) {
+        await emitSync(db, afterCommit, context.orgId, [
+          {
+            topic: 'shift',
+            entityId: input.shiftId,
+            kind: 'attendance.signed_in',
+            payload: { attendanceId: outcome.value.id, volunteerId: input.volunteerId },
+          },
+        ])
+      }
       return json({ attendanceId: outcome.value.id }, 201)
     },
   )
@@ -2761,7 +3062,7 @@ export function buildApi(
   api.mutation(
     '/attendance/sign-out',
     floor('record-your-own-presence'),
-    async (input, { context, db }) => {
+    async (input, { context, db, afterCommit }) => {
       const actor = actorOf(context)
       const outcome = await signOut(db, context.orgId, actor.volunteerId, {
         volunteerId: input.volunteerId,
@@ -2770,7 +3071,18 @@ export function buildApi(
         supervisingAdultPhone: input.supervisingAdultPhone ?? null,
         attestationRelationship: input.attestationRelationship ?? null,
       })
-      return outcome.ok ? noContent() : attendanceRefusal(outcome.because)
+      if (!outcome.ok) return attendanceRefusal(outcome.because)
+      if (input.shiftId != null) {
+        await emitSync(db, afterCommit, context.orgId, [
+          {
+            topic: 'shift',
+            entityId: input.shiftId,
+            kind: 'attendance.signed_out',
+            payload: { volunteerId: input.volunteerId },
+          },
+        ])
+      }
+      return noContent()
     },
   )
 
@@ -2781,19 +3093,33 @@ export function buildApi(
    * `shiftId` is nullable here and so this write can never declare Shift
    * Authority's own type (`src/server/api/route.ts`).
    */
-  api.mutation('/observations', floor('record-an-observation'), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await recordObservation(db, context.orgId, actor, {
-      shiftId: input.shiftId ?? null,
-      text: input.text,
-      subjectKind: input.subjectKind ?? null,
-      subjectId: input.subjectId ?? null,
-      subjectLabel: input.subjectLabel ?? null,
-      observerVolunteerId: input.observerVolunteerId ?? null,
-    })
-    if (!outcome.ok) return observationRefusal(outcome.because)
-    return json({ observationId: outcome.value.id }, 201)
-  })
+  api.mutation(
+    '/observations',
+    floor('record-an-observation'),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await recordObservation(db, context.orgId, actor, {
+        shiftId: input.shiftId ?? null,
+        text: input.text,
+        subjectKind: input.subjectKind ?? null,
+        subjectId: input.subjectId ?? null,
+        subjectLabel: input.subjectLabel ?? null,
+        observerVolunteerId: input.observerVolunteerId ?? null,
+      })
+      if (!outcome.ok) return observationRefusal(outcome.because)
+      if (input.shiftId != null) {
+        await emitSync(db, afterCommit, context.orgId, [
+          {
+            topic: 'shift',
+            entityId: input.shiftId,
+            kind: 'observation.recorded',
+            payload: { observationId: outcome.value.id },
+          },
+        ])
+      }
+      return json({ observationId: outcome.value.id }, 201)
+    },
+  )
 
   /**
    * A Visit's own second exit at sign-out: noted, with no action — belongs to
@@ -2819,16 +3145,29 @@ export function buildApi(
    * Observation is actually this Shift's, and that nobody has dispositioned
    * it yet.
    */
-  api.mutation('/observations/disposition', shiftAuthority(), async (input, { context, db }) => {
-    const actor = actorOf(context)
-    const outcome = await dispositionShiftObservation(db, context.orgId, actor, {
-      shiftId: input.shiftId,
-      observationId: input.observationId,
-      disposition: input.disposition,
-      noteText: input.noteText ?? null,
-    })
-    return outcome.ok ? noContent() : observationRefusal(outcome.because)
-  })
+  api.mutation(
+    '/observations/disposition',
+    shiftAuthority(),
+    async (input, { context, db, afterCommit }) => {
+      const actor = actorOf(context)
+      const outcome = await dispositionShiftObservation(db, context.orgId, actor, {
+        shiftId: input.shiftId,
+        observationId: input.observationId,
+        disposition: input.disposition,
+        noteText: input.noteText ?? null,
+      })
+      if (!outcome.ok) return observationRefusal(outcome.because)
+      await emitSync(db, afterCommit, context.orgId, [
+        {
+          topic: 'shift',
+          entityId: input.shiftId,
+          kind: 'observation.dispositioned',
+          payload: { observationId: input.observationId, disposition: input.disposition },
+        },
+      ])
+      return noContent()
+    },
+  )
 
   /**
    * Escalates an Observation to one Domain Scope: Shift Authority over the
@@ -3003,6 +3342,261 @@ export function buildApi(
       )
     },
   )
+
+  api.route('GET', '/sync/snapshot', board(), async ({ request, context }) => {
+    const params = new URL(request.url).searchParams
+    const topicParam = params.get('topic')
+    if (!isSyncTopic(topicParam)) {
+      return json({ error: 'invalid_request' }, 400)
+    }
+    if (context.actor === null && topicParam !== 'board') {
+      return json({ error: 'not_authorized', wanted: 'person' }, 403)
+    }
+
+    if (topicParam === 'board') {
+      const snapshot = await forOrg(context.orgId).run(async (db) => {
+        const [cursor, payload] = await Promise.all([latestSyncCursor(db), loadBoardPayload(db)])
+        return payload === null ? null : { cursor, board: payload }
+      })
+      if (snapshot === null) {
+        return json(
+          { error: 'feature_not_used', feature: 'board', message: notUsedSentence('board') },
+          403,
+        )
+      }
+      return json({ topic: 'board' as const, ...snapshot })
+    }
+
+    const shiftId = params.get('shiftId')
+    if (shiftId === null || shiftId === '') {
+      return json({ error: 'invalid_request' }, 400)
+    }
+
+    const snapshot = await forOrg(context.orgId).run(async (db) => {
+      const [cursor, payload] = await Promise.all([
+        latestSyncCursor(db),
+        loadShiftChecklistPayload(db, shiftId),
+      ])
+      return payload === null ? null : { cursor, shift: payload }
+    })
+    if (snapshot === null) return json({ error: 'shift_not_found' }, 404)
+    return json({ topic: 'shift' as const, ...snapshot })
+  })
+
+  api.route('GET', '/sync', board(), async ({ request, context }) => {
+    const params = new URL(request.url).searchParams
+    const sinceRaw = params.get('since')
+    const since = sinceRaw === null || sinceRaw === '' ? 0 : Number(sinceRaw)
+    if (!Number.isInteger(since) || since < 0) {
+      return json({ error: 'invalid_request' }, 400)
+    }
+
+    const topicParam = params.get('topic')
+    let topic: SyncTopic | undefined
+    if (topicParam !== null && topicParam !== '') {
+      if (!isSyncTopic(topicParam)) return json({ error: 'invalid_request' }, 400)
+      topic = topicParam
+    }
+    if (context.actor === null && topic !== 'board') {
+      return json({ error: 'not_authorized', wanted: 'person' }, 403)
+    }
+
+    const entityIdParam = params.get('entityId')
+    const entityId = entityIdParam !== null && entityIdParam !== '' ? entityIdParam : undefined
+
+    const limitRaw = params.get('limit')
+    const limit = limitRaw === null || limitRaw === '' ? undefined : Number(limitRaw)
+    if (limit !== undefined && (!Number.isInteger(limit) || limit <= 0)) {
+      return json({ error: 'invalid_request' }, 400)
+    }
+
+    const delta = await forOrg(context.orgId).run((db) =>
+      readSyncEventsSince(db, {
+        since,
+        topics: topic === undefined ? undefined : [topic],
+        entityId,
+        limit,
+      }),
+    )
+    return json(delta)
+  })
+
+  api.batch(
+    '/sync',
+    floor('work-on-a-shift-you-are-rostered-on'),
+    async (input, { request, context }) => {
+      const origin = new URL(request.url).origin
+      const forwardHeaders = new Headers({ 'content-type': 'application/json' })
+      for (const headerName of [
+        'host',
+        'x-forwarded-host',
+        'x-forwarded-proto',
+        'cookie',
+        'authorization',
+      ]) {
+        const value = request.headers.get(headerName)
+        if (value !== null) forwardHeaders.set(headerName, value)
+      }
+
+      const results: { idempotencyKey: string; status: number; body: unknown }[] = []
+      for (const item of input.mutations) {
+        const response = await api.fetch(
+          new Request(`${origin}${API_BASE}${item.path}`, {
+            method: 'POST',
+            headers: forwardHeaders,
+            body: JSON.stringify({ ...item.body, idempotencyKey: item.idempotencyKey }),
+          }),
+        )
+        const text = await response.text()
+        let body: unknown = null
+        if (text !== '') {
+          try {
+            body = JSON.parse(text) as unknown
+          } catch {
+            body = text
+          }
+        }
+        results.push({ idempotencyKey: item.idempotencyKey, status: response.status, body })
+      }
+
+      const cursor = await forOrg(context.orgId).run((db) => latestSyncCursor(db))
+      return json({ cursor, results })
+    },
+  )
+
+  api.stream('/sync/events', board(), async ({ request, context }) => {
+    const params = new URL(request.url).searchParams
+    const sinceRaw = params.get('since')
+    const since = sinceRaw === null || sinceRaw === '' ? 0 : Number(sinceRaw)
+    if (!Number.isInteger(since) || since < 0) {
+      return json({ error: 'invalid_request' }, 400)
+    }
+
+    const topicParam = params.get('topic')
+    let topic: SyncTopic | undefined
+    if (topicParam !== null && topicParam !== '') {
+      if (!isSyncTopic(topicParam)) return json({ error: 'invalid_request' }, 400)
+      topic = topicParam
+    }
+    if (context.actor === null && topic !== 'board') {
+      return json({ error: 'not_authorized', wanted: 'person' }, 403)
+    }
+
+    const entityIdParam = params.get('entityId')
+    const entityId = entityIdParam !== null && entityIdParam !== '' ? entityIdParam : undefined
+
+    const encoder = new TextEncoder()
+    let closed = false
+    let buffering = true
+    let lastSentSeq = since
+    const pending: SyncEventRecord[] = []
+    let heartbeat: ReturnType<typeof setInterval> | null = null
+    let unsubscribe: (() => void) | null = null
+    let abortHandler: (() => void) | null = null
+    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null
+
+    const cleanup = () => {
+      if (closed) return
+      closed = true
+      if (heartbeat !== null) {
+        clearInterval(heartbeat)
+        heartbeat = null
+      }
+      unsubscribe?.()
+      unsubscribe = null
+      if (abortHandler !== null) {
+        request.signal.removeEventListener('abort', abortHandler)
+        abortHandler = null
+      }
+      if (streamController !== null) {
+        try {
+          streamController.close()
+        } catch {
+          // Stream may already be closed by consumer abort.
+        }
+        streamController = null
+      }
+    }
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller
+        const sendFrame = (chunk: string) => {
+          if (closed) return
+          try {
+            controller.enqueue(encoder.encode(chunk))
+          } catch {
+            cleanup()
+          }
+        }
+        const sendEvent = (event: SyncEventRecord) => {
+          if (closed || event.seq <= lastSentSeq) return
+          lastSentSeq = event.seq
+          sendFrame(`id: ${String(event.seq)}\nevent: delta\ndata: ${JSON.stringify(event)}\n\n`)
+        }
+
+        unsubscribe = syncBus.subscribe(
+          context.orgId,
+          { topics: topic === undefined ? undefined : [topic], entityId },
+          (event) => {
+            if (buffering) {
+              pending.push(event)
+              return
+            }
+            sendEvent(event)
+          },
+        )
+
+        abortHandler = () => cleanup()
+        if (request.signal.aborted) {
+          cleanup()
+          return
+        }
+        request.signal.addEventListener('abort', abortHandler, { once: true })
+
+        sendFrame(': connected\n\n')
+
+        void forOrg(context.orgId)
+          .run((db) =>
+            readSyncEventsSince(db, {
+              since,
+              topics: topic === undefined ? undefined : [topic],
+              entityId,
+              limit: 500,
+            }),
+          )
+          .then((catchup) => {
+            if (closed) return
+            for (const event of catchup.events) {
+              sendEvent(event)
+            }
+            buffering = false
+            for (const event of pending) {
+              sendEvent(event)
+            }
+            pending.length = 0
+            heartbeat = setInterval(() => {
+              sendFrame(': ping\n\n')
+            }, 25_000)
+          })
+          .catch(() => {
+            cleanup()
+          })
+      },
+      cancel() {
+        cleanup()
+      },
+    })
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+      },
+    })
+  })
 
   // Every path the contract declares now has a handler, or this throws and the
   // container does not start. Registering a path nothing declares is a type
