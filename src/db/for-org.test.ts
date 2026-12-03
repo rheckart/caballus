@@ -1,57 +1,42 @@
 /**
- * The tenancy guarantee, against a real Postgres.
- *
- * ADR 0007: RLS policies are database behaviour and a fake proves nothing
- * about any of them. What is being proved here is the shape of the failure —
- * a query outside the scope returns **zero rows, not another organisation's
- * rows**.
- *
- * Skipped, loudly, on a machine with no database: `docker compose up -d`, then
- * `psql -f scripts/provision-database.sql` and `npm run db:migrate`.
+ * Physical per-Organisation SQLite isolation and fail-closed handles (ADR 0007, ADR 0033).
  */
-import postgres from 'postgres'
+import { asc } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { closeDb, forOrg, type OrgId } from './for-org'
-import { orgs } from './schema'
+import { createTestDataDir, type TestDataDir } from '../test/org-db'
 import { servingRescue } from '../test/rescue'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
+import { forOrg, OrgDatabaseNotProvisionedError, type OrgId } from './for-org'
+import { orgs, shiftTypes } from './schema'
 
 const FRONT_BARN = '00000000-0000-0000-0000-0000000000a1'
 const OTHER_RESCUE = '00000000-0000-0000-0000-0000000000b2'
+const UNPROVISIONED = '00000000-0000-0000-0000-0000000000c3'
 
-/**
- * The one place an `OrgId` is minted is the request context, so the test asks
- * it for one rather than casting a string into the brand.
- */
 function orgId(id: string): OrgId {
   return servingRescue(id)
 }
 
-describe.skipIf(!reachable)('forOrg', () => {
-  // The owner, which bypasses its own policies — which is exactly why the
-  // application never connects as it.
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('forOrg', () => {
+  let dataDir: TestDataDir
 
   beforeAll(async () => {
-    await owner`delete from orgs where id in (${FRONT_BARN}, ${OTHER_RESCUE})`
-    await owner`
-      insert into orgs (id, name, time_zone) values
-        (${FRONT_BARN}, 'Front Barn Horse Rescue', 'America/New_York'),
-        (${OTHER_RESCUE}, 'Somebody Else', 'America/Chicago')
-    `
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(FRONT_BARN), {
+      name: 'Front Barn Horse Rescue',
+      timeZone: 'America/New_York',
+    })
+    await dataDir.provisionOrg(orgId(OTHER_RESCUE), {
+      name: 'Somebody Else',
+      timeZone: 'America/Chicago',
+    })
   })
 
   afterAll(async () => {
-    await owner`delete from orgs where id in (${FRONT_BARN}, ${OTHER_RESCUE})`
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
 
-  it('sees the organisation the request named', async () => {
+  it('sees only the organisation the request named', async () => {
     const rows = await forOrg(orgId(FRONT_BARN)).run((db) =>
       db.select({ id: orgs.id, name: orgs.name }).from(orgs),
     )
@@ -59,51 +44,65 @@ describe.skipIf(!reachable)('forOrg', () => {
     expect(rows).toEqual([{ id: FRONT_BARN, name: 'Front Barn Horse Rescue' }])
   })
 
-  it('sees the other one when the request names that one', async () => {
+  it('sees the other file when the request names another organisation', async () => {
     const rows = await forOrg(orgId(OTHER_RESCUE)).run((db) =>
-      db.select({ id: orgs.id }).from(orgs),
+      db.select({ id: orgs.id, name: orgs.name }).from(orgs),
     )
 
-    expect(rows).toEqual([{ id: OTHER_RESCUE }])
+    expect(rows).toEqual([{ id: OTHER_RESCUE, name: 'Somebody Else' }])
   })
 
-  it('returns nothing at all when nobody set the scope', async () => {
-    // A connection as the application role with no `app.org_id`: the state a
-    // query that skipped forOrg would run in. It fails closed rather than
-    // quietly returning the whole table.
-    const unscoped = postgres(applicationUrl, { max: 1 })
-    try {
-      const rows = await unscoped`select id from orgs`
-      expect(rows).toHaveLength(0)
-    } finally {
-      await unscoped.end()
-    }
+  it('fails closed when an organisation database has not been provisioned', async () => {
+    await expect(
+      forOrg(orgId(UNPROVISIONED)).run((db) => db.select({ id: orgs.id }).from(orgs)),
+    ).rejects.toBeInstanceOf(OrgDatabaseNotProvisionedError)
   })
 
-  it('leaves the scope behind with the transaction', async () => {
-    // One connection for both halves, deliberately: asking a *fresh* connection
-    // whether it carries a scope proves nothing, since a fresh connection never
-    // does. This is the same connection, before and after, so it fails if
-    // `set_config(..., true)` ever loses its third argument.
-    const client = postgres(applicationUrl, { max: 1 })
-    try {
-      const inside = await client.begin(async (tx) => {
-        await tx`select set_config('app.org_id', ${FRONT_BARN}, true)`
-        return tx`select id from orgs`
-      })
-      expect(inside).toHaveLength(1)
+  it('rolls back changes inside a failed transaction', async () => {
+    await expect(
+      forOrg(orgId(FRONT_BARN)).run(async (db) => {
+        await db.insert(shiftTypes).values({
+          id: 'transient_type',
+          name: 'Transient',
+          position: 99,
+        })
+        throw new Error('simulated failure mid-transaction')
+      }),
+    ).rejects.toThrow('simulated failure mid-transaction')
 
-      // The setting reverts to its reset value, which is the empty string
-      // rather than null — so what is asserted is what the policy makes of it,
-      // which is the guarantee that actually matters: the next request on this
-      // connection sees nothing until it sets its own scope.
-      const scope = await client`select current_setting('app.org_id', true) as scope`
-      expect(scope[0]?.scope).not.toBe(FRONT_BARN)
+    const rows = await forOrg(orgId(FRONT_BARN)).run((db) =>
+      db.select({ id: shiftTypes.id }).from(shiftTypes),
+    )
+    expect(rows).toEqual([])
+  })
 
-      const after = await client`select id from orgs`
-      expect(after).toHaveLength(0)
-    } finally {
-      await client.end()
-    }
+  it('serializes concurrent BEGIN IMMEDIATE writes without SQLITE_BUSY', async () => {
+    const scope = forOrg(orgId(FRONT_BARN))
+    await Promise.all(
+      Array.from({ length: 24 }, (_, idx) =>
+        scope.run((db) =>
+          db.insert(shiftTypes).values({
+            id: `concurrent_${String(idx).padStart(2, '0')}`,
+            name: `Concurrent ${String(idx)}`,
+            position: idx + 1,
+          }),
+        ),
+      ),
+    )
+
+    const rows = await scope.run((db) =>
+      db.select({ id: shiftTypes.id }).from(shiftTypes).orderBy(asc(shiftTypes.position)),
+    )
+    expect(rows).toHaveLength(24)
+    expect(rows[0]?.id).toBe('concurrent_00')
+    expect(rows[23]?.id).toBe('concurrent_23')
+  })
+
+  it('fails fast on re-entrant forOrg calls instead of deadlocking', async () => {
+    await expect(
+      forOrg(orgId(FRONT_BARN)).run(() =>
+        forOrg(orgId(FRONT_BARN)).run((db) => db.select({ id: orgs.id }).from(orgs)),
+      ),
+    ).rejects.toThrow(/Re-entrant org database lock/)
   })
 })

@@ -7,35 +7,36 @@
  *
  * Skipped, loudly, on a machine with no database.
  */
-import postgres from 'postgres'
+import { and, eq, isNotNull } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { closeDb } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
-import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
+import { forOrg, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { auditEntries, volunteers } from '../../db/schema'
+import { API_BASE, ApiError, newIdempotencyKey } from '../../shared/api-client'
 import type { DomainScope } from '../../shared/domain-scopes'
 import { refusalText } from '../../shared/refusals'
-import { ApiError } from '../../shared/api-client'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const JOB_FARM = '00000000-0000-0000-0000-000000000135'
 const OTHER_FARM = '00000000-0000-0000-0000-000000000136'
 
 const EVERY_DAY = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 
-describe.skipIf(!reachable)('Shift Types an Organisation names, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('Shift Types an Organisation names, through the API', () => {
+  let dataDir: TestDataDir
+
+  function orgId(): OrgId {
+    return JOB_FARM as OrgId
+  }
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -74,57 +75,39 @@ describe.skipIf(!reachable)('Shift Types an Organisation names, through the API'
   }
 
   beforeAll(async () => {
+    dataDir = createTestDataDir()
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     servingRescue(JOB_FARM)
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${JOB_FARM}, 'Job Farm', 'America/New_York')
-    `
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${OTHER_FARM}, 'Somebody Else', 'America/Chicago')
-    `
-    await seedRescueShiftTypes(owner, OTHER_FARM)
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Job Farm',
+      timeZone: 'America/New_York',
+    })
+    await dataDir.provisionOrg(OTHER_FARM as OrgId, {
+      name: 'Somebody Else',
+      timeZone: 'America/Chicago',
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
-    await wipe({ keepOrgs: true })
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
     vi.restoreAllMocks()
   })
 
-  async function wipe({ keepOrgs = false }: { keepOrgs?: boolean } = {}): Promise<void> {
-    await owner`delete from audit_entries where org_id = ${JOB_FARM}`
-    await owner`delete from shift_roster where org_id = ${JOB_FARM}`
-    await owner`delete from shifts where org_id = ${JOB_FARM}`
-    await owner`delete from shift_pattern_roster where org_id = ${JOB_FARM}`
-    await owner`delete from shift_patterns where org_id = ${JOB_FARM}`
-    await owner`delete from feed_schedule_lines where org_id = ${JOB_FARM}`
-    await owner`delete from feed_schedule_versions where org_id = ${JOB_FARM}`
-    await owner`delete from horses where org_id = ${JOB_FARM}`
-    await owner`delete from products where org_id = ${JOB_FARM}`
-    await owner`delete from idempotency_keys where org_id = ${JOB_FARM}`
-    await owner`delete from shift_types where org_id = ${JOB_FARM}`
-    await owner`delete from volunteers where org_id = ${JOB_FARM}`
-    if (!keepOrgs) {
-      await owner`delete from shift_types where org_id = ${OTHER_FARM}`
-      await owner`delete from orgs where id in (${JOB_FARM}, ${OTHER_FARM})`
-    }
-  }
-
   async function officer(scopes: readonly DomainScope[] = ['roster', 'horse_care']): Promise<Api> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email)
-      values (gen_random_uuid(), ${JOB_FARM}, 'Mike', ${`mike-${newIdempotencyKey()}@farm.test`})
-      returning id
-    `
-    return apiAs(String(row?.id), scopes)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(volunteers).values({
+        id,
+        name: 'Mike',
+        email: `mike-${newIdempotencyKey()}@farm.test`,
+      }),
+    )
+    return apiAs(id, scopes)
   }
 
   async function job(api: Api): Promise<string> {
@@ -185,10 +168,17 @@ describe.skipIf(!reachable)('Shift Types an Organisation names, through the API'
     expect(opened.body.shiftTypes).toEqual([
       { id, name: 'Morning job', position: 1, retired: false },
     ])
-    const [entry] = await owner`
-      select entity, field, before, after from audit_entries
-      where org_id = ${JOB_FARM} and field = 'name' and before is not null
-    `
+    const [entry] = await forOrg(orgId()).run((db) =>
+      db
+        .select({
+          entity: auditEntries.entity,
+          field: auditEntries.field,
+          before: auditEntries.before,
+          after: auditEntries.after,
+        })
+        .from(auditEntries)
+        .where(and(eq(auditEntries.field, 'name'), isNotNull(auditEntries.before))),
+    )
     expect(entry).toEqual({
       entity: 'shift_type',
       field: 'name',

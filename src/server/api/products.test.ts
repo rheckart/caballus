@@ -7,30 +7,32 @@
  * Skipped, loudly, on a machine with no database: `docker compose up -d`,
  * then `psql -f scripts/provision-database.sql` and `npm run db:migrate`.
  */
-import postgres from 'postgres'
+import { and, eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { closeDb } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, OrgDatabaseNotProvisionedError, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { auditEntries, products, volunteers } from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import type { DomainScope } from '../../shared/domain-scopes'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const FIELD_BARN = '00000000-0000-0000-0000-0000000000e7'
 
-describe.skipIf(!reachable)('Products, Suppliers and Feed Schedules, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('Products, Suppliers and Feed Schedules, through the API', () => {
+  let dataDir: TestDataDir
+
+  function orgId(): OrgId {
+    return FIELD_BARN as OrgId
+  }
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -72,49 +74,28 @@ describe.skipIf(!reachable)('Products, Suppliers and Feed Schedules, through the
   }
 
   beforeAll(async () => {
+    dataDir = createTestDataDir()
     servingRescue(FIELD_BARN)
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FIELD_BARN}, 'Field Barn Horse Rescue', 'America/New_York')
-    `
-    await seedRescueShiftTypes(owner, FIELD_BARN)
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Field Barn Horse Rescue',
+      timeZone: 'America/New_York',
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
     vi.restoreAllMocks()
-    await wipe({ keepOrg: true })
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
 
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_lines where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from horse_measurements where org_id = ${FIELD_BARN}`
-    await owner`delete from products where org_id = ${FIELD_BARN}`
-    await owner`delete from suppliers where org_id = ${FIELD_BARN}`
-    await owner`delete from horses where org_id = ${FIELD_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
-      await owner`delete from orgs where id = ${FIELD_BARN}`
-    }
-  }
-
   async function seedVolunteer(name: string, email: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${name}, ${email})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) => db.insert(volunteers).values({ id, name, email }))
+    return id
   }
 
   async function horseCareHolder() {
@@ -183,10 +164,16 @@ describe.skipIf(!reachable)('Products, Suppliers and Feed Schedules, through the
       expect(created.status).toBe(201)
       const productId = created.body.productId as string
 
-      const audited = await owner`
-        select entity, entity_id, after from audit_entries
-        where entity = 'product' and entity_id = ${productId}
-      `
+      const audited = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            entity: auditEntries.entity,
+            entityId: auditEntries.entityId,
+            after: auditEntries.after,
+          })
+          .from(auditEntries)
+          .where(and(eq(auditEntries.entity, 'product'), eq(auditEntries.entityId, productId))),
+      )
       expect(audited).toHaveLength(1)
       expect(audited[0]?.after).toBe('Senior')
 
@@ -236,13 +223,31 @@ describe.skipIf(!reachable)('Products, Suppliers and Feed Schedules, through the
       })
       expect(retired.status).toBe(204)
 
-      const [row] = await owner`select retired_on::text from products where id = ${productId}`
-      expect(row?.retired_on).toBe('2026-03-01')
+      const [row] = await forOrg(orgId()).run((db) =>
+        db
+          .select({ retiredOn: products.retiredOn })
+          .from(products)
+          .where(eq(products.id, productId)),
+      )
+      expect(row?.retiredOn).toBe('2026-03-01')
 
-      const audited = await owner`
-        select field, before, after, reason from audit_entries
-        where entity = 'product' and entity_id = ${productId} and field = 'retired_on'
-      `
+      const audited = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            field: auditEntries.field,
+            before: auditEntries.before,
+            after: auditEntries.after,
+            reason: auditEntries.reason,
+          })
+          .from(auditEntries)
+          .where(
+            and(
+              eq(auditEntries.entity, 'product'),
+              eq(auditEntries.entityId, productId),
+              eq(auditEntries.field, 'retired_on'),
+            ),
+          ),
+      )
       expect(audited).toHaveLength(1)
       expect(audited[0]?.after).toBe('2026-03-01')
       expect(audited[0]?.reason).toBe('The mill stopped making it')
@@ -256,8 +261,13 @@ describe.skipIf(!reachable)('Products, Suppliers and Feed Schedules, through the
       const corrected = await post(holder, '/products/retirement', { productId, retiredOn: null })
       expect(corrected.status).toBe(204)
 
-      const [row] = await owner`select retired_on from products where id = ${productId}`
-      expect(row?.retired_on).toBeNull()
+      const [row] = await forOrg(orgId()).run((db) =>
+        db
+          .select({ retiredOn: products.retiredOn })
+          .from(products)
+          .where(eq(products.id, productId)),
+      )
+      expect(row?.retiredOn).toBeNull()
     })
 
     it('refuses while a horse still here has it on a current Feed Schedule, and says how many', async () => {
@@ -419,9 +429,9 @@ describe.skipIf(!reachable)('Products, Suppliers and Feed Schedules, through the
       ])
 
       // No audit entry for a versioned-tier change — the version is the record.
-      const audited = await owner`
-        select * from audit_entries where entity = 'feed_schedule_version'
-      `
+      const audited = await forOrg(orgId()).run((db) =>
+        db.select().from(auditEntries).where(eq(auditEntries.entity, 'feed_schedule_version')),
+      )
       expect(audited).toHaveLength(0)
     })
 
@@ -649,7 +659,7 @@ describe.skipIf(!reachable)('Products, Suppliers and Feed Schedules, through the
     it('refuses a signed-out request, because a measurement must be attributed', async () => {
       const holder = await horseCareHolder()
       const horseId = await seedHorse(holder, 'Marnie')
-      const anonymous = buildApi({ idempotency: postgresIdempotency() })
+      const anonymous = buildApi({ idempotency: sqliteIdempotency() })
 
       const recorded = await post(anonymous, '/measurements', {
         horseId,
@@ -662,58 +672,38 @@ describe.skipIf(!reachable)('Products, Suppliers and Feed Schedules, through the
   })
 
   describe('the tenancy guarantee', () => {
-    it('has row-level security and a policy on every table this ticket added', async () => {
-      const added = [
-        'suppliers',
-        'products',
-        'feed_schedule_versions',
-        'feed_schedule_lines',
-        'horse_measurements',
-      ]
-
-      const rows = await owner`
-        select c.relname as table, c.relrowsecurity as enabled, count(p.polname) as policies
-        from pg_class c
-        left join pg_policy p on p.polrelid = c.oid
-        where c.relname in ${owner(added)}
-        group by c.relname, c.relrowsecurity
-      `
-
-      expect(rows.map((row) => String(row.table)).sort()).toEqual([...added].sort())
-      expect(
-        Object.fromEntries(
-          rows.map((row) => [
-            String(row.table),
-            { enabled: row.enabled, policies: Number(row.policies) },
-          ]),
-        ),
-      ).toEqual(Object.fromEntries(added.map((table) => [table, { enabled: true, policies: 1 }])))
+    it('fails closed when another organisation database is not provisioned', async () => {
+      const unprovisioned = '00000000-0000-0000-0000-0000000000e9' as OrgId
+      await expect(
+        forOrg(unprovisioned).run((db) => db.select().from(products)),
+      ).rejects.toBeInstanceOf(OrgDatabaseNotProvisionedError)
     })
 
     it('sees no Product of another organisation', async () => {
-      const elsewhere = '00000000-0000-0000-0000-0000000000e8'
-      await owner`delete from products where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
-      await owner`
-        insert into orgs (id, name, time_zone)
-        values (${elsewhere}, 'Somebody Else', 'America/Chicago')
-      `
-      await seedRescueShiftTypes(owner, elsewhere)
-      await owner`
-        insert into products (id, org_id, name, kind, prescription)
-        values (gen_random_uuid(), ${elsewhere}, 'Not Ours', 'feed', false)
-      `
+      const elsewhere = '00000000-0000-0000-0000-0000000000e8' as OrgId
+      await dataDir.provisionOrg(elsewhere, {
+        name: 'Somebody Else',
+        timeZone: 'America/Chicago',
+        seedShiftTypes: true,
+      })
+      try {
+        await forOrg(elsewhere).run((db) =>
+          db.insert(products).values({
+            id: uuidv7(),
+            name: 'Not Ours',
+            kind: 'feed',
+            prescription: false,
+          }),
+        )
 
-      const listed = await get(await horseCareHolder(), '/products')
-      const names = (listed.body.products as Record<string, unknown>[]).map(
-        (product) => product.name,
-      )
-      expect(names).not.toContain('Not Ours')
-
-      await owner`delete from products where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
+        const listed = await get(await horseCareHolder(), '/products')
+        const names = (listed.body.products as Record<string, unknown>[]).map(
+          (product) => product.name,
+        )
+        expect(names).not.toContain('Not Ours')
+      } finally {
+        await dataDir.wipeOrg(elsewhere)
+      }
     })
   })
 })

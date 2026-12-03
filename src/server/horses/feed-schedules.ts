@@ -45,7 +45,7 @@ export interface NewFeedSchedule {
  */
 export async function publishFeedSchedule(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   about: NewFeedSchedule,
 ): Promise<Recorded<{ id: string }>> {
@@ -80,7 +80,6 @@ export async function publishFeedSchedule(
   const id = uuidv7()
   await db.insert(feedScheduleVersions).values({
     id,
-    orgId,
     horseId: about.horseId,
     shiftType: about.shiftType,
     validFrom: about.validFrom,
@@ -91,7 +90,6 @@ export async function publishFeedSchedule(
     await db.insert(feedScheduleLines).values(
       about.lines.map((line) => ({
         id: uuidv7(),
-        orgId,
         versionId: id,
         productId: line.productId,
         amount: line.amount.trim(),

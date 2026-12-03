@@ -15,32 +15,44 @@
  * Skipped, loudly, on a machine with no database: `docker compose up -d`,
  * then `psql -f scripts/provision-database.sql` and `npm run db:migrate`.
  */
-import postgres from 'postgres'
+import { and, asc, eq, isNotNull } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { closeDb, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, OrgDatabaseNotProvisionedError, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import {
+  auditEntries,
+  feedScheduleLines,
+  feedScheduleVersions,
+  horses,
+  medicationAuthority,
+  orgs,
+  products,
+  releaseSignatures,
+  releaseVersions,
+  shiftPatterns,
+  shifts,
+  volunteerRoles,
+  volunteers,
+} from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { contract, shiftList, shiftPatternList } from '../../shared/api-contract'
 import type { DomainScope } from '../../shared/domain-scopes'
 import { HORIZON_DAYS } from '../../shared/shifts'
-import type { DayString } from '../../shared/time'
+import { now, type DayString } from '../../shared/time'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { forgetSendsForTest, setEmailTransport, type OutgoingEmail } from '../email'
 import { anonymousContext } from '../request-context'
-import { addDays, today, weekdayOf } from '../time'
+import { addDays, timestampOf, today, weekdayOf } from '../time'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const FIELD_BARN = '00000000-0000-0000-0000-0000000000ec'
 const TIME_ZONE = 'America/New_York'
 
-describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('Shift Patterns and Shifts, through the API', () => {
+  let dataDir: TestDataDir
 
   function orgId(): OrgId {
     return servingRescue(FIELD_BARN)
@@ -48,7 +60,7 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -90,52 +102,23 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
   }
 
   beforeAll(async () => {
-    orgId()
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
-    `
-    await seedRescueShiftTypes(owner, FIELD_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Field Barn Horse Rescue',
+      timeZone: TIME_ZONE,
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
-    await wipe({ keepOrg: true })
-    await owner`
-      update orgs set uses_medication_authority = true, uses_leads = true
-      where id = ${FIELD_BARN}
-    `
+    recorderId = null
+    versionId = null
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
-
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from outbox_email where org_id = ${FIELD_BARN}`
-    await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_roster where org_id = ${FIELD_BARN}`
-    await owner`delete from shifts where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_lines where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from products where org_id = ${FIELD_BARN}`
-    await owner`delete from horses where org_id = ${FIELD_BARN}`
-    await owner`delete from medication_authority where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteer_roles where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_pattern_roster where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_patterns where org_id = ${FIELD_BARN}`
-    await owner`delete from release_signatures where org_id = ${FIELD_BARN}`
-    await owner`delete from release_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteer_consents where org_id = ${FIELD_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
-      await owner`delete from orgs where id = ${FIELD_BARN}`
-    }
-  }
 
   function day(): DayString {
     return today(TIME_ZONE)
@@ -153,33 +136,40 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
    * and this is the shortest honest way through them.
    */
   async function rosterableVolunteer(name: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email, date_of_birth, oriented_on)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${name},
-              ${`${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`},
-              '1980-05-04', ${day()})
-      returning id
-    `
-    const volunteerId = String(row?.id)
-    const versionId = await releaseVersion()
-    await owner`
-      insert into release_signatures
-        (id, org_id, volunteer_id, release_version_id, signed_on, by_parent, recorded_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${volunteerId}, ${versionId}, ${day()}, false,
-              ${await recorder()})
-    `
+    const volunteerId = uuidv7()
+    const version = await releaseVersion()
+    const rec = await recorder()
+    await forOrg(orgId()).run(async (db) => {
+      await db.insert(volunteers).values({
+        id: volunteerId,
+        name,
+        email: `${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`,
+        dateOfBirth: '1980-05-04',
+        orientedOn: day(),
+      })
+      await db.insert(releaseSignatures).values({
+        id: uuidv7(),
+        volunteerId,
+        releaseVersionId: version,
+        signedOn: day(),
+        byParent: false,
+        recordedBy: rec,
+      })
+    })
     return volunteerId
   }
 
   /** Somebody the barn knows and has not oriented — the gate's own case. */
   async function candidate(name: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${name},
-              ${`${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(volunteers).values({
+        id,
+        name,
+        email: `${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`,
+      }),
+    )
+    return id
   }
 
   let recorderId: string | null = null
@@ -189,38 +179,48 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
    * says so by being not-null — so the fixture needs somebody at the desk.
    */
   async function recorder(): Promise<string> {
-    if (recorderId !== null) {
-      const rows = await owner`
-        select id from volunteers where id = ${recorderId} and org_id = ${FIELD_BARN}
-      `
-      if (rows.length > 0) return recorderId
-    }
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email, oriented_on)
-      values (gen_random_uuid(), ${FIELD_BARN}, 'The desk',
-              ${`desk-${newIdempotencyKey()}@barn.test`}, ${day()})
-      returning id
-    `
-    recorderId = String(row?.id)
-    return recorderId
+    return forOrg(orgId()).run(async (db) => {
+      if (recorderId !== null) {
+        const rows = await db
+          .select({ id: volunteers.id })
+          .from(volunteers)
+          .where(eq(volunteers.id, recorderId))
+        if (rows.length > 0) return recorderId
+      }
+      const id = uuidv7()
+      await db.insert(volunteers).values({
+        id,
+        name: 'The desk',
+        email: `desk-${newIdempotencyKey()}@barn.test`,
+        orientedOn: day(),
+      })
+      recorderId = id
+      return id
+    })
   }
 
   let versionId: string | null = null
 
   async function releaseVersion(): Promise<string> {
-    if (versionId !== null) {
-      const rows = await owner`
-        select id from release_versions where id = ${versionId} and org_id = ${FIELD_BARN}
-      `
-      if (rows.length > 0) return versionId
-    }
-    const [row] = await owner`
-      insert into release_versions (id, org_id, label, valid_from, obsoletes_prior, published_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, 'The 2026 text', '2020-01-01', false, null)
-      returning id
-    `
-    versionId = String(row?.id)
-    return versionId
+    return forOrg(orgId()).run(async (db) => {
+      if (versionId !== null) {
+        const rows = await db
+          .select({ id: releaseVersions.id })
+          .from(releaseVersions)
+          .where(eq(releaseVersions.id, versionId))
+        if (rows.length > 0) return versionId
+      }
+      const id = uuidv7()
+      await db.insert(releaseVersions).values({
+        id,
+        label: 'The 2026 text',
+        validFrom: '2020-01-01',
+        obsoletesPrior: false,
+        publishedBy: null,
+      })
+      versionId = id
+      return id
+    })
   }
 
   /** The Coordinator: every write below but Cover and Drop is behind `roster`. */
@@ -250,10 +250,7 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
    * and is `roster.test.ts`'s subject, not this file's.
    */
   async function qualify(volunteerId: string): Promise<void> {
-    await owner`
-      insert into medication_authority (org_id, volunteer_id)
-      values (${FIELD_BARN}, ${volunteerId})
-    `
+    await forOrg(orgId()).run((db) => db.insert(medicationAuthority).values({ volunteerId }))
   }
 
   /**
@@ -262,26 +259,26 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
    * One horse is enough: the question is about the Shift Type's whole feeding.
    */
   async function feedingWithMedication(): Promise<void> {
-    const [horse] = await owner`
-      insert into horses (id, org_id, name)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${`Alfie ${newIdempotencyKey()}`})
-      returning id
-    `
-    const [product] = await owner`
-      insert into products (id, org_id, name, kind)
-      values (gen_random_uuid(), ${FIELD_BARN}, 'Bute', 'medication')
-      returning id
-    `
-    const [version] = await owner`
-      insert into feed_schedule_versions (id, org_id, horse_id, shift_type, valid_from)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${String(horse?.id)}, 'feed_am', '2020-01-01')
-      returning id
-    `
-    await owner`
-      insert into feed_schedule_lines (id, org_id, version_id, product_id, amount, route)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${String(version?.id)}, ${String(product?.id)},
-              '1 g', 'oral_syringe')
-    `
+    const horseId = uuidv7()
+    const productId = uuidv7()
+    const version = uuidv7()
+    await forOrg(orgId()).run(async (db) => {
+      await db.insert(horses).values({ id: horseId, name: `Alfie ${newIdempotencyKey()}` })
+      await db.insert(products).values({ id: productId, name: 'Bute', kind: 'medication' })
+      await db.insert(feedScheduleVersions).values({
+        id: version,
+        horseId,
+        shiftType: 'feed_am',
+        validFrom: '2020-01-01',
+      })
+      await db.insert(feedScheduleLines).values({
+        id: uuidv7(),
+        versionId: version,
+        productId,
+        amount: '1 g',
+        route: 'oral_syringe',
+      })
+    })
   }
 
   async function schedule(api: ReturnType<typeof apiAs>) {
@@ -507,10 +504,12 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
         targetHeadcount: 3,
       })
 
-      const entries = await owner`
-        select entity from audit_entries
-        where org_id = ${FIELD_BARN} and entity = 'shift_pattern'
-      `
+      const entries = await forOrg(orgId()).run((db) =>
+        db
+          .select({ entity: auditEntries.entity })
+          .from(auditEntries)
+          .where(eq(auditEntries.entity, 'shift_pattern')),
+      )
       // The created records are the log (#59). Three Patterns, three entries,
       // and nothing that would become a fifth hand-rolled table (ADR 0019).
       expect(entries.length).toBe(3)
@@ -537,10 +536,15 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
       // this by accident, and two Monday mornings is a Board showing the barn a
       // morning it does not have.
       await expect(
-        owner`
-          insert into shift_patterns (id, org_id, weekday, shift_type, start_time, target_headcount)
-          values (gen_random_uuid(), ${FIELD_BARN}, 'monday', 'feed_am', '06:30', 3)
-        `,
+        forOrg(orgId()).run((db) =>
+          db.insert(shiftPatterns).values({
+            id: uuidv7(),
+            weekday: 'monday',
+            shiftType: 'feed_am',
+            startTime: '06:30',
+            targetHeadcount: 3,
+          }),
+        ),
       ).rejects.toThrow()
     })
   })
@@ -612,10 +616,12 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
       })
 
       // Her release is revoked after the assignment and before generation.
-      await owner`
-        update release_signatures set revoked_at = now()
-        where org_id = ${FIELD_BARN} and volunteer_id = ${beth}
-      `
+      await forOrg(orgId()).run((db) =>
+        db
+          .update(releaseSignatures)
+          .set({ revokedAt: timestampOf(now()) })
+          .where(eq(releaseSignatures.volunteerId, beth)),
+      )
 
       await post(desk.api, '/shifts/generation')
       const listed = await schedule(desk.api)
@@ -799,7 +805,7 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
       // stopped* is still answerable.
       expect((await schedule(desk.api)).shifts).toHaveLength(2)
 
-      await owner`delete from shifts where org_id = ${FIELD_BARN}`
+      await forOrg(orgId()).run((db) => db.delete(shifts))
       const again = await post(desk.api, '/shifts/generation')
       expect(again.body.created).toBe(0)
 
@@ -823,10 +829,12 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
         applyToScheduled: false,
       })
 
-      const entries = await owner`
-        select field from audit_entries
-        where org_id = ${FIELD_BARN} and entity = 'shift_pattern' and field is not null
-      `
+      const entries = await forOrg(orgId()).run((db) =>
+        db
+          .select({ field: auditEntries.field })
+          .from(auditEntries)
+          .where(and(eq(auditEntries.entity, 'shift_pattern'), isNotNull(auditEntries.field))),
+      )
       expect(entries.map((row) => String(row.field))).toEqual(['target_headcount'])
     })
 
@@ -869,10 +877,12 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
       const shiftId = created.body.shiftId as string
       // Moved into the past behind the app's back, which is the only way to get
       // one there while nothing closes a Shift.
-      await owner`
-        update shifts set day = ${addDays(day(), -2, TIME_ZONE)}
-        where id = ${shiftId} and org_id = ${FIELD_BARN}
-      `
+      await forOrg(orgId()).run((db) =>
+        db
+          .update(shifts)
+          .set({ day: addDays(day(), -2, TIME_ZONE) })
+          .where(eq(shifts.id, shiftId)),
+      )
 
       const hers = apiAs(await rosterableVolunteer('Valerie Okonjo'), [])
       const refused = await post(hers, '/shifts/cover', { shiftId })
@@ -972,10 +982,12 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
       // give it. The release gap is flagged on the row and refuses nothing.
       const { desk, shiftId } = await aShift()
       const valerie = await rosterableVolunteer('Valerie Okonjo')
-      await owner`
-        update release_signatures set revoked_at = now()
-        where org_id = ${FIELD_BARN} and volunteer_id = ${valerie}
-      `
+      await forOrg(orgId()).run((db) =>
+        db
+          .update(releaseSignatures)
+          .set({ revokedAt: timestampOf(now()) })
+          .where(eq(releaseSignatures.volunteerId, valerie)),
+      )
 
       const covered = await post(apiAs(valerie, []), '/shifts/cover', { shiftId })
       expect(covered.status).toBe(201)
@@ -1128,7 +1140,9 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
       const { desk, shiftId } = await aShift({ targetHeadcount: 1 })
       await onIt(desk, shiftId, 'Beth Ann', 'lead')
       await feedingWithMedication()
-      await owner`update orgs set uses_medication_authority = false where id = ${FIELD_BARN}`
+      await forOrg(orgId()).run((db) =>
+        db.update(orgs).set({ usesMedicationAuthority: false }).where(eq(orgs.id, FIELD_BARN)),
+      )
 
       expect((await staffingOf(desk, shiftId))?.staffing.gaps).toEqual([])
     })
@@ -1444,10 +1458,12 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
 
     it('refuses a closed Shift, in words', async () => {
       const { desk, shiftId } = await twoThursdays()
-      await owner`
-        update shifts set closed_at = now(), closed_by = ${desk.volunteerId}
-        where id = ${shiftId}
-      `
+      await forOrg(orgId()).run((db) =>
+        db
+          .update(shifts)
+          .set({ closedAt: timestampOf(now()), closedBy: desk.volunteerId })
+          .where(eq(shifts.id, shiftId)),
+      )
 
       const refused = await post(desk.api, '/shifts/edit', { shiftId, startTime: '07:00' })
       expect(refused.status).toBe(409)
@@ -1466,12 +1482,21 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
         reason: 'The farrier is coming',
       })
 
-      const entries = await owner`
-        select actor_volunteer_id, entity, entity_id, field, before, after, reason
-        from audit_entries
-        where org_id = ${FIELD_BARN} and entity = 'shift'
-        order by field
-      `
+      const entries = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            actor_volunteer_id: auditEntries.actorVolunteerId,
+            entity: auditEntries.entity,
+            entity_id: auditEntries.entityId,
+            field: auditEntries.field,
+            before: auditEntries.before,
+            after: auditEntries.after,
+            reason: auditEntries.reason,
+          })
+          .from(auditEntries)
+          .where(eq(auditEntries.entity, 'shift'))
+          .orderBy(asc(auditEntries.field)),
+      )
       expect(entries.map((entry) => ({ ...entry }))).toEqual([
         {
           actor_volunteer_id: desk.volunteerId,
@@ -1522,10 +1547,9 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
      */
     async function rosterHolder(name: string): Promise<string> {
       const volunteerId = await rosterableVolunteer(name)
-      await owner`
-        insert into volunteer_roles (org_id, volunteer_id, role)
-        values (${FIELD_BARN}, ${volunteerId}, 'volunteer_coordinator')
-      `
+      await forOrg(orgId()).run((db) =>
+        db.insert(volunteerRoles).values({ volunteerId, role: 'volunteer_coordinator' }),
+      )
       return volunteerId
     }
 
@@ -1629,26 +1653,11 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
   })
 
   describe('the tenancy guarantee', () => {
-    it('has row-level security and a policy on every table this ticket added', async () => {
-      const added = ['shift_patterns', 'shift_pattern_roster', 'shifts', 'shift_roster']
-
-      const rows = await owner`
-        select c.relname as table, c.relrowsecurity as enabled, count(p.polname) as policies
-        from pg_class c
-        left join pg_policy p on p.polrelid = c.oid
-        where c.relname in ${owner(added)}
-        group by c.relname, c.relrowsecurity
-      `
-
-      expect(rows.map((row) => String(row.table)).sort()).toEqual([...added].sort())
-      expect(
-        Object.fromEntries(
-          rows.map((row) => [
-            String(row.table),
-            { enabled: row.enabled, policies: Number(row.policies) },
-          ]),
-        ),
-      ).toEqual(Object.fromEntries(added.map((table) => [table, { enabled: true, policies: 1 }])))
+    it('fails closed when another organisation database is not provisioned', async () => {
+      const unprovisioned = '00000000-0000-0000-0000-0000000000ed' as OrgId
+      await expect(
+        forOrg(unprovisioned).run((db) => db.select().from(shifts)),
+      ).rejects.toBeInstanceOf(OrgDatabaseNotProvisionedError)
     })
 
     it('refuses a second occurrence of one Pattern on one day, in the table itself', async () => {
@@ -1658,16 +1667,21 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
       const patternId = await patternOn(desk.api, inHorizon(1).weekday)
       await post(desk.api, '/shifts/generation')
 
-      const [existing] = await owner`
-        select day from shifts where org_id = ${FIELD_BARN} and pattern_id = ${patternId} limit 1
-      `
+      const [existing] = await forOrg(orgId()).run((db) =>
+        db.select({ day: shifts.day }).from(shifts).where(eq(shifts.patternId, patternId)).limit(1),
+      )
       await expect(
-        owner`
-          insert into shifts
-            (id, org_id, pattern_id, day, shift_type, start_time, target_headcount, staffing_mode)
-          values (gen_random_uuid(), ${FIELD_BARN}, ${patternId}, ${String(existing?.day)},
-                  'feed_am', '06:30', 3, 'standing_roster')
-        `,
+        forOrg(orgId()).run((db) =>
+          db.insert(shifts).values({
+            id: uuidv7(),
+            patternId,
+            day: String(existing?.day),
+            shiftType: 'feed_am',
+            startTime: '06:30',
+            targetHeadcount: 3,
+            staffingMode: 'standing_roster',
+          }),
+        ),
       ).rejects.toThrow()
     })
   })

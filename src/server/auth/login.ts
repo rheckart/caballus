@@ -93,7 +93,7 @@ export const submitSignInCode = createServerFn({ method: 'POST' })
 export const signOutHere = createServerFn({ method: 'POST' })
   .middleware([carryingTheRequest])
   .handler(async ({ context }) => {
-    const headers = new Headers(await signOut(context.request))
+    const headers = new Headers(await signOut(currentOrgId(context.request), context.request))
     headers.set('content-type', 'application/json')
     return new Response(JSON.stringify({ signedOut: true }), { status: 200, headers })
   })

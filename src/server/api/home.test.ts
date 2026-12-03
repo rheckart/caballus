@@ -20,32 +20,30 @@
  *
  * Skipped, loudly, on a machine with no database — see `shifts.test.ts`.
  */
-import postgres from 'postgres'
+import { eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { closeDb, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { horses, releaseSignatures, releaseVersions, volunteers } from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { homePage } from '../../shared/api-contract'
 import type { DomainScope } from '../../shared/domain-scopes'
 import { PROMINENT_DAYS } from '../../shared/staffing'
 import type { DayString } from '../../shared/time'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { setEmailTransport } from '../email'
 import { anonymousContext } from '../request-context'
 import { addDays, today } from '../time'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const FIELD_BARN = '00000000-0000-0000-0000-0000000000b0'
 const TIME_ZONE = 'America/New_York'
 
-describe.skipIf(!reachable)('The home screen, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('The home screen, through the API', () => {
+  let dataDir: TestDataDir
 
   function orgId(): OrgId {
     return servingRescue(FIELD_BARN)
@@ -53,7 +51,7 @@ describe.skipIf(!reachable)('The home screen, through the API', () => {
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -63,7 +61,7 @@ describe.skipIf(!reachable)('The home screen, through the API', () => {
 
   /** Nobody: a request carrying no session, which is what a signed-out phone is. */
   function apiAsNobody() {
-    return buildApi({ idempotency: postgresIdempotency(), context: anonymousContext })
+    return buildApi({ idempotency: sqliteIdempotency(), context: anonymousContext })
   }
 
   function url(path: string): string {
@@ -100,53 +98,23 @@ describe.skipIf(!reachable)('The home screen, through the API', () => {
   }
 
   beforeAll(async () => {
-    orgId()
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
-    `
-    await seedRescueShiftTypes(owner, FIELD_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Field Barn Horse Rescue',
+      timeZone: TIME_ZONE,
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
-    // Escalating mails the Scope's holders, and the transport is process-wide:
-    // left set, one test's collector would still be the sender in the next.
     setEmailTransport(null)
-    await wipe({ keepOrg: true })
+    versionId = null
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
-
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from shift_notes where org_id = ${FIELD_BARN}`
-    await owner`delete from escalation_comments where org_id = ${FIELD_BARN}`
-    await owner`delete from escalations where org_id = ${FIELD_BARN}`
-    await owner`delete from observations where org_id = ${FIELD_BARN}`
-    await owner`delete from attendance where org_id = ${FIELD_BARN}`
-    await owner`delete from announcements where org_id = ${FIELD_BARN}`
-    await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_roster where org_id = ${FIELD_BARN}`
-    await owner`delete from shifts where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_pattern_roster where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_patterns where org_id = ${FIELD_BARN}`
-    await owner`delete from horses where org_id = ${FIELD_BARN}`
-    await owner`delete from medication_authority where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteer_roles where org_id = ${FIELD_BARN}`
-    await owner`delete from release_signatures where org_id = ${FIELD_BARN}`
-    await owner`delete from release_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteer_consents where org_id = ${FIELD_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
-      await owner`delete from orgs where id = ${FIELD_BARN}`
-    }
-  }
 
   function day(): DayString {
     return today(TIME_ZONE)
@@ -160,48 +128,63 @@ describe.skipIf(!reachable)('The home screen, through the API', () => {
 
   async function releaseVersion(): Promise<string> {
     if (versionId !== null) {
-      const rows = await owner`
-        select id from release_versions where id = ${versionId} and org_id = ${FIELD_BARN}
-      `
+      const rows = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: releaseVersions.id })
+          .from(releaseVersions)
+          .where(eq(releaseVersions.id, versionId ?? '')),
+      )
       if (rows.length > 0) return versionId
     }
-    const [row] = await owner`
-      insert into release_versions (id, org_id, label, valid_from, obsoletes_prior, published_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, 'The 2026 text', '2020-01-01', false, null)
-      returning id
-    `
-    versionId = String(row?.id)
-    return versionId
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(releaseVersions).values({
+        id,
+        label: 'The 2026 text',
+        validFrom: '2020-01-01',
+        obsoletesPrior: false,
+        publishedBy: null,
+      }),
+    )
+    versionId = id
+    return id
   }
 
   function addressOf(name: string): string {
     return `${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`
   }
 
-  /** Fully rosterable: oriented, and holding a current signature (#34's gates). */
   async function volunteer(name: string): Promise<string> {
     const volunteerId = await candidate(name, { orientedOn: day() })
-    await owner`
-      insert into release_signatures
-        (id, org_id, volunteer_id, release_version_id, signed_on, by_parent, recorded_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${volunteerId}, ${await releaseVersion()},
-              ${day()}, false, ${volunteerId})
-    `
+    const releaseVersionId = await releaseVersion()
+    await forOrg(orgId()).run((db) =>
+      db.insert(releaseSignatures).values({
+        id: uuidv7(),
+        volunteerId,
+        releaseVersionId,
+        signedOn: day(),
+        byParent: false,
+        recordedBy: volunteerId,
+      }),
+    )
     return volunteerId
   }
 
-  /** Somebody the barn knows and has not oriented — the one gate a Cover stands at. */
   async function candidate(
     name: string,
     { orientedOn = null }: { orientedOn?: DayString | null } = {},
   ): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email, date_of_birth, oriented_on)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${name}, ${addressOf(name)}, '1980-05-04',
-              ${orientedOn})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(volunteers).values({
+        id,
+        name,
+        email: addressOf(name),
+        dateOfBirth: '1980-05-04',
+        orientedOn,
+      }),
+    )
+    return id
   }
 
   /** The desk: creating a Shift and placing somebody on one are both behind `roster`. */
@@ -361,14 +344,12 @@ describe.skipIf(!reachable)('The home screen, through the API', () => {
       })
       expect(signedIn.status).toBe(201)
 
-      const [horse] = await owner`
-        insert into horses (id, org_id, name) values (gen_random_uuid(), ${FIELD_BARN}, 'Storm')
-        returning id
-      `
+      const horseId = uuidv7()
+      await forOrg(orgId()).run((db) => db.insert(horses).values({ id: horseId, name: 'Storm' }))
       const written = await post(apiAs(joy, []), '/observations', {
         text: 'The paddock gate latch is loose.',
         subjectKind: 'horse',
-        subjectId: String(horse?.id),
+        subjectId: horseId,
       })
       expect(written.status).toBe(201)
 

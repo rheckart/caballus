@@ -32,7 +32,7 @@ import {
 } from '../../db/schema'
 import { now, type DayString } from '../../shared/time'
 import type { Actor } from '../request-context'
-import { holdsShiftAuthority } from '../shifts/authority'
+import { holdsShiftAuthorityIn } from '../shifts/authority'
 import { timestampOf } from '../time'
 import { recorded, refused, type Recorded } from './outcome'
 
@@ -60,7 +60,9 @@ export async function recordSuppliesReading(
 ): Promise<Recorded<{ id: string }>> {
   const holdsScope = actor.domainScopes.includes('supplies')
   const overTheShift =
-    !holdsScope && about.shiftId != null && (await holdsShiftAuthority(orgId, actor, about.shiftId))
+    !holdsScope &&
+    about.shiftId != null &&
+    (await holdsShiftAuthorityIn(db, orgId, actor, about.shiftId))
   if (!holdsScope && !overTheShift) return refused('not_authorized_to_record_reading')
 
   const [product] = await db
@@ -76,7 +78,6 @@ export async function recordSuppliesReading(
   const id = uuidv7()
   await db.insert(daysOfSupplyReadings).values({
     id,
-    orgId,
     productId: about.productId,
     daysRemaining: about.daysRemaining,
     countedOn: about.countedOn,
@@ -101,7 +102,7 @@ export interface NewReorder {
  */
 export async function openReorder(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   about: NewReorder,
 ): Promise<Recorded<{ id: string }>> {
@@ -127,7 +128,6 @@ export async function openReorder(
   const id = uuidv7()
   await db.insert(reorders).values({
     id,
-    orgId,
     productId: about.productId,
     escalationId: about.escalationId ?? null,
     openedBy: actorVolunteerId,
@@ -150,7 +150,7 @@ export interface NewReorderComment {
  */
 export async function addReorderComment(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   about: NewReorderComment,
 ): Promise<Recorded<{ id: string }>> {
@@ -167,7 +167,6 @@ export async function addReorderComment(
   const id = uuidv7()
   await db.insert(reorderComments).values({
     id,
-    orgId,
     reorderId: about.reorderId,
     text,
     authoredBy: actorVolunteerId,

@@ -51,7 +51,6 @@ export async function createPattern(
   const id = uuidv7()
   await db.insert(shiftPatterns).values({
     id,
-    orgId,
     weekday: about.weekday,
     shiftType: about.shiftType,
     startTime: about.startTime,
@@ -286,18 +285,13 @@ export async function assignToStandingRoster(
   await db
     .insert(shiftPatternRoster)
     .values({
-      orgId,
       patternId: about.patternId,
       volunteerId: about.volunteerId,
       position: about.position,
       assignedBy: actorVolunteerId,
     })
     .onConflictDoUpdate({
-      target: [
-        shiftPatternRoster.orgId,
-        shiftPatternRoster.patternId,
-        shiftPatternRoster.volunteerId,
-      ],
+      target: [shiftPatternRoster.patternId, shiftPatternRoster.volunteerId],
       set: { position: about.position, assignedBy: actorVolunteerId },
     })
 
@@ -335,7 +329,6 @@ export async function assignToStandingRoster(
     if (existing === undefined) {
       await db.insert(shiftRoster).values({
         id: uuidv7(),
-        orgId,
         shiftId: shift.id,
         volunteerId: about.volunteerId,
         position: about.position,

@@ -30,7 +30,7 @@ export interface NewShiftNote {
 
 export async function addShiftNote(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actor: { readonly volunteerId: string; readonly holdsHorseCare: boolean },
   about: NewShiftNote,
 ): Promise<Recorded<{ id: string }>> {
@@ -50,7 +50,6 @@ export async function addShiftNote(
   const id = uuidv7()
   await db.insert(shiftNotes).values({
     id,
-    orgId,
     shiftId: shift.id,
     day: shift.day,
     text,

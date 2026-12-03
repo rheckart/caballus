@@ -111,7 +111,7 @@ export interface NewTaskAssignment {
  */
 export async function publishTaskAssignment(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   about: NewTaskAssignment,
 ): Promise<Recorded<{ id: string }>> {
@@ -161,7 +161,6 @@ export async function publishTaskAssignment(
   const id = uuidv7()
   await db.insert(taskAssignments).values({
     id,
-    orgId,
     taskId: about.taskId,
     horseId: about.horseId,
     spaceId: about.spaceId,

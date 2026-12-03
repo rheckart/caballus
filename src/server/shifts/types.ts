@@ -87,10 +87,10 @@ export const RESCUE_SHAPE_TYPES = [
  * entry, for the reason a starting shape has none: there is nobody yet to
  * credit, and it is the Organisation's first state rather than a change.
  */
-export async function seedRescueShiftTypes(db: OrgScopedDatabase, orgId: OrgId): Promise<void> {
+export async function seedRescueShiftTypes(db: OrgScopedDatabase, _orgId: OrgId): Promise<void> {
   await db
     .insert(shiftTypes)
-    .values(RESCUE_SHAPE_TYPES.map((type) => ({ ...type, orgId })))
+    .values(RESCUE_SHAPE_TYPES.map((type) => ({ ...type })))
     .onConflictDoNothing()
 }
 
@@ -119,7 +119,6 @@ export async function createShiftType(
   const id = uuidv7()
   await db.insert(shiftTypes).values({
     id,
-    orgId,
     name,
     position: listed.length + 1,
     createdBy: actorVolunteerId,

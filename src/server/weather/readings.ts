@@ -123,7 +123,7 @@ export interface ReadingRequest {
  */
 export async function recordReading(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   about: ReadingRequest,
 ): Promise<Recorded<{ id: string; provider: WeatherProvider; stale: boolean }>> {
@@ -196,7 +196,6 @@ export async function recordReading(
   const id = uuidv7()
   await db.insert(weatherReadings).values({
     id,
-    orgId,
     day: about.day,
     provider,
     fellBackFrom,
@@ -210,7 +209,6 @@ export async function recordReading(
     await db.insert(weatherReadingHours).values(
       hours.map((hour) => ({
         id: uuidv7(),
-        orgId,
         readingId: id,
         at: timestampOf(hour.at),
         day: hour.day,
@@ -226,7 +224,6 @@ export async function recordReading(
     await db.insert(weatherConditionResolutions).values(
       resolved.map((resolution) => ({
         id: uuidv7(),
-        orgId,
         readingId: id,
         condition: resolution.condition,
         horseId: resolution.horseId,

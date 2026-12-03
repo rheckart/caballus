@@ -11,11 +11,12 @@
  * that does not exist, a horse that does not exist — so a form gets *that
  * Space is gone* rather than a 500.
  */
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { horseSpaceAssignments, horses, spaces } from '../../db/schema'
+import { sqliteNow } from '../../db/sqlite-time'
 import type { HorseBatchSkip } from '../../shared/batch'
 import type { HerdKind, SpaceKind } from '../../shared/spaces'
 import type { DayString } from '../../shared/time'
@@ -46,7 +47,7 @@ export async function createSpace(
 ): Promise<Recorded<{ id: string; kind: SpaceKind; name: string }>> {
   const id = uuidv7()
   const name = details.name.trim()
-  await db.insert(spaces).values({ id, orgId, kind: details.kind, name })
+  await db.insert(spaces).values({ id, kind: details.kind, name })
 
   await audit(db, orgId, actorVolunteerId, [
     { entity: 'space', entityId: id, after: name, reason: details.reason ?? null },
@@ -104,9 +105,7 @@ export async function createSpaces(
   }
 
   if (created.length > 0) {
-    await db
-      .insert(spaces)
-      .values(created.map((space) => ({ ...space, orgId, kind: details.kind })))
+    await db.insert(spaces).values(created.map((space) => ({ ...space, kind: details.kind })))
     await audit(
       db,
       orgId,
@@ -265,7 +264,6 @@ export async function createHorse(
   const name = details.name.trim()
   await db.insert(horses).values({
     id,
-    orgId,
     name,
     halterColour: normalised(details.halterColour),
     blanketSize: normalised(details.blanketSize),
@@ -430,19 +428,14 @@ export async function assignHorseSpace(
   await db
     .insert(horseSpaceAssignments)
     .values({
-      orgId,
       horseId: about.horseId,
       kind: about.kind,
       spaceId: space.id,
       assignedBy: actorVolunteerId,
     })
     .onConflictDoUpdate({
-      target: [
-        horseSpaceAssignments.orgId,
-        horseSpaceAssignments.horseId,
-        horseSpaceAssignments.kind,
-      ],
-      set: { spaceId: space.id, assignedBy: actorVolunteerId, assignedAt: sql`now()` },
+      target: [horseSpaceAssignments.horseId, horseSpaceAssignments.kind],
+      set: { spaceId: space.id, assignedBy: actorVolunteerId, assignedAt: sqliteNow },
     })
 
   await audit(db, orgId, actorVolunteerId, [

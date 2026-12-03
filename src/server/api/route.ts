@@ -38,7 +38,7 @@ import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
-import { postgresIdempotency, type Idempotency, type Outcome } from '../../db/idempotency'
+import { sqliteIdempotency, type Idempotency, type Outcome } from '../../db/idempotency'
 import {
   API_BASE,
   API_VERSION,
@@ -478,7 +478,7 @@ export function createApi<C extends Contract>(
 
 export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = {}): Api<C> {
   const contextOf = options.context ?? requestContext
-  const idempotency = options.idempotency ?? postgresIdempotency()
+  const idempotency = options.idempotency ?? sqliteIdempotency()
   const overTheShift = options.shiftAuthority ?? holdsShiftAuthority
   const settingsOf = options.settings ?? organisationSettings
   // Sound because of the overloads above: without a contract argument the only

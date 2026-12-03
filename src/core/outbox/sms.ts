@@ -41,7 +41,7 @@ export interface DrainedSmsBatch {
 
 export async function enqueueSmsBatch(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   items: readonly OutboxSmsItem[],
   options: {
     readonly cap?: number
@@ -55,15 +55,9 @@ export async function enqueueSmsBatch(
   const cap = options.cap ?? DAILY_CAP
   const cutoff = timestampOf(instant(now() - WINDOW_MILLIS))
   const [countRow] = await db
-    .select({ count: sql<number>`count(*)::int` })
+    .select({ count: sql<number>`count(*)` })
     .from(outboxSms)
-    .where(
-      and(
-        eq(outboxSms.orgId, orgId),
-        inArray(outboxSms.status, ['pending', 'sent']),
-        gte(outboxSms.createdAt, cutoff),
-      ),
-    )
+    .where(and(inArray(outboxSms.status, ['pending', 'sent']), gte(outboxSms.createdAt, cutoff)))
     .limit(1)
 
   const recentCount = countRow?.count ?? 0
@@ -76,7 +70,6 @@ export async function enqueueSmsBatch(
   const rows = [
     ...toQueue.map((item) => ({
       id: uuidv7(),
-      orgId,
       batchId,
       kind: item.kind,
       volunteerId: item.volunteerId,
@@ -88,7 +81,6 @@ export async function enqueueSmsBatch(
     })),
     ...capped.map((item) => ({
       id: uuidv7(),
-      orgId,
       batchId,
       kind: item.kind,
       volunteerId: item.volunteerId,

@@ -6,31 +6,32 @@
  *
  * Skipped, loudly, on a machine with no database.
  */
-import postgres from 'postgres'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { closeDb } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { auditEntries, products, volunteers } from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import type { DomainScope } from '../../shared/domain-scopes'
 import { RESCUE_SHAPE } from '../../shared/settings'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const CHORE_FARM = '00000000-0000-0000-0000-000000000127'
 
-describe.skipIf(!reachable)("An Organisation's Settings, through the API", () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe("An Organisation's Settings, through the API", () => {
+  let dataDir: TestDataDir
+
+  function orgId(): OrgId {
+    return CHORE_FARM as OrgId
+  }
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -67,51 +68,33 @@ describe.skipIf(!reachable)("An Organisation's Settings, through the API", () =>
   }
 
   beforeAll(async () => {
+    dataDir = createTestDataDir()
     servingRescue(CHORE_FARM)
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${CHORE_FARM}, 'Chore Farm', 'America/New_York')
-    `
-    await seedRescueShiftTypes(owner, CHORE_FARM)
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Chore Farm',
+      timeZone: 'America/New_York',
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
-    await wipe({ keepOrg: true })
-    await owner`
-      update orgs set orientation_required = true, release_required = true,
-        consent_required = true, uses_medication_authority = true, uses_leads = true,
-        uses_weather = true, uses_supplies = true, uses_board = true,
-        uses_attendance = true, uses_horse_records = true, uses_urgent_sms = true
-      where id = ${CHORE_FARM}
-    `
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
 
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from audit_entries where org_id = ${CHORE_FARM}`
-    await owner`delete from days_of_supply_readings where org_id = ${CHORE_FARM}`
-    await owner`delete from products where org_id = ${CHORE_FARM}`
-    await owner`delete from idempotency_keys where org_id = ${CHORE_FARM}`
-    await owner`delete from volunteers where org_id = ${CHORE_FARM}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${CHORE_FARM}`
-      await owner`delete from orgs where id = ${CHORE_FARM}`
-    }
-  }
-
   async function someone(scopes: readonly DomainScope[]) {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email)
-      values (gen_random_uuid(), ${CHORE_FARM}, 'Mike', ${`mike-${newIdempotencyKey()}@farm.test`})
-      returning id
-    `
-    return { id: String(row?.id), api: apiAs(String(row?.id), scopes) }
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(volunteers).values({
+        id,
+        name: 'Mike',
+        email: `mike-${newIdempotencyKey()}@farm.test`,
+      }),
+    )
+    return { id, api: apiAs(id, scopes) }
   }
 
   it('starts with every Setting on, which is how an existing Organisation behaves', async () => {
@@ -134,13 +117,21 @@ describe.skipIf(!reachable)("An Organisation's Settings, through the API", () =>
 
     expect(switched.status).toBe(200)
     expect((switched.body.settings as Record<string, boolean>).supplies).toBe(false)
-    const entries = await owner`
-      select actor_volunteer_id, entity, field, before, after, reason from audit_entries
-      where org_id = ${CHORE_FARM}
-    `
+    const entries = await forOrg(orgId()).run((db) =>
+      db
+        .select({
+          actorVolunteerId: auditEntries.actorVolunteerId,
+          entity: auditEntries.entity,
+          field: auditEntries.field,
+          before: auditEntries.before,
+          after: auditEntries.after,
+          reason: auditEntries.reason,
+        })
+        .from(auditEntries),
+    )
     expect(entries).toEqual([
       {
-        actor_volunteer_id: owner_.id,
+        actorVolunteerId: owner_.id,
         entity: 'organisation',
         field: 'supplies',
         before: 'on',
@@ -179,11 +170,15 @@ describe.skipIf(!reachable)("An Organisation's Settings, through the API", () =>
 
   it('refuses a write to a Feature switched off in words, and its reads still answer', async () => {
     const officer = await someone(['grants', 'supplies'])
-    const [product] = await owner`
-      insert into products (id, org_id, name, kind, prescription)
-      values (gen_random_uuid(), ${CHORE_FARM}, 'Timothy hay', 'feed', false)
-      returning id
-    `
+    const productId = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(products).values({
+        id: productId,
+        name: 'Timothy hay',
+        kind: 'feed',
+        prescription: false,
+      }),
+    )
     await post(officer.api, '/organisation/settings', {
       setting: 'supplies',
       on: false,
@@ -191,7 +186,7 @@ describe.skipIf(!reachable)("An Organisation's Settings, through the API", () =>
     })
 
     const refused = await post(officer.api, '/supplies/readings', {
-      productId: String(product?.id),
+      productId,
       daysRemaining: 10,
       countedOn: '2026-11-21',
     })
@@ -205,7 +200,7 @@ describe.skipIf(!reachable)("An Organisation's Settings, through the API", () =>
     expect((await get(officer.api, '/supplies')).status).toBe(200)
     // Products stay: a Feed Schedule names them whether or not anybody counts.
     const edited = await post(officer.api, '/products/edit', {
-      productId: String(product?.id),
+      productId,
       name: 'Orchard hay',
     })
     expect(edited.status).toBeLessThan(300)

@@ -64,7 +64,7 @@ export interface NewThreshold {
  */
 export async function publishThreshold(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   about: NewThreshold,
 ): Promise<Recorded<{ id: string }>> {
@@ -87,7 +87,6 @@ export async function publishThreshold(
   const id = uuidv7()
   await db.insert(thresholdVersions).values({
     id,
-    orgId,
     horseId: about.horseId,
     kind: about.kind,
     stance,

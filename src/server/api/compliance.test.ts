@@ -7,35 +7,36 @@
  *
  * Skipped, loudly, on a machine with no database.
  */
-import postgres from 'postgres'
+import { eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { closeDb } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { orgs, volunteerAccounts, volunteers } from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { people, shiftList, shiftPatternList } from '../../shared/api-contract'
 import type { DomainScope } from '../../shared/domain-scopes'
 import type { DayString } from '../../shared/time'
-import { forgetIdentities } from '../../test/identities'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
 import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { addDays, today, weekdayOf } from '../time'
 import { buildApi } from './app'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const PAPERLESS_FARM = '00000000-0000-0000-0000-000000000128'
 const TIME_ZONE = 'America/New_York'
 
-describe.skipIf(!reachable)('Compliance is three Settings, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('Compliance is three Settings, through the API', () => {
+  let dataDir: TestDataDir
+
+  function orgId(): OrgId {
+    return PAPERLESS_FARM as OrgId
+  }
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -72,49 +73,34 @@ describe.skipIf(!reachable)('Compliance is three Settings, through the API', () 
   }
 
   beforeAll(async () => {
+    dataDir = createTestDataDir()
     servingRescue(PAPERLESS_FARM)
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${PAPERLESS_FARM}, 'Paperless Farm', ${TIME_ZONE})
-    `
-    await seedRescueShiftTypes(owner, PAPERLESS_FARM)
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Paperless Farm',
+      timeZone: TIME_ZONE,
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
-    await wipe({ keepOrg: true })
-    await asking({ orientation: true, release: true, consent: true })
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
 
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await forgetIdentities(owner, PAPERLESS_FARM)
-    await owner`delete from audit_entries where org_id = ${PAPERLESS_FARM}`
-    await owner`delete from shift_roster where org_id = ${PAPERLESS_FARM}`
-    await owner`delete from shifts where org_id = ${PAPERLESS_FARM}`
-    await owner`delete from shift_pattern_roster where org_id = ${PAPERLESS_FARM}`
-    await owner`delete from shift_patterns where org_id = ${PAPERLESS_FARM}`
-    await owner`delete from volunteer_roles where org_id = ${PAPERLESS_FARM}`
-    await owner`delete from volunteer_accounts where org_id = ${PAPERLESS_FARM}`
-    await owner`delete from idempotency_keys where org_id = ${PAPERLESS_FARM}`
-    await owner`delete from volunteers where org_id = ${PAPERLESS_FARM}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${PAPERLESS_FARM}`
-      await owner`delete from orgs where id = ${PAPERLESS_FARM}`
-    }
-  }
-
   async function asking(asked: { orientation: boolean; release: boolean; consent: boolean }) {
-    await owner`
-      update orgs set orientation_required = ${asked.orientation},
-        release_required = ${asked.release}, consent_required = ${asked.consent}
-      where id = ${PAPERLESS_FARM}
-    `
+    await forOrg(orgId()).run((db) =>
+      db
+        .update(orgs)
+        .set({
+          orientationRequired: asked.orientation,
+          releaseRequired: asked.release,
+          consentRequired: asked.consent,
+        })
+        .where(eq(orgs.id, PAPERLESS_FARM)),
+    )
   }
 
   function inHorizon(ahead: number): { day: DayString; weekday: string } {
@@ -124,25 +110,21 @@ describe.skipIf(!reachable)('Compliance is three Settings, through the API', () 
 
   /** A Worker created from a name and an address, and nothing else recorded. */
   async function newWorker(name: string, dateOfBirth: string | null = null): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email, date_of_birth)
-      values (gen_random_uuid(), ${PAPERLESS_FARM}, ${name},
-              ${`${name.toLowerCase()}-${newIdempotencyKey()}@farm.test`}, ${dateOfBirth})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(volunteers).values({
+        id,
+        name,
+        email: `${name.toLowerCase()}-${newIdempotencyKey()}@farm.test`,
+        dateOfBirth,
+      }),
+    )
+    return id
   }
 
   /** Signed in once, which is all Cover asks of a Worker where no Orientation is required. */
   async function claimAccount(volunteerId: string): Promise<void> {
-    const userId = `user-${volunteerId}`
-    await owner`
-      insert into "user" (id, name, email) values (${userId}, 'Worker', ${`${volunteerId}@account.invalid`})
-    `
-    await owner`
-      insert into volunteer_accounts (org_id, volunteer_id, user_id)
-      values (${PAPERLESS_FARM}, ${volunteerId}, ${userId})
-    `
+    await forOrg(orgId()).run((db) => db.insert(volunteerAccounts).values({ volunteerId }))
   }
 
   async function desk() {

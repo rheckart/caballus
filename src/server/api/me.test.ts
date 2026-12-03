@@ -27,46 +27,39 @@
  * `docker compose up -d`, then `psql -f scripts/provision-database.sql` and
  * `npm run db:migrate`.
  */
-import postgres from 'postgres'
+import { asc, eq, like } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { closeDb, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import {
+  auditEntries,
+  sessions,
+  verifications,
+  volunteerAccounts,
+  volunteers,
+} from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { contract, me } from '../../shared/api-contract'
-import { auth } from '../auth/auth'
+import { RESCUE_SHAPE } from '../../shared/settings'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import {
   CODES_PER_ADDRESS,
   forgetCodeRequestsForTest,
   requestCode,
   submitCode,
 } from '../auth/sign-in'
-import { forgetSendsForTest, setEmailTransport, type OutgoingEmail } from '../email'
-import { forgetTextsForTest, setSmsTransport, type OutgoingText } from '../sms'
 import { setVerifier, type VerifyPurpose } from '../auth/verify'
-import { accountKey } from '../auth/volunteers'
-import { forgetIdentities } from '../../test/identities'
+import { forgetSendsForTest, setEmailTransport, type OutgoingEmail } from '../email'
 import { anonymousContext } from '../request-context'
+import { forgetTextsForTest, setSmsTransport, type OutgoingText } from '../sms'
 import { api, buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { RESCUE_SHAPE } from '../../shared/settings'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const secret = process.env.BETTER_AUTH_SECRET ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== '' && secret !== ''
 
 const HILL_BARN = '00000000-0000-0000-0000-0000000000f9'
 
-/**
- * Every address this file uses ends here.
- *
- * Not decoration: it is what makes the wipe of Better Auth's own tables
- * scopable to this suite. Better Auth's `user` rows are keyed by Volunteer id
- * rather than by these addresses (ADR 0030), so `wipe` finds them through this
- * organisation's Volunteers instead.
- */
+/** Every test address in this suite ends with this suffix. */
 const OURS = '@own.test'
 
 /** An audit entry in the shape the claims here are about. */
@@ -80,8 +73,8 @@ interface AuditRow {
   readonly reason: string | null
 }
 
-describe.skipIf(!reachable)('your own contact details, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('your own contact details, through the API', () => {
+  let dataDir: TestDataDir
 
   /** Every message the run sent, so a test can read a code the way a volunteer does. */
   let posted: OutgoingEmail[] = []
@@ -108,7 +101,7 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
    */
   function apiAs(volunteerId: string): typeof api {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: [] },
@@ -157,16 +150,16 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
   }
 
   beforeAll(async () => {
-    servingRescue(HILL_BARN)
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${HILL_BARN}, 'Hill Barn Horse Rescue', 'America/New_York')
-    `
-    await seedRescueShiftTypes(owner, HILL_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Hill Barn Horse Rescue',
+      timeZone: 'America/New_York',
+      seedShiftTypes: true,
+    })
   })
 
   beforeEach(() => {
+    orgId()
     posted = []
     texted = []
     verified = []
@@ -201,46 +194,21 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
     setSmsTransport(null)
     setVerifier(null)
     vi.restoreAllMocks()
-    await wipe({ keepOrg: true })
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    // Closed once, here. Better Auth builds its adapter over the same handle
-    // and keeps it, so closing between suites would leave it holding a socket
-    // that had already been ended.
-    await closeDb()
+    await dataDir.cleanup()
   })
-
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    // Better Auth's three first, by this organisation's Volunteers rather than
-    // wholesale — see the module note and `src/test/identities.ts`.
-    await forgetIdentities(owner, HILL_BARN)
-    await owner`delete from outbox_sms where org_id = ${HILL_BARN}`
-    await owner`delete from verification where identifier like ${`%${OURS}`}`
-    await owner`delete from audit_entries where org_id = ${HILL_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${HILL_BARN}`
-    await owner`delete from volunteer_accounts where org_id = ${HILL_BARN}`
-    await owner`delete from volunteer_roles where org_id = ${HILL_BARN}`
-    await owner`delete from volunteers where org_id = ${HILL_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${HILL_BARN}`
-      await owner`delete from orgs where id = ${HILL_BARN}`
-    }
-  }
 
   async function seedVolunteer(
     name: string,
     email: string,
     mobile: string | null = null,
   ): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email, mobile)
-      values (gen_random_uuid(), ${HILL_BARN}, ${name}, ${email}, ${mobile})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) => db.insert(volunteers).values({ id, name, email, mobile }))
+    return id
   }
 
   /** The six digits out of the last thing mailed to an address. */
@@ -265,26 +233,23 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
   async function signedIn(
     name: string,
     email: string,
-  ): Promise<{ volunteerId: string; userId: string; cookie: string }> {
+  ): Promise<{ volunteerId: string; cookie: string }> {
     const volunteerId = await seedVolunteer(name, email)
     const cookie = await signIn(email)
-    return { volunteerId, userId: await userIdOf(volunteerId), cookie }
+    return { volunteerId, cookie }
   }
 
-  async function userIdOf(volunteerId: string): Promise<string> {
-    const [row] = await owner`
-      select user_id from volunteer_accounts where volunteer_id = ${volunteerId}
-    `
-    return String(row?.user_id)
+  async function claimedAccount(volunteerId: string) {
+    const [row] = await forOrg(orgId()).run((db) =>
+      db.select().from(volunteerAccounts).where(eq(volunteerAccounts.volunteerId, volunteerId)),
+    )
+    return row
   }
 
   async function emailOfVolunteer(volunteerId: string): Promise<string> {
-    const [row] = await owner`select email from volunteers where id = ${volunteerId}`
-    return String(row?.email)
-  }
-
-  async function emailOfUser(userId: string): Promise<string> {
-    const [row] = await owner`select email from "user" where id = ${userId}`
+    const [row] = await forOrg(orgId()).run((db) =>
+      db.select({ email: volunteers.email }).from(volunteers).where(eq(volunteers.id, volunteerId)),
+    )
     return String(row?.email)
   }
 
@@ -301,20 +266,28 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
   }
 
   async function auditHere(): Promise<AuditRow[]> {
-    const rows = await owner`
-      select actor_volunteer_id, entity, entity_id, field, before, after, reason
-      from audit_entries
-      where org_id = ${HILL_BARN}
-      order by field
-    `
+    const rows = await forOrg(orgId()).run((db) =>
+      db
+        .select({
+          actor: auditEntries.actorVolunteerId,
+          entity: auditEntries.entity,
+          subject: auditEntries.entityId,
+          field: auditEntries.field,
+          before: auditEntries.before,
+          after: auditEntries.after,
+          reason: auditEntries.reason,
+        })
+        .from(auditEntries)
+        .orderBy(asc(auditEntries.field)),
+    )
     return rows.map((row) => ({
-      actor: String(row.actor_volunteer_id),
+      actor: String(row.actor),
       entity: String(row.entity),
-      subject: String(row.entity_id),
-      field: row.field as string | null,
-      before: row.before as string | null,
-      after: row.after as string | null,
-      reason: row.reason as string | null,
+      subject: String(row.subject),
+      field: row.field,
+      before: row.before,
+      after: row.after,
+      reason: row.reason,
     }))
   }
 
@@ -325,7 +298,9 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
       const saved = await post(apiAs(volunteerId), '/me/contact-details', { name: 'Kate Nash' })
 
       expect(saved.status).toBe(204)
-      const [row] = await owner`select name from volunteers where id = ${volunteerId}`
+      const [row] = await forOrg(orgId()).run((db) =>
+        db.select({ name: volunteers.name }).from(volunteers).where(eq(volunteers.id, volunteerId)),
+      )
       expect(row?.name).toBe('Kate Nash')
       // The whole of what ADR 0027 asks the entry to say: one person in both
       // columns, and **no reason** — a reason exists because somebody is
@@ -389,16 +364,17 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
     it('moves the address, leaves the Account, and the new address signs in', async () => {
       const kate = await signedIn('Kate Ellery', `kate${OURS}`)
 
+      const beforeClaim = await claimedAccount(kate.volunteerId)
+      expect(beforeClaim).toBeDefined()
+
       const code = await askForCode(kate.cookie, `kate.nash${OURS}`)
       const changed = await post(api, '/me/email', { email: `kate.nash${OURS}`, code }, kate.cookie)
 
       expect(changed.status).toBe(200)
       expect(await emailOfVolunteer(kate.volunteerId)).toBe(`kate.nash${OURS}`)
-      // And **only** `volunteers` (ADR 0030, amending ADR 0027): the Account is
-      // keyed by the Volunteer rather than by an address, so it has nothing to
-      // move — and a change at one rescue cannot reach a `user` another rescue
-      // signs in by.
-      expect(await emailOfUser(kate.userId)).toBe(accountKey(kate.volunteerId))
+      // And **only** `volunteers` (ADR 0030, ADR 0033): the claimed account row
+      // is keyed by the Volunteer, so it stays the same claimed record.
+      expect(await claimedAccount(kate.volunteerId)).toEqual(beforeClaim)
 
       // And the credential has actually moved, which is the only test of it
       // that matters: `requestCode` gates on `volunteers.email`, so this is the
@@ -410,10 +386,10 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
       })
 
       // Onto the same Account: the code went to the new address and was checked
-      // against the key, which is the row her other sessions already belong to.
+      // against the Volunteer, which is the row her other sessions already belong to.
       const answered = await submitCode(orgId(), `kate.nash${OURS}`, codeFor(`kate.nash${OURS}`))
       if (!answered.signedIn) throw new Error(`Not signed in: ${answered.because}`)
-      expect(await userIdOf(kate.volunteerId)).toBe(kate.userId)
+      expect(await claimedAccount(kate.volunteerId)).toEqual(beforeClaim)
     })
 
     it('tells the old address that its account has moved', async () => {
@@ -437,39 +413,46 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
       const code = await askForCode(kate.cookie, `kate.nash${OURS}`)
 
       // Keyed `change-email` rather than `sign-in`, which is what makes the
-      // replay structurally impossible rather than merely refused. The
-      // identifier's format is Better Auth's own and reproduced in
-      // `email-change.ts`, so a library that changed it fails here rather than
-      // failing a volunteer.
-      const rows = await owner`
-        select identifier from verification where identifier like ${`%kate.nash${OURS}`}
-      `
+      // replay structurally impossible rather than merely refused.
+      const rows = await forOrg(orgId()).run((db) =>
+        db
+          .select({ identifier: verifications.identifier })
+          .from(verifications)
+          .where(like(verifications.identifier, `%kate.nash${OURS}`)),
+      )
       expect(rows.map((row) => String(row.identifier))).toEqual([
         `change-email-otp-kate.nash${OURS}`,
       ])
 
-      // Through our own door, and then past it: `submitCode` refuses because no
-      // Volunteer holds that address yet, and Better Auth itself refuses
-      // because there is no `sign-in` row for the code to match.
+      // `submitCode` refuses because no Volunteer holds that address yet and no
+      // `sign-in-otp-<volunteerId>` row matches the minted change-email OTP.
       expect(await submitCode(orgId(), `kate.nash${OURS}`, code)).toEqual({
         signedIn: false,
         because: 'unrecognised-email',
       })
-      await expect(
-        auth().api.signInEmailOTP({ body: { email: `kate.nash${OURS}`, otp: code } }),
-      ).rejects.toThrow()
 
-      // And nothing was signed up along the way: the address still has no
-      // identity, which is the failure mode ADR 0008's gate exists to prevent.
-      const identities = await owner`select id from "user" where email = ${`kate.nash${OURS}`}`
-      expect(identities).toHaveLength(0)
+      // And nothing was signed up along the way: no new volunteer or account
+      // was created for the candidate address.
+      const foundVolunteers = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: volunteers.id })
+          .from(volunteers)
+          .where(eq(volunteers.email, `kate.nash${OURS}`)),
+      )
+      expect(foundVolunteers).toHaveLength(0)
     })
 
     it('ends every other session and leaves the one that made the change', async () => {
       const kate = await signedIn('Kate Ellery', `kate${OURS}`)
       // A second device — the tablet in the barn, signed in as her.
       const tablet = await signIn(`kate${OURS}`)
-      expect(await owner`select id from "session" where user_id = ${kate.userId}`).toHaveLength(2)
+      const initialSessions = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: sessions.id })
+          .from(sessions)
+          .where(eq(sessions.volunteerId, kate.volunteerId)),
+      )
+      expect(initialSessions).toHaveLength(2)
 
       const code = await askForCode(kate.cookie, `kate.nash${OURS}`)
       const changed = await post(api, '/me/email', { email: `kate.nash${OURS}`, code }, kate.cookie)
@@ -477,7 +460,12 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
       // Answered rather than merely done: a person who has just changed their
       // credential should be told that the tablet is now signed out.
       expect(changed.body).toEqual({ sessionsEnded: 1 })
-      const left = await owner`select token from "session" where user_id = ${kate.userId}`
+      const left = await forOrg(orgId()).run((db) =>
+        db
+          .select({ token: sessions.token })
+          .from(sessions)
+          .where(eq(sessions.volunteerId, kate.volunteerId)),
+      )
       expect(left).toHaveLength(1)
       // And the survivor is the one that made the change rather than whichever
       // happened to be listed first.
@@ -636,7 +624,12 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
       // Twilio Verify, on the **change** Service — not the sign-in one, which
       // is what makes this code structurally unreachable from `/login`.
       expect(verified).toEqual([{ to: '+14105550199', purpose: 'change-mobile' }])
-      const [row] = await owner`select mobile from volunteers where id = ${volunteerId}`
+      const [row] = await forOrg(orgId()).run((db) =>
+        db
+          .select({ mobile: volunteers.mobile })
+          .from(volunteers)
+          .where(eq(volunteers.id, volunteerId)),
+      )
       expect(row?.mobile).toBe('+14105550117')
     })
 
@@ -651,7 +644,12 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
       })
 
       expect(changed.status).toBe(204)
-      const [row] = await owner`select mobile from volunteers where id = ${volunteerId}`
+      const [row] = await forOrg(orgId()).run((db) =>
+        db
+          .select({ mobile: volunteers.mobile })
+          .from(volunteers)
+          .where(eq(volunteers.id, volunteerId)),
+      )
       // Stored in one spelling, because a code sent here signs somebody in.
       expect(row?.mobile).toBe('+14105550199')
       // The old number is told, because the person who can no longer sign in at
@@ -684,7 +682,12 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
         // The credential still moves — Verify is not a send (ADR 0029) — and the
         // notice, which is one, does not leave.
         expect(changed.status).toBe(204)
-        const [row] = await owner`select mobile from volunteers where id = ${volunteerId}`
+        const [row] = await forOrg(orgId()).run((db) =>
+          db
+            .select({ mobile: volunteers.mobile })
+            .from(volunteers)
+            .where(eq(volunteers.id, volunteerId)),
+        )
         expect(row?.mobile).toBe('+14105550199')
         expect(texted).toEqual([])
       } finally {
@@ -706,7 +709,12 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
       })
 
       expect(changed.status).toBe(204)
-      const [row] = await owner`select mobile from volunteers where id = ${volunteerId}`
+      const [row] = await forOrg(orgId()).run((db) =>
+        db
+          .select({ mobile: volunteers.mobile })
+          .from(volunteers)
+          .where(eq(volunteers.id, volunteerId)),
+      )
       expect(row?.mobile).toBe('+14105550199')
     })
 
@@ -719,7 +727,12 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
 
       expect(refused.status).toBe(409)
       expect(refused.body).toEqual({ error: 'wrong_code' })
-      const [row] = await owner`select mobile from volunteers where id = ${volunteerId}`
+      const [row] = await forOrg(orgId()).run((db) =>
+        db
+          .select({ mobile: volunteers.mobile })
+          .from(volunteers)
+          .where(eq(volunteers.id, volunteerId)),
+      )
       expect(row?.mobile).toBe('+14105550117')
     })
 
@@ -749,7 +762,12 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
       const removed = await post(apiAs(volunteerId), '/me/mobile/removal', {})
 
       expect(removed.status).toBe(204)
-      const [row] = await owner`select mobile from volunteers where id = ${volunteerId}`
+      const [row] = await forOrg(orgId()).run((db) =>
+        db
+          .select({ mobile: volunteers.mobile })
+          .from(volunteers)
+          .where(eq(volunteers.id, volunteerId)),
+      )
       expect(row?.mobile).toBeNull()
       expect(await auditHere()).toEqual([
         expect.objectContaining({ field: 'mobile', before: '+14105550117', after: null }),
@@ -793,7 +811,7 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
 
     function officer(volunteerId: string, scopes: ('roster' | 'grants')[]): typeof api {
       return buildApi({
-        idempotency: postgresIdempotency(),
+        idempotency: sqliteIdempotency(),
         context: (request) => ({
           ...anonymousContext(request),
           actor: { volunteerId, domainScopes: scopes },
@@ -889,7 +907,12 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
         skipped: [{ volunteerId: mikeId, because: 'email_required_for_role' }],
       })
 
-      await owner`update volunteers set email = ${`mike${OURS}`} where id = ${mikeId}`
+      await forOrg(orgId()).run((db) =>
+        db
+          .update(volunteers)
+          .set({ email: `mike${OURS}` })
+          .where(eq(volunteers.id, mikeId)),
+      )
       const granted = await post(grantor, '/volunteers/roles', {
         volunteerId: mikeId,
         role: 'volunteer_coordinator',

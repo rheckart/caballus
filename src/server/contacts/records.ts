@@ -41,7 +41,6 @@ export async function createContact(
   const name = details.name.trim()
   await db.insert(contacts).values({
     id,
-    orgId,
     name,
     number: details.number.trim(),
     hours: normalised(details.hours),
@@ -129,7 +128,7 @@ export async function createStandingRule(
 ): Promise<Recorded<{ id: string }>> {
   const id = uuidv7()
   const text = details.text.trim()
-  await db.insert(standingRules).values({ id, orgId, text })
+  await db.insert(standingRules).values({ id, text })
 
   await audit(db, orgId, actorVolunteerId, [
     { entity: 'standing_rule', entityId: id, after: text, reason: details.reason ?? null },

@@ -356,7 +356,7 @@ export async function notDoneItem(
  */
 async function insertOutcome(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   item: ResolvedItem,
   shiftId: string,
   outcome: ItemOutcome,
@@ -366,7 +366,6 @@ async function insertOutcome(
   const id = uuidv7()
   await db.insert(itemOutcomes).values({
     id,
-    orgId,
     itemId: item.id,
     shiftId,
     outcome,

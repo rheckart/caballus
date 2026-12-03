@@ -1,39 +1,78 @@
 /**
- * The session cookie is not renamed by #113 (ADR 0030).
- *
- * `baseURL` moved from `APP_URL` — `https://caballus.tech` on the box — to the
- * reserved `https://caballus.invalid`, because one deployment now answers at
- * every rescue's host. A cookie whose name or attributes followed that change
- * would sign every volunteer out on the deploy, so this asks the installed
- * library directly, for both values of `useSecureCookies` the application runs
- * with: production (`__Secure-`, `Secure`) and development.
+ * The session cookie name, attributes, and HMAC-SHA-256 wire format remain
+ * identical across the native auth cutover (ADR 0030, ADR 0033).
  */
-import { getCookies } from 'better-auth/cookies'
-import { describe, expect, it } from 'vitest'
+import { createHmac } from 'node:crypto'
 
-const A_YEAR_IN_SECONDS = 365 * 24 * 60 * 60
+import { afterEach, describe, expect, it } from 'vitest'
 
-function sessionCookie(baseURL: string, useSecureCookies: boolean) {
-  return getCookies({
-    baseURL,
-    advanced: { useSecureCookies },
-    session: { expiresIn: A_YEAR_IN_SECONDS },
-  }).sessionToken
-}
+import {
+  DEV_SESSION_COOKIE_NAME,
+  PROD_SESSION_COOKIE_NAME,
+  sessionCookieSpec,
+  sessionTokenFromHeaders,
+  signSessionToken,
+  verifySignedSessionCookie,
+} from './auth'
 
-describe('the session cookie, across the baseURL change', () => {
-  it.each([true, false])('is the same cookie with useSecureCookies %s', (useSecureCookies) => {
-    const before = sessionCookie('https://caballus.tech', useSecureCookies)
-    const after = sessionCookie('https://caballus.invalid', useSecureCookies)
-    expect(after).toEqual(before)
+const TEST_SECRET = '0123456789abcdef0123456789abcdef'
+
+describe('native session cookies and wire signatures', () => {
+  const originalSecret = process.env.BETTER_AUTH_SECRET
+  const originalNodeEnv = process.env.NODE_ENV
+
+  afterEach(() => {
+    if (originalSecret === undefined) {
+      delete process.env.BETTER_AUTH_SECRET
+    } else {
+      process.env.BETTER_AUTH_SECRET = originalSecret
+    }
+    if (originalNodeEnv === undefined) {
+      delete process.env.NODE_ENV
+    } else {
+      process.env.NODE_ENV = originalNodeEnv
+    }
   })
 
-  it('is __Secure- and Secure in production, host-only either way', () => {
-    const production = sessionCookie('https://caballus.invalid', true)
-    expect(production.name).toBe('__Secure-better-auth.session_token')
-    expect(production.attributes).toMatchObject({ secure: true, httpOnly: true, sameSite: 'lax' })
-    // No Domain: a cookie is sent back to the host that set it and no other,
-    // which is also what keeps one rescue's cookie at its own host.
-    expect(production.attributes).not.toHaveProperty('domain')
+  it('uses the preserved host-only cookie names and attributes', () => {
+    const dev = sessionCookieSpec(false)
+    expect(dev.name).toBe(DEV_SESSION_COOKIE_NAME)
+    expect(dev.attributes).toMatchObject({ httpOnly: true, sameSite: 'lax', path: '/' })
+    expect(dev.attributes).not.toHaveProperty('secure')
+    expect(dev.attributes).not.toHaveProperty('domain')
+
+    const prod = sessionCookieSpec(true)
+    expect(prod.name).toBe(PROD_SESSION_COOKIE_NAME)
+    expect(prod.attributes).toMatchObject({
+      secure: true,
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+    })
+    expect(prod.attributes).not.toHaveProperty('domain')
+  })
+
+  it('signs and verifies the exact HMAC-SHA-256 base64 wire format', () => {
+    const token = 'tok_example_session_value'
+    const signed = signSessionToken(token, TEST_SECRET)
+    const sig = createHmac('sha256', TEST_SECRET).update(token).digest('base64')
+    expect(signed).toBe(encodeURIComponent(`${token}.${sig}`))
+
+    expect(verifySignedSessionCookie(signed, TEST_SECRET)).toBe(token)
+    expect(verifySignedSessionCookie(signed, 'wrong-secret')).toBeNull()
+    expect(verifySignedSessionCookie(`${signed.slice(0, -4)}AAAA`, TEST_SECRET)).toBeNull()
+    expect(verifySignedSessionCookie('not-even-signed', TEST_SECRET)).toBeNull()
+  })
+
+  it('does not accept the insecure dev cookie name when NODE_ENV=production', () => {
+    process.env.BETTER_AUTH_SECRET = TEST_SECRET
+    process.env.NODE_ENV = 'production'
+
+    const signed = signSessionToken('prod-token', TEST_SECRET)
+    const downgradeAttempt = new Headers({ cookie: `${DEV_SESSION_COOKIE_NAME}=${signed}` })
+    expect(sessionTokenFromHeaders(downgradeAttempt)).toBeNull()
+
+    const validProd = new Headers({ cookie: `${PROD_SESSION_COOKIE_NAME}=${signed}` })
+    expect(sessionTokenFromHeaders(validProd)).toBe('prod-token')
   })
 })

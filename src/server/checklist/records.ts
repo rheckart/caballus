@@ -61,7 +61,6 @@ export async function createTask(
   const [last] = await db.select({ position: max(tasks.position) }).from(tasks)
   await db.insert(tasks).values({
     id,
-    orgId,
     subjectKind: details.subjectKind,
     priority: details.priority,
     period: details.period,

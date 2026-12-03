@@ -23,7 +23,7 @@ import { isObservationSubjectKind, type ObservationSubjectKind } from '../../sha
 import { now } from '../../shared/time'
 import { pipelineHere } from '../composition'
 import type { Actor } from '../request-context'
-import { holdsShiftAuthority } from '../shifts/authority'
+import { holdsShiftAuthorityIn } from '../shifts/authority'
 import { addShiftNote } from '../shifts/notes'
 import { timestampOf } from '../time'
 import { recorded, refused, type Recorded } from './outcome'
@@ -162,7 +162,7 @@ export async function recordObservation(
     // makes sense against a Shift (ADR 0014).
     if (shiftId === null) return refused('on_behalf_requires_shift')
 
-    const held = await holdsShiftAuthority(orgId, actor, shiftId)
+    const held = await holdsShiftAuthorityIn(db, orgId, actor, shiftId)
     if (!held) return refused('not_shift_authority')
 
     const [rostered] = await db
@@ -188,7 +188,6 @@ export async function recordObservation(
   const id = uuidv7()
   await db.insert(observations).values({
     id,
-    orgId,
     ...anchor.value,
     text,
     subjectKind: subject.value.kind,

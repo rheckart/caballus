@@ -40,7 +40,6 @@ export async function createSupplier(
   const name = details.name.trim()
   await db.insert(suppliers).values({
     id,
-    orgId,
     name,
     url: normalised(details.url),
     note: normalised(details.note),
@@ -89,7 +88,6 @@ export async function createProduct(
   const name = details.name.trim()
   await db.insert(products).values({
     id,
-    orgId,
     name,
     kind: details.kind,
     supplierId: details.supplierId ?? null,

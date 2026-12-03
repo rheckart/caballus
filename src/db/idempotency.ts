@@ -10,11 +10,12 @@
  * rule every future handler has to remember, and *remember to record your key*
  * is exactly that rule.
  */
-import { and, eq, lt, sql } from 'drizzle-orm'
+import { eq, lt } from 'drizzle-orm'
 
 import { instant, type Instant } from '../shared/time'
 import { forOrg, type OrgId, type OrgScopedDatabase } from './for-org'
 import { idempotencyKeys } from './schema'
+import { sqliteNowOffsetMs } from './sqlite-time'
 
 /**
  * How long a key is remembered. ADR 0005 notes that iOS has no Background Sync
@@ -90,23 +91,17 @@ export interface Idempotency {
 }
 
 /**
- * The real one, against the partial-unique-index argument of ADR 0007 and the
- * table that argument produced.
+ * SQLite-backed idempotency store inside each Organisation's own database.
  */
-export function postgresIdempotency(): Idempotency {
+export function sqliteIdempotency(): Idempotency {
   return {
     once(attempt, work) {
       return forOrg(attempt.orgId).run(async (db) => {
-        // Claiming the key first is what makes two attempts in flight at once
-        // safe: the second blocks on the primary key until the first commits
-        // or rolls back, and then sees the truth rather than racing it.
-        // `on conflict do nothing` rather than catching the violation, because
-        // a violation aborts the transaction and the row we need to read is
-        // the thing we would have to read next.
+        // Claiming the key first inside BEGIN IMMEDIATE ensures concurrent
+        // attempts serialize cleanly on the primary key.
         const [claimed] = await db
           .insert(idempotencyKeys)
           .values({
-            orgId: attempt.orgId,
             key: attempt.key,
             route: attempt.route,
             fingerprint: attempt.fingerprint,
@@ -123,9 +118,7 @@ export function postgresIdempotency(): Idempotency {
         await db
           .update(idempotencyKeys)
           .set({ status: answered.status, response: answered.body })
-          .where(
-            and(eq(idempotencyKeys.orgId, attempt.orgId), eq(idempotencyKeys.key, attempt.key)),
-          )
+          .where(eq(idempotencyKeys.key, attempt.key))
 
         // What is handed back is what was stored, so a first attempt and a
         // replay are the same two fields going the same way out.
@@ -138,22 +131,23 @@ export function postgresIdempotency(): Idempotency {
         db
           .update(idempotencyKeys)
           .set({ status: answered.status, response: answered.body })
-          .where(and(eq(idempotencyKeys.orgId, orgId), eq(idempotencyKeys.key, key))),
+          .where(eq(idempotencyKeys.key, key)),
       )
     },
   }
 }
+
+/** @deprecated Alias kept during transition; prefer `sqliteIdempotency`. */
+export const postgresIdempotency = sqliteIdempotency
 
 /** What the server already answered for a key it has seen before. */
 async function recall(db: OrgScopedDatabase, attempt: Attempt): Promise<Outcome> {
   const [first] = await db
     .select()
     .from(idempotencyKeys)
-    .where(and(eq(idempotencyKeys.orgId, attempt.orgId), eq(idempotencyKeys.key, attempt.key)))
+    .where(eq(idempotencyKeys.key, attempt.key))
 
   if (first === undefined) {
-    // The insert conflicted, so a row exists — unless the policies hid it,
-    // which would mean the scope changed underneath a transaction that set it.
     throw new Error(`Idempotency key ${attempt.key} conflicted but cannot be read`)
   }
 
@@ -179,11 +173,6 @@ async function recall(db: OrgScopedDatabase, attempt: Attempt): Promise<Outcome>
 /**
  * Drops keys past their retention, and answers how many. Idempotent, so a
  * missed run costs nothing but a slightly larger table.
- *
- * Not scheduled yet: ADR 0007 puts durable background work on pg-boss, which
- * lands with the jobs that need it, and an in-process interval is the thing
- * that ADR explicitly says is not durable. Until then this is the sweep a
- * person or a cron on the VPS runs, and the table grows at the rate of writes.
  */
 export async function forgetKeysPastRetention(
   orgId: OrgId,
@@ -194,7 +183,7 @@ export async function forgetKeysPastRetention(
       .delete(idempotencyKeys)
       // Elapsed time, not a calendar day: retention is "thirty days after it
       // was written", which has the same answer in every timezone.
-      .where(lt(idempotencyKeys.recordedAt, sql`now() - make_interval(days => ${days})`))
+      .where(lt(idempotencyKeys.recordedAt, sqliteNowOffsetMs(-days * 86_400_000)))
       .returning({ key: idempotencyKeys.key })
 
     return dropped.length

@@ -15,27 +15,32 @@
  * Skipped, loudly, on a machine with no database: `docker compose up -d`, then
  * `psql -f scripts/provision-database.sql` and `npm run db:migrate`.
  */
-import postgres from 'postgres'
+import { and, eq, isNotNull, like } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { closeDb, forOrg, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
-import { API_BASE } from '../../shared/api-client'
+import { forOrg, OrgDatabaseNotProvisionedError, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import {
+  auditEntries,
+  idempotencyKeys,
+  medicationAuthority,
+  releaseSignatures,
+  volunteers,
+} from '../../db/schema'
+import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import type { DomainScope } from '../../shared/domain-scopes'
-import { newIdempotencyKey } from '../../shared/api-client'
-import { anonymousContext } from '../request-context'
-import { buildApi } from './app'
+import { now } from '../../shared/time'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
 import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
+import { anonymousContext } from '../request-context'
+import { timestampOf } from '../time'
+import { buildApi } from './app'
 
 const FRONT_BARN = '00000000-0000-0000-0000-0000000000d4'
 
-describe.skipIf(!reachable)('the roster, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('the roster, through the API', () => {
+  let dataDir: TestDataDir
 
   function orgId(): OrgId {
     return servingRescue(FRONT_BARN)
@@ -50,7 +55,7 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
    */
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -101,52 +106,28 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
   let coordinatorId = ''
 
   beforeAll(async () => {
-    servingRescue(FRONT_BARN)
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FRONT_BARN}, 'Front Barn Horse Rescue', 'America/New_York')
-    `
-    await seedRescueShiftTypes(owner, FRONT_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Front Barn Horse Rescue',
+      timeZone: 'America/New_York',
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
     vi.restoreAllMocks()
-    await wipe({ keepOrg: true })
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
-
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from audit_entries where org_id = ${FRONT_BARN}`
-    await owner`delete from release_signatures where org_id = ${FRONT_BARN}`
-    await owner`delete from release_versions where org_id = ${FRONT_BARN}`
-    await owner`delete from volunteer_consents where org_id = ${FRONT_BARN}`
-    await owner`delete from medication_authority where org_id = ${FRONT_BARN}`
-    await owner`delete from volunteer_roles where org_id = ${FRONT_BARN}`
-    await owner`delete from volunteer_accounts where org_id = ${FRONT_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FRONT_BARN}`
-    await owner`update volunteers set date_of_birth_recorded_by = null,
-      orientation_recorded_by = null where org_id = ${FRONT_BARN}`
-    await owner`delete from volunteers where org_id = ${FRONT_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FRONT_BARN}`
-      await owner`delete from orgs where id = ${FRONT_BARN}`
-    }
-  }
 
   /** A Volunteer created outside the API, for the actor the API needs. */
   async function seedVolunteer(name: string, email: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email)
-      values (gen_random_uuid(), ${FRONT_BARN}, ${name}, ${email})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) => db.insert(volunteers).values({ id, name, email }))
+    return id
   }
 
   /** The Coordinator, freshly, since `afterEach` takes every Volunteer with it. */
@@ -715,9 +696,12 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
     }
 
     async function batchKeys(path: string) {
-      return owner`
-        select 1 from idempotency_keys where org_id = ${FRONT_BARN} and route like ${`%${path}`}
-      `
+      return forOrg(orgId()).run((db) =>
+        db
+          .select({ key: idempotencyKeys.key })
+          .from(idempotencyKeys)
+          .where(like(idempotencyKeys.route, `%${path}`)),
+      )
     }
 
     it('orients a class on one date under one key, naming the one already oriented', async () => {
@@ -738,10 +722,12 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
           { volunteerId: undated, because: 'date_of_birth_not_established' },
         ],
       })
-      const entries = await owner`
-        select entity_id from audit_entries
-        where org_id = ${FRONT_BARN} and field = 'oriented_on' and after = '2026-09-20'
-      `
+      const entries = await forOrg(orgId()).run((db) =>
+        db
+          .select({ entityId: auditEntries.entityId })
+          .from(auditEntries)
+          .where(and(eq(auditEntries.field, 'oriented_on'), eq(auditEntries.after, '2026-09-20'))),
+      )
       expect(entries).toHaveLength(2)
       expect(await batchKeys('/volunteers/orientation/batch')).toHaveLength(1)
     })
@@ -768,10 +754,15 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
           { volunteerId: coordinatorId, because: 'self_recorded' },
         ],
       })
-      const rows = await owner`
-        select volunteer_id, by_parent from release_signatures where org_id = ${FRONT_BARN}
-      `
-      const byParent = new Map(rows.map((row) => [String(row.volunteer_id), row.by_parent]))
+      const rows = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            volunteerId: releaseSignatures.volunteerId,
+            byParent: releaseSignatures.byParent,
+          })
+          .from(releaseSignatures),
+      )
+      const byParent = new Map(rows.map((row) => [String(row.volunteerId), row.byParent]))
       expect(byParent).toEqual(
         new Map([
           [adult, false],
@@ -793,7 +784,9 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
         done: [],
         skipped: [{ volunteerId: adult, because: 'already_signed' }],
       })
-      const rows = await owner`select 1 from release_signatures where org_id = ${FRONT_BARN}`
+      const rows = await forOrg(orgId()).run((db) =>
+        db.select({ id: releaseSignatures.id }).from(releaseSignatures),
+      )
       expect(rows).toHaveLength(1)
     })
 
@@ -817,7 +810,12 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
       // Removed, with the Role row outliving them: not found, never *already holds it*.
       const gone = await person(api, 'Max')
       await post(api, '/volunteers/roles', { volunteerId: gone, role: 'event_coordinator' })
-      await owner`update volunteers set removed_at = now() where id = ${gone}`
+      await forOrg(orgId()).run((db) =>
+        db
+          .update(volunteers)
+          .set({ removedAt: timestampOf(now()) })
+          .where(eq(volunteers.id, gone)),
+      )
 
       const granted = await post(api, '/volunteers/roles/batch', {
         volunteerIds: [...ids, coordinatorId, gone],
@@ -833,11 +831,17 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
           { volunteerId: gone, because: 'volunteer_not_found' },
         ],
       })
-      const entries = await owner`
-        select reason from audit_entries
-        where org_id = ${FRONT_BARN} and entity = 'volunteer_role'
-          and reason = 'Runs the October open house'
-      `
+      const entries = await forOrg(orgId()).run((db) =>
+        db
+          .select({ reason: auditEntries.reason })
+          .from(auditEntries)
+          .where(
+            and(
+              eq(auditEntries.entity, 'volunteer_role'),
+              eq(auditEntries.reason, 'Runs the October open house'),
+            ),
+          ),
+      )
       expect(entries).toHaveLength(2)
     })
 
@@ -875,15 +879,24 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
         done: ids,
         skipped: [{ volunteerId: stranger, because: 'not_held' }],
       })
-      const revoked = await owner`
-        select 1 from medication_authority
-        where org_id = ${FRONT_BARN} and revoked_at is not null
-      `
+      const revoked = await forOrg(orgId()).run((db) =>
+        db
+          .select({ volunteerId: medicationAuthority.volunteerId })
+          .from(medicationAuthority)
+          .where(isNotNull(medicationAuthority.revokedAt)),
+      )
       expect(revoked).toHaveLength(2)
-      const reasons = await owner`
-        select 1 from audit_entries
-        where org_id = ${FRONT_BARN} and entity = 'medication_authority' and reason = 'Course lapsed'
-      `
+      const reasons = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: auditEntries.id })
+          .from(auditEntries)
+          .where(
+            and(
+              eq(auditEntries.entity, 'medication_authority'),
+              eq(auditEntries.reason, 'Course lapsed'),
+            ),
+          ),
+      )
       expect(reasons).toHaveLength(2)
     })
 
@@ -949,82 +962,42 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
 
   describe('the tenancy guarantee', () => {
     it('sees no Volunteer of another organisation', async () => {
-      const elsewhere = '00000000-0000-0000-0000-0000000000d5'
-      await owner`delete from volunteers where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
-      await owner`
-        insert into orgs (id, name, time_zone)
-        values (${elsewhere}, 'Somebody Else', 'America/Chicago')
-      `
-      await seedRescueShiftTypes(owner, elsewhere)
-      await owner`
-        insert into volunteers (id, org_id, name, email)
-        values (gen_random_uuid(), ${elsewhere}, 'Not Ours', 'not-ours@example.invalid')
-      `
-
-      const officer = await coordinator()
-      const listed = await get(officer, '/volunteers')
-      const names = (listed.body.people as Record<string, unknown>[]).map((person) => person.name)
-
-      expect(names).not.toContain('Not Ours')
-
-      await owner`delete from volunteers where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
-    })
-
-    it('has row-level security and a policy on every table this ticket added', async () => {
-      // ADR 0007's one structural guarantee, asserted against the catalogue
-      // rather than against behaviour — because the failure this catches is a
-      // *future* table added without `enableRLS()`, which every test of
-      // existing behaviour would still pass.
-      const added = [
-        'release_versions',
-        'release_signatures',
-        'volunteer_consents',
-        'medication_authority',
-        'audit_entries',
-      ]
-
-      const rows = await owner`
-        select c.relname as table, c.relrowsecurity as enabled, count(p.polname) as policies
-        from pg_class c
-        left join pg_policy p on p.polrelid = c.oid
-        where c.relname in ${owner(added)}
-        group by c.relname, c.relrowsecurity
-      `
-
-      expect(rows.map((row) => String(row.table)).sort()).toEqual([...added].sort())
-      // Asserted as one object so a failure names the table that is missing a
-      // policy rather than saying `false is not true`.
-      expect(
-        Object.fromEntries(
-          rows.map((row) => [
-            String(row.table),
-            { enabled: row.enabled, policies: Number(row.policies) },
-          ]),
-        ),
-      ).toEqual(Object.fromEntries(added.map((table) => [table, { enabled: true, policies: 1 }])))
-    })
-
-    it('sees zero rows rather than every row when nothing set the scope', async () => {
-      // `current_setting('app.org_id', true)` is null when nothing set it, and
-      // `=` against null is null rather than true — so the failure mode is an
-      // empty answer and never another organisation's rows (ADR 0007).
-      await coordinator()
-      const unscoped = postgres(applicationUrl, { max: 1 })
+      const elsewhere = '00000000-0000-0000-0000-0000000000d5' as OrgId
+      await dataDir.provisionOrg(elsewhere, {
+        name: 'Somebody Else',
+        timeZone: 'America/Chicago',
+        seedShiftTypes: true,
+      })
       try {
-        const rows = await unscoped`select count(*)::int as n from volunteers`
-        expect(rows[0]?.n).toBe(0)
+        await forOrg(elsewhere).run((db) =>
+          db.insert(volunteers).values({
+            id: uuidv7(),
+            name: 'Not Ours',
+            email: 'not-ours@example.invalid',
+          }),
+        )
+
+        const officer = await coordinator()
+        const listed = await get(officer, '/volunteers')
+        const names = (listed.body.people as Record<string, unknown>[]).map((person) => person.name)
+
+        expect(names).not.toContain('Not Ours')
       } finally {
-        await unscoped.end()
+        await dataDir.wipeOrg(elsewhere)
       }
+    })
+
+    it('fails closed when another organisation database is not provisioned', async () => {
+      await coordinator()
+      const unprovisioned = '00000000-0000-0000-0000-0000000000d6' as OrgId
+      await expect(
+        forOrg(unprovisioned).run((db) => db.select({ id: volunteers.id }).from(volunteers)),
+      ).rejects.toBeInstanceOf(OrgDatabaseNotProvisionedError)
 
       const scoped = await forOrg(orgId()).run((db) =>
-        db.execute(`select count(*)::int as n from volunteers`),
+        db.select({ id: volunteers.id }).from(volunteers),
       )
-      expect((scoped as unknown as { n: number }[])[0]?.n).toBeGreaterThan(0)
+      expect(scoped.length).toBeGreaterThan(0)
     })
   })
 })

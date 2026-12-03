@@ -143,7 +143,7 @@ import { enqueueStaffingDigest } from '../shifts/digest'
 import { closeCountsFor, closeShift } from '../shifts/close'
 import { addShiftNote, shiftNotesFor } from '../shifts/notes'
 import type { Refusal as ShiftRefusal } from '../shifts/outcome'
-import { holdsShiftAuthority } from '../shifts/authority'
+import { holdsShiftAuthorityIn } from '../shifts/authority'
 import { currentThresholds, publishThreshold } from '../weather/thresholds'
 import { readingFor, recordReading } from '../weather/readings'
 import type { Refusal as WeatherRefusal } from '../weather/outcome'
@@ -829,7 +829,7 @@ export function buildApi(
   api.mutation(
     '/me/email/code',
     floor('edit-your-own-contact-details'),
-    async (input, { context, db }) => {
+    async (input, { context, db, afterCommit }) => {
       const actor = actorOf(context)
       const minted = await mintEmailChangeCode(db, actor.volunteerId, input.email)
       if (!minted.ok) return contactDetailsRefusal(minted.because)
@@ -842,12 +842,15 @@ export function buildApi(
       // stops working for everybody (ADR 0008, ADR 0009).
       if (askedTooOften(minted.email)) return contactDetailsRefusal('too_many_codes')
 
-      try {
-        await sendEmail(emailChangeCodeEmail(minted.email, minted.otp))
-      } catch {
-        log('error', 'email_change_code_not_sent', { volunteerId: actor.volunteerId })
-        return contactDetailsRefusal('email_not_sent')
-      }
+      afterCommit(async () => {
+        try {
+          await sendEmail(emailChangeCodeEmail(minted.email, minted.otp))
+        } catch {
+          log('error', 'email_change_code_not_sent', { volunteerId: actor.volunteerId })
+          return contactDetailsRefusal('email_not_sent')
+        }
+        return undefined
+      })
       return noContent()
     },
   )
@@ -867,7 +870,7 @@ export function buildApi(
   api.mutation(
     '/me/email',
     floor('edit-your-own-contact-details'),
-    async (input, { context, db }) => {
+    async (input, { context, db, afterCommit }) => {
       const actor = actorOf(context)
       const changed = await applyEmailChange(
         db,
@@ -884,11 +887,13 @@ export function buildApi(
       // No old address to tell when this was the Worker's first (#134).
       const from = changed.value.from
       if (from !== null) {
-        try {
-          await sendEmail(emailChangedNotice(from, changed.value.to))
-        } catch {
-          log('warn', 'email_change_notice_not_sent', { volunteerId: actor.volunteerId })
-        }
+        afterCommit(async () => {
+          try {
+            await sendEmail(emailChangedNotice(from, changed.value.to))
+          } catch {
+            log('warn', 'email_change_notice_not_sent', { volunteerId: actor.volunteerId })
+          }
+        })
       }
 
       return json({ sessionsEnded: changed.value.sessionsEnded })
@@ -910,7 +915,7 @@ export function buildApi(
   api.mutation(
     '/me/mobile/code',
     floor('edit-your-own-contact-details'),
-    async (input, { context, db }) => {
+    async (input, { context, db, afterCommit }) => {
       const actor = actorOf(context)
       const wanted = await checkMobileChange(db, actor.volunteerId, input.mobile)
       if (!wanted.ok) return mobileRefusal(wanted.because)
@@ -921,12 +926,15 @@ export function buildApi(
       // paid message that left before the 429 came back.
       if (askedTooOften(wanted.mobile)) return mobileRefusal('too_many_codes')
 
-      try {
-        await sendVerification(wanted.mobile, 'change-mobile')
-      } catch {
-        log('error', 'mobile_change_code_not_sent', { volunteerId: actor.volunteerId })
-        return mobileRefusal('sms_not_sent')
-      }
+      afterCommit(async () => {
+        try {
+          await sendVerification(wanted.mobile, 'change-mobile')
+        } catch {
+          log('error', 'mobile_change_code_not_sent', { volunteerId: actor.volunteerId })
+          return mobileRefusal('sms_not_sent')
+        }
+        return undefined
+      })
       return noContent()
     },
   )
@@ -2582,7 +2590,7 @@ export function buildApi(
     floor('work-on-a-shift-you-are-rostered-on'),
     async (input, { context, db }) => {
       const actor = actorOf(context)
-      const holdsAuthority = await holdsShiftAuthority(context.orgId, actor, input.shiftId)
+      const holdsAuthority = await holdsShiftAuthorityIn(db, context.orgId, actor, input.shiftId)
       const outcome = await assignItem(
         db,
         { volunteerId: actor.volunteerId, holdsShiftAuthority: holdsAuthority },

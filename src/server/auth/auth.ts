@@ -1,54 +1,40 @@
 /**
- * Better Auth, self-hosted against the same Postgres as the application, and
- * owning exactly three tables (ADR 0008).
+ * Native per-Organisation authentication and sessions (ADR 0008, ADR 0009, ADR 0033).
  *
- * Two things it is deliberately not allowed to own. **Membership** — which
- * rescue somebody acts for, and what they may do there — is ours, in
- * `volunteer_accounts` and `volunteer_roles`, where row-level security can
- * reach it: ADR 0008's whole argument is that with no session expiry,
- * revocation is the entire security model, and a membership claim in a
- * long-lived token is exactly the fact that outlives its truth. And **the HTTP
- * surface**: this application does not mount Better Auth's own handler, so
- * `/api/auth/*` does not exist. Every call into it is a named function in
- * `src/server/auth/`, which is what keeps the endpoints this server answers to
- * a list somebody can read.
- *
- * The organization plugin is declined for the reason ADR 0008 gives: being
- * Lead of *this* shift is not a role anybody holds, no RBAC primitive models
- * it, and adopting one for membership while keeping roles in our own tables
- * would recreate the two-sources-of-truth problem inside a single process.
+ * Replaces Better Auth with direct Drizzle queries scoped inside each
+ * Organisation's own SQLite file (`forOrg(orgId)`): 6-digit SHA-256 OTP codes
+ * (5 minutes, 5 attempts) and DB-backed `httpOnly` session rows carried in an
+ * HMAC-SHA-256 signed host-only cookie (`better-auth.session_token` in dev,
+ * `__Secure-better-auth.session_token` in production — keeping existing live
+ * cookies intact across cutover).
  */
-import { createHash, randomInt, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 
-import { betterAuth } from 'better-auth'
-import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { emailOTP } from 'better-auth/plugins'
+import { eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 
-import { rawDb } from '../../db/client'
-import { sessions, users, verifications } from '../../db/schema'
-import { sendEmail, type OutgoingEmail } from '../email'
-import { isAccountKey } from './volunteers'
+import { forOrg, type OrgId, type OrgScopedDatabase } from '../../db/for-org'
+import { sessions, verifications } from '../../db/schema'
+import { sqliteNow, sqliteNowOffsetMs } from '../../db/sqlite-time'
+import { instant, now } from '../../shared/time'
+import type { OutgoingEmail } from '../email'
 
-/**
- * The code, and the message it arrives in.
- *
- * Six digits, five minutes, five attempts (ADR 0008, kept by 0009 with the
- * credential changed). A typed code rather than a magic link, because a link
- * tapped inside the Gmail app opens an in-app browser, the session cookie
- * lands there, and the volunteer's real browser is still signed out — they try
- * twice and conclude the app is broken.
- */
+/** Six digits, five minutes, five attempts (ADR 0008, ADR 0009). */
 export const CODE_LENGTH = 6
 export const CODE_EXPIRES_IN_SECONDS = 5 * 60
 export const CODE_ALLOWED_ATTEMPTS = 5
 
 /**
- * The message itself, in one place, because two paths send it.
- *
- * The code is in the subject as well as the body: a phone shows the subject on
- * the lock screen, and a volunteer with gloves on should not have to open
- * anything.
+ * Longest cookie lifetime RFC 6265bis permits cleanly, refreshed on use once
+ * a day has elapsed so active barn volunteers stay signed in (ADR 0004, ADR 0008).
  */
+export const SESSION_EXPIRES_IN_SECONDS = 365 * 24 * 60 * 60
+export const SESSION_REFRESH_AFTER_SECONDS = 24 * 60 * 60
+
+export const DEV_SESSION_COOKIE_NAME = 'better-auth.session_token'
+export const PROD_SESSION_COOKIE_NAME = '__Secure-better-auth.session_token'
+
+/** Email body and lock-screen subject for sign-in OTP delivery. */
 export function codeEmail(email: string, otp: string): OutgoingEmail {
   return {
     to: email,
@@ -62,16 +48,7 @@ export function codeEmail(email: string, otp: string): OutgoingEmail {
   }
 }
 
-/**
- * The address the code was sent to, when the code is for changing your own
- * sign-in address (#68, ADR 0027).
- *
- * Deliberately **not** the message `codeEmail` sends. A volunteer who asked to
- * sign in and a volunteer who asked to move their address need to be told
- * different things by the message that arrives, and the second one has to say
- * what will happen if they did not ask — because if they did not, somebody
- * else is holding their session.
- */
+/** Distinct notice when changing an existing sign-in address (ADR 0027). */
 export function emailChangeCodeEmail(email: string, otp: string): OutgoingEmail {
   return {
     to: email,
@@ -87,12 +64,7 @@ export function emailChangeCodeEmail(email: string, otp: string): OutgoingEmail 
   }
 }
 
-/**
- * What the **old** address is told once the change has happened (ADR 0027).
- *
- * The only way a person losing their account finds out. Without it a stolen
- * session becomes a stolen account silently and permanently.
- */
+/** Security alert mailed to the prior address after a committed email change (ADR 0027). */
 export function emailChangedNotice(oldEmail: string, newEmail: string): OutgoingEmail {
   return {
     to: oldEmail,
@@ -109,198 +81,288 @@ export function emailChangedNotice(oldEmail: string, newEmail: string): Outgoing
   }
 }
 
-/**
- * How a code is stored, and the one place this application knows.
- *
- * SHA-256, base64url, unpadded — byte for byte what Better Auth's own
- * `storeOTP: 'hashed'` produces, so nothing about a code in flight changes.
- * It is spelled here rather than left to the option because `/me/email`
- * (#68, ADR 0027) has to verify a code Better Auth's own endpoints cannot:
- * `checkVerificationOTP` refuses any address without a `user` row, and the
- * whole point of a change-email code is that it is sent to an address that
- * does not have one yet. Owning the hash is what keeps that verification from
- * being a reimplementation of a library internal that could change under it.
- */
+/** Hashes a 6-digit OTP at rest using SHA-256 base64url. */
 export async function hashCode(otp: string): Promise<string> {
   return Promise.resolve(createHash('sha256').update(otp).digest('base64url'))
 }
 
-/**
- * A fresh code: `CODE_LENGTH` digits, from the system's own randomness.
- *
- * Ours rather than Better Auth's `createVerificationOTP`, for `/me/email/code`
- * alone (#68): that endpoint takes a second database connection from inside the
- * transaction `mutation` already holds one from, which at ten concurrent
- * changes is a deadlock rather than a slow path. The code is the same shape,
- * hashed by the same function, in the same row — see
- * `src/server/auth/email-change.ts` for the whole argument. Signing in still
- * goes through the library.
- */
+/** Generates a uniformly random `CODE_LENGTH`-digit decimal code. */
 export function mintCode(): string {
   let code = ''
   for (let digit = 0; digit < CODE_LENGTH; digit += 1) code += String(randomInt(10))
   return code
 }
 
-/** Whether `otp` is the code behind `stored`, compared in constant time. */
+/** Constant-time check comparing a candidate OTP against a stored SHA-256 digest. */
 export async function codeMatches(otp: string, stored: string): Promise<boolean> {
   const offered = Buffer.from(await hashCode(otp))
   const held = Buffer.from(stored)
-  // Lengths differing is itself an answer, and `timingSafeEqual` throws rather
-  // than answering it. Both sides are digests of a fixed width, so unequal
-  // lengths mean a malformed row rather than a guess.
   if (offered.length !== held.length) return false
   return timingSafeEqual(offered, held)
 }
 
-/**
- * A year, refreshed on use — which is as close to ADR 0004's *stay signed in*
- * as a browser will allow.
- *
- * **The cap is not ours.** RFC 6265bis limits a cookie's `Max-Age` to 400
- * days, and every browser enforces it, so "permanent" is not a number that can
- * be written here: a session expiring in a hundred years is a cookie the
- * browser refuses outright. ADR 0008 already said the right thing — *a long
- * expiry refreshed on use* — and this is that, with the refresh being the half
- * that does the work.
- *
- * It is not a security control and must never become one. Revocation is the
- * entire model (ADR 0008).
- *
- * **What `updateAge` refreshes today is the row, not the cookie.** Better Auth
- * emits a new `Set-Cookie` when it extends a session, and the only place this
- * application reads a session is `actorFrom`, which resolves an actor for a
- * request whose answer is an `ApiResponse` — a type that deliberately cannot
- * carry a header, because a stored answer has to be rebuildable from a status
- * and a body alone (ADR 0020, #30). So the cookie keeps the lifetime it was
- * given at sign-in and a volunteer signs in again about once a year, however
- * often they use the app. That is the honest position and it is a gap rather
- * than a design: closing it means deciding where a refreshed cookie is applied,
- * which is a question about the response layer and not about this file.
- */
-const A_YEAR_IN_SECONDS = 365 * 24 * 60 * 60
-
-/**
- * How stale a session may get before use refreshes it. A day, so that a
- * volunteer who works a shift a week never approaches the year above, and so
- * that the common case — many requests in one morning — writes once.
- */
-const REFRESH_AFTER_SECONDS = 24 * 60 * 60
-
-/**
- * Nothing here is a secret that can be missing quietly. A signing secret that
- * defaults would sign every volunteer out the day a real one was set, and ADR
- * 0004 made permanent sessions the point.
- */
-function secret(): string {
-  const configured = process.env.BETTER_AUTH_SECRET
+function signingSecret(): string {
+  const configured = process.env.SESSION_SECRET || process.env.BETTER_AUTH_SECRET
   if (configured === undefined || configured === '') {
     throw new Error('BETTER_AUTH_SECRET is not set')
   }
   return configured
 }
 
-let instance: ReturnType<typeof build> | undefined
+export function isSecureDeployment(): boolean {
+  return process.env.NODE_ENV === 'production'
+}
 
-function build() {
-  return betterAuth({
-    secret: secret(),
-    // **A fixed, reserved value, and not any rescue's origin** (#113, ADR
-    // 0030). One deployment serves several hosts now, so there is no single
-    // origin to name — and against better-auth 1.x as installed, `baseURL`
-    // decides nothing this application uses. What was checked:
-    //
-    // - **The cookie's name and `Secure` flag** come from `useSecureCookies`
-    //   below, which is set explicitly; `baseURL`'s scheme is consulted only
-    //   when that option is left undefined (`cookies/index.mjs`). So the
-    //   cookie stays `better-auth.session_token` in development and
-    //   `__Secure-better-auth.session_token` in production, exactly as before.
-    // - **The cookie's `Domain`** is derived from `baseURL` only with
-    //   `crossSubDomainCookies` enabled, which it is not — so the cookie is
-    //   host-only, which is also what keeps a rescue's cookie at its own host.
-    // - **The origin check** (`trustedOrigins`, defaulting to `baseURL`'s
-    //   origin) runs in the HTTP router and on endpoints handed a `Request`;
-    //   this application mounts no `/api/auth/*` and calls `auth().api.*`
-    //   with a body or headers alone, so it never runs.
-    // - **The router's base path** is `baseURL`'s path, for the same unmounted
-    //   router.
-    //
-    // `.invalid` (RFC 2606) so that if any of that ever changes — a mounted
-    // handler, a link in a message — it fails closed against an origin no
-    // browser can be at, rather than quietly trusting one rescue's host for
-    // all of them. `deploy/docker-compose.yml`'s old note that one origin kept
-    // "the session cookie's idea of where it is" true described nothing the
-    // library does here.
-    baseURL: 'https://caballus.invalid',
-    database: drizzleAdapter(rawDb(), {
-      provider: 'pg',
-      // Named rather than inferred, so that adding a table to `schema.ts` can
-      // never quietly hand Better Auth something it was not meant to own.
-      schema: { user: users, session: sessions, verification: verifications },
+/** Host-only session cookie name and attributes (ADR 0030, ADR 0033). */
+export function sessionCookieSpec(useSecureCookies = isSecureDeployment()): {
+  readonly name: string
+  readonly attributes: {
+    readonly httpOnly: true
+    readonly sameSite: 'lax'
+    readonly path: '/'
+    readonly maxAge: number
+    readonly secure?: true
+  }
+} {
+  return {
+    name: useSecureCookies ? PROD_SESSION_COOKIE_NAME : DEV_SESSION_COOKIE_NAME,
+    attributes: {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: SESSION_EXPIRES_IN_SECONDS,
+      ...(useSecureCookies ? { secure: true } : {}),
+    },
+  }
+}
+
+/** Signs `token` using the same `<token>.<base64Hmac>` wire encoding as Better Auth. */
+export function signSessionToken(token: string, key = signingSecret()): string {
+  const signature = createHmac('sha256', key).update(token).digest('base64')
+  return encodeURIComponent(`${token}.${signature}`)
+}
+
+/** Verifies a signed cookie value and returns the raw session token, or `null`. */
+export function verifySignedSessionCookie(rawValue: string, key = signingSecret()): string | null {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(rawValue)
+  } catch {
+    return null
+  }
+  const splitAt = decoded.lastIndexOf('.')
+  if (splitAt <= 0) return null
+  const token = decoded.slice(0, splitAt)
+  const signature = decoded.slice(splitAt + 1)
+  if (signature.length !== 44 || !signature.endsWith('=')) return null
+
+  const expected = createHmac('sha256', key).update(token).digest('base64')
+  const actualBuf = Buffer.from(signature, 'utf8')
+  const expectedBuf = Buffer.from(expected, 'utf8')
+  if (actualBuf.length !== expectedBuf.length) return null
+  return timingSafeEqual(actualBuf, expectedBuf) ? token : null
+}
+
+function serializeCookie(
+  name: string,
+  value: string,
+  options: { readonly maxAge: number; readonly secure?: boolean },
+): string {
+  const parts = [
+    `${name}=${value}`,
+    'Path=/',
+    `Max-Age=${String(options.maxAge)}`,
+    'HttpOnly',
+    'SameSite=Lax',
+  ]
+  if (options.secure === true) parts.push('Secure')
+  return parts.join('; ')
+}
+
+function parseCookies(headerValue: string | null): Map<string, string> {
+  const parsed = new Map<string, string>()
+  if (headerValue === null || headerValue === '') return parsed
+  for (const part of headerValue.split(';')) {
+    const eqAt = part.indexOf('=')
+    if (eqAt <= 0) continue
+    const key = part.slice(0, eqAt).trim()
+    const val = part.slice(eqAt + 1).trim()
+    if (key !== '') parsed.set(key, val)
+  }
+  return parsed
+}
+
+/** Extracts and verifies the session token carried in `headers`. */
+export function sessionTokenFromHeaders(headers: Headers): string | null {
+  const cookies = parseCookies(headers.get('cookie'))
+  const spec = sessionCookieSpec()
+  const raw = cookies.get(spec.name)
+  if (raw === undefined || raw === '') return null
+  return verifySignedSessionCookie(raw)
+}
+
+function sessionSetCookieHeaders(token: string): Headers {
+  const spec = sessionCookieSpec()
+  const headers = new Headers()
+  headers.append(
+    'set-cookie',
+    serializeCookie(spec.name, signSessionToken(token), {
+      maxAge: spec.attributes.maxAge,
+      secure: spec.attributes.secure === true,
     }),
-    session: {
-      expiresIn: A_YEAR_IN_SECONDS,
-      updateAge: REFRESH_AFTER_SECONDS,
-      cookieCache: {
-        // **Off, and it stays off.** A cached session in a signed cookie is a
-        // staleness window, and a staleness window is the one thing revocation
-        // cannot have when it is the only control there is (ADR 0008).
-        enabled: false,
-      },
-    },
-    advanced: {
-      // httpOnly and SameSite=Lax are Better Auth's defaults; Secure is the
-      // one that has to follow the deployment rather than the library, since
-      // development is plain http on localhost.
-      useSecureCookies: process.env.NODE_ENV === 'production',
-    },
-    // No email/password and no social provider, so nothing ever writes an
-    // `account` row — which is why this application's schema has three of
-    // Better Auth's tables rather than four.
-    emailAndPassword: { enabled: false },
-    plugins: [
-      emailOTP({
-        otpLength: CODE_LENGTH,
-        expiresIn: CODE_EXPIRES_IN_SECONDS,
-        allowedAttempts: CODE_ALLOWED_ATTEMPTS,
-        // Hashed at rest: the table is in the same database as the care
-        // record, and a five-minute credential sitting in plaintext beside it
-        // is a needless second thing to lose in one restore. Ours rather than
-        // `'hashed'`, and identical to it — see `hashCode` above for why
-        // owning the function matters to #68.
-        storeOTP: { hash: hashCode },
-        // Not the path this application signs in through — `requestCode` in
-        // `./sign-in.ts` mints the code and sends it itself, because a failure
-        // here is swallowed and the volunteer is told a code is coming when
-        // none is. It is still the same message, so that any Better Auth path
-        // that does reach it sends what a volunteer expects rather than
-        // nothing.
-        //
-        // **It refuses an Account key rather than mailing it** (ADR 0030).
-        // Every `user` is keyed by an address at a reserved domain nobody can
-        // receive at, and nothing calls this today; the refusal is so that
-        // nothing ever can — a code addressed to a key is a code nobody was
-        // meant to read, and the real address is on `volunteers`, which this
-        // plugin cannot see.
-        async sendVerificationOTP({ email, otp }) {
-          if (isAccountKey(email)) {
-            throw new Error('Refusing to mail a code to an Account key (ADR 0030)')
-          }
-          await sendEmail(codeEmail(email, otp))
-        },
-      }),
-    ],
-  })
+  )
+  return headers
+}
+
+function clearSessionHeaders(): Headers {
+  const secure = isSecureDeployment()
+  const headers = new Headers()
+  headers.append(
+    'set-cookie',
+    serializeCookie(sessionCookieSpec(secure).name, '', { maxAge: 0, secure }),
+  )
+  return headers
+}
+
+/** Canonical verification key for a Volunteer's email sign-in OTP. */
+export function signInOtpIdentifier(volunteerId: string): string {
+  return `sign-in-otp-${volunteerId}`
+}
+
+function splitAtLastColon(value: string): readonly [string, string] {
+  const at = value.lastIndexOf(':')
+  return at === -1 ? [value, ''] : [value.slice(0, at), value.slice(at + 1)]
 }
 
 /**
- * The instance, built on first use.
- *
- * Lazily, because building it reads `BETTER_AUTH_SECRET` and opens the
- * database — and a module that did that at import time would make every test
- * of every unrelated module need both.
+ * Replaces any prior OTP for `identifier`, stores a hashed 6-digit code with a
+ * 5-minute TTL, and returns the plaintext code for delivery.
  */
-export function auth(): ReturnType<typeof build> {
-  instance ??= build()
-  return instance
+export async function issueOtpIn(db: OrgScopedDatabase, identifier: string): Promise<string> {
+  await db.delete(verifications).where(eq(verifications.identifier, identifier))
+  const otp = mintCode()
+  await db.insert(verifications).values({
+    id: uuidv7(),
+    identifier,
+    value: `${await hashCode(otp)}:0`,
+    expiresAt: sqliteNowOffsetMs(CODE_EXPIRES_IN_SECONDS * 1000),
+  })
+  return otp
+}
+
+/**
+ * Atomically consumes and verifies a stored `<sha256_b64url>:<attempts>` OTP row,
+ * enforcing expiry and the 5-attempt lockout cap.
+ */
+export async function verifyOtpIn(
+  db: OrgScopedDatabase,
+  identifier: string,
+  rawCode: string,
+): Promise<'ok' | 'no_code' | 'wrong_code'> {
+  const [held] = await db
+    .delete(verifications)
+    .where(eq(verifications.identifier, identifier))
+    .returning({ value: verifications.value, expiresAt: verifications.expiresAt })
+
+  if (held === undefined || instant(held.expiresAt.getTime()) <= now()) return 'no_code'
+
+  const [stored, attempts] = splitAtLastColon(held.value)
+  if (await codeMatches(rawCode.trim(), stored)) return 'ok'
+
+  const spent = Number.parseInt(attempts, 10) + 1
+  if (spent < CODE_ALLOWED_ATTEMPTS) {
+    await db.insert(verifications).values({
+      id: uuidv7(),
+      identifier,
+      value: `${stored}:${String(spent)}`,
+      expiresAt: held.expiresAt,
+    })
+  }
+  return 'wrong_code'
+}
+
+/** Creates a durable year-long session row for `volunteerId` and builds its `Set-Cookie`. */
+export async function mintSession(
+  orgId: OrgId,
+  volunteerId: string,
+): Promise<{ readonly token: string; readonly headers: Headers }> {
+  // Touch secret before writing so missing signing config fails loudly.
+  signingSecret()
+  const token = randomBytes(32).toString('base64url')
+  await forOrg(orgId).run((db) =>
+    db.insert(sessions).values({
+      id: uuidv7(),
+      token,
+      volunteerId,
+      expiresAt: sqliteNowOffsetMs(SESSION_EXPIRES_IN_SECONDS * 1000),
+    }),
+  )
+  return { token, headers: sessionSetCookieHeaders(token) }
+}
+
+/**
+ * Resolves the active session row for `request`, pruning expired rows and
+ * extending stale ones (> 24h since issue/refresh).
+ */
+export async function readSession(
+  orgId: OrgId,
+  request: Request,
+): Promise<{ readonly volunteerId: string; readonly token: string } | null> {
+  const token = sessionTokenFromHeaders(request.headers)
+  if (token === null) return null
+
+  return forOrg(orgId).run(async (db) => {
+    const [row] = await db
+      .select({
+        id: sessions.id,
+        volunteerId: sessions.volunteerId,
+        token: sessions.token,
+        expiresAt: sessions.expiresAt,
+      })
+      .from(sessions)
+      .where(eq(sessions.token, token))
+      .limit(1)
+
+    if (row === undefined) return null
+
+    const current = now()
+    if (row.expiresAt.getTime() <= current) {
+      await db.delete(sessions).where(eq(sessions.id, row.id))
+      return null
+    }
+
+    const issuedAtApproxMs = row.expiresAt.getTime() - SESSION_EXPIRES_IN_SECONDS * 1000
+    if (issuedAtApproxMs + SESSION_REFRESH_AFTER_SECONDS * 1000 <= current) {
+      await db
+        .update(sessions)
+        .set({
+          expiresAt: sqliteNowOffsetMs(SESSION_EXPIRES_IN_SECONDS * 1000),
+          updatedAt: sqliteNow,
+        })
+        .where(eq(sessions.id, row.id))
+    }
+
+    return { volunteerId: row.volunteerId, token: row.token }
+  })
+}
+
+/** Ends only the session named by `request`'s cookie and returns cookie-clearing headers. */
+export async function endSessionFromRequest(orgId: OrgId, request: Request): Promise<Headers> {
+  const token = sessionTokenFromHeaders(request.headers)
+  if (token !== null) {
+    await forOrg(orgId).run((db) => db.delete(sessions).where(eq(sessions.token, token)))
+  }
+  return clearSessionHeaders()
+}
+
+/** Deletes all session rows held by `volunteerId` inside `db` and returns how many ended. */
+export async function deleteAllVolunteerSessionsIn(
+  db: OrgScopedDatabase,
+  volunteerId: string,
+): Promise<number> {
+  const deleted = await db
+    .delete(sessions)
+    .where(eq(sessions.volunteerId, volunteerId))
+    .returning({ id: sessions.id })
+  return deleted.length
 }

@@ -41,10 +41,10 @@ const EXPECTED_CLASS_NAME_VIOLATIONS = 4
 /** ADR 0033's Core-vs-Features boundary guardrail (0 exemptions). */
 const EXPECTED_CORE_BOUNDARY_VIOLATIONS = 3
 
-/** ADR 0016: "Today: two, two, one, zero, one, one." */
+/** ADR 0016 / ADR 0033 Phase 2: "two, one, one, zero, one, one." */
 const EXPECTED_EXEMPTIONS = {
   serverFn: 2,
-  dbClient: 2,
+  dbClient: 1,
   dayBoundary: 1,
   drizzleZod: 0,
   sentry: 1,
@@ -58,7 +58,7 @@ const EXPECTED_EXEMPTIONS = {
  * existing override's file list from one path to ten changes no number and
  * breaks no check, which is not what ADR 0016 promises.
  */
-const EXPECTED_EXEMPT_PATHS = 10
+const EXPECTED_EXEMPT_PATHS = 9
 
 const failures = []
 
