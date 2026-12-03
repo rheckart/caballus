@@ -44,7 +44,10 @@ describe.skipIf(!reachable)('bootstrap', () => {
     await owner`delete from release_versions where org_id = ${FRONT_BARN}`
     await owner`delete from volunteer_roles where org_id = ${FRONT_BARN}`
     await owner`delete from volunteers where org_id = ${FRONT_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${FRONT_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${FRONT_BARN}`
+      await owner`delete from orgs where id = ${FRONT_BARN}`
+    }
   }
 
   it('grants the founding President a release signature nobody else could ever record', async () => {
@@ -187,6 +190,107 @@ describe.skipIf(!reachable)('bootstrap', () => {
       expect(orgs).toHaveLength(1)
     })
 
+    it('creates an Organisation with every Feature off under --shape farm (ADR 0031)', async () => {
+      await runBootstrap([
+        '--org',
+        FRONT_BARN,
+        '--shape',
+        'farm',
+        'Front Barn Farm',
+        'America/New_York',
+        'Mike Dar',
+        'mike@farm.test',
+      ])
+
+      const [org] = await owner`
+        select orientation_required, release_required, consent_required,
+          uses_medication_authority, uses_leads, uses_weather, uses_supplies, uses_board,
+          uses_attendance, uses_horse_records, uses_urgent_sms
+        from orgs where id = ${FRONT_BARN}
+      `
+      expect(Object.values(org ?? {})).toEqual(Array(11).fill(false))
+      expect(await owner`select id from shift_types where org_id = ${FRONT_BARN}`).toEqual([])
+    })
+
+    it('seeds a rescue with the barn’s three Shift Types and a farm with none (#135)', async () => {
+      const run = (shape: string, org: string) =>
+        runBootstrap([
+          '--org',
+          org,
+          '--shape',
+          shape,
+          `Shaped ${shape}`,
+          'America/New_York',
+          'Grace Whittaker',
+          `grace-${shape}@barn.test`,
+        ])
+      await run('rescue', FRONT_BARN)
+
+      const rescue = await owner`
+        select id, name from shift_types where org_id = ${FRONT_BARN} order by position
+      `
+      expect(rescue.map((row) => ({ id: row.id as string, name: row.name as string }))).toEqual([
+        { id: 'feed_am', name: 'Feed AM' },
+        { id: 'lunch', name: 'Lunch' },
+        { id: 'feed_pm', name: 'Feed PM' },
+      ])
+    })
+
+    it('starts a rescue with everything on, and never reshapes one that exists', async () => {
+      const run = (shape: string) =>
+        runBootstrap([
+          '--org',
+          FRONT_BARN,
+          '--shape',
+          shape,
+          'Front Barn Horse Rescue',
+          'America/New_York',
+          'Grace Whittaker',
+          'grace@barn.test',
+        ])
+      await run('rescue')
+      await run('farm')
+
+      expect(written).toContain('already existed, so --shape changed nothing')
+      const [org] = await owner`
+        select uses_board, uses_horse_records, orientation_required from orgs where id = ${FRONT_BARN}
+      `
+      expect(org).toEqual({
+        uses_board: true,
+        uses_horse_records: true,
+        orientation_required: true,
+      })
+    })
+
+    it('makes the first officer an Owner under --role owner (ADR 0031)', async () => {
+      await runBootstrap([
+        '--org',
+        FRONT_BARN,
+        '--role',
+        'owner',
+        'Front Barn Farm',
+        'America/New_York',
+        'Mike Dar',
+        'mike@farm.test',
+      ])
+
+      expect(written).toContain('Created Front Barn Farm and its first Owner, Mike Dar')
+      const roles = await owner`select role from volunteer_roles where org_id = ${FRONT_BARN}`
+      expect(roles.map((row) => row.role)).toEqual(['owner'])
+    })
+
+    it('refuses a first officer who is not a President or an Owner', async () => {
+      await runBootstrap(['--role', 'treasurer', 'A', 'America/New_York', 'B', 'b@barn.test'])
+
+      expect(process.exitCode).toBe(2)
+    })
+
+    it('refuses a shape it does not know', async () => {
+      await runBootstrap(['--shape', 'ranch', 'A', 'America/New_York', 'B', 'b@barn.test'])
+
+      expect(process.exitCode).toBe(2)
+    })
+
     it('places the barn on create, and moves it on a run that only says --barn (#113)', async () => {
       await runBootstrap([
         '--org',
@@ -238,6 +342,7 @@ describe.skipIf(!reachable)('bootstrap', () => {
     await owner`delete from release_versions where org_id = ${id}`
     await owner`delete from volunteer_roles where org_id = ${id}`
     await owner`delete from volunteers where org_id = ${id}`
+    await owner`delete from shift_types where org_id = ${id}`
     await owner`delete from orgs where id = ${id}`
   }
 })

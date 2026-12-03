@@ -42,7 +42,7 @@ import { refusalText } from '../shared/refusals'
 import { closeBlockers, type CloseBlockerKind } from '../shared/shift-close'
 import { resolveTickStore } from '../shared/tick-store.browser'
 import { TickQueue, type TickDenial } from '../shared/tick-queue'
-import { SHIFT_TYPE_LABEL } from '../shared/shifts'
+import { shiftTypeLabel, type ShiftTypeName } from '../shared/shifts'
 
 export const Route = createFileRoute('/shifts/$shiftId')({
   component: ShiftChecklist,
@@ -79,6 +79,34 @@ const LABEL = 'mb-1 block text-sm font-medium text-foreground'
  * is told in words. Once the Shift has closed there is nothing to offer: what
  * was planned stays what was planned.
  */
+/**
+ * The pinned Contact — the Boss — at the top of the Shift, one tap from a
+ * call or a text (#141, ADR 0031). Both are the phone's own apps: `tel:` and
+ * `sms:` hand off, and Caballus sends nothing and records nothing, because it
+ * carries no message between two people.
+ */
+function Boss({ boss }: { readonly boss: NonNullable<Checklist['boss']> }) {
+  return (
+    <section
+      aria-label={`Contact ${boss.name}`}
+      className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3"
+    >
+      <div>
+        <div className="font-medium text-foreground">{boss.name}</div>
+        {boss.hours !== null && <div className="text-sm text-muted-foreground">{boss.hours}</div>}
+      </div>
+      <div className="flex gap-2">
+        <Button asChild variant="outline">
+          <a href={`tel:${boss.number}`}>Call {boss.name}</a>
+        </Button>
+        <Button asChild variant="outline">
+          <a href={`sms:${boss.number}`}>Text {boss.name}</a>
+        </Button>
+      </div>
+    </section>
+  )
+}
+
 function ShiftTiming({
   checklist,
   shiftId,
@@ -343,13 +371,19 @@ function ItemLine({
   shiftId,
   queue,
   myVolunteerId,
+  asksMedicationAuthority,
   onChanged,
+  types,
 }: {
   readonly item: Item
   readonly shiftId: string
   readonly queue: TickQueue
   readonly myVolunteerId: string | null
+  /** Whether this Organisation asks for the qualification at all (ADR 0031). */
+  readonly asksMedicationAuthority: boolean
   readonly onChanged: () => void
+  /** The Organisation's own Shift Types, for the hint and the Prep target (#135). */
+  readonly types: readonly ShiftTypeName[]
 }) {
   const unsent = queue.isUnsent(item.id)
   // The server's own answer, never overridden by a local guess — `done` reads
@@ -375,7 +409,19 @@ function ItemLine({
         />
         <span className="min-w-0">
           <strong>{KIND_LABEL[item.kind]}</strong> — {item.instructionText}
-          {item.requiresMedicationAuthority && <em> (needs Medication Authority)</em>}
+          {/* The note for this occurrence, beneath the Task's own instruction
+              — an address, never a chore's name (#137). */}
+          {item.note !== null && (
+            <span className="block font-medium text-foreground">{item.note}</span>
+          )}
+          {item.addedByName !== null && (
+            <span className="block text-sm text-muted-foreground">
+              Added by hand by {item.addedByName}
+            </span>
+          )}
+          {item.requiresMedicationAuthority && asksMedicationAuthority && (
+            <em> (needs Medication Authority)</em>
+          )}
           {item.priority === 'discretionary' && (
             <span className="text-muted-foreground"> (discretionary)</span>
           )}
@@ -383,7 +429,7 @@ function ItemLine({
           {item.assignedShiftType !== null && (
             <span className="text-muted-foreground">
               {' '}
-              — normally {SHIFT_TYPE_LABEL[item.assignedShiftType]}'s
+              — normally {shiftTypeLabel(types, item.assignedShiftType)}'s
             </span>
           )}
           {/* The unanswered question, said as one — never silently read as no work (ADR 0013). */}
@@ -396,7 +442,7 @@ function ItemLine({
           {item.prepForShiftType !== null && (
             <span className="text-muted-foreground">
               {' '}
-              — Prep owed to {SHIFT_TYPE_LABEL[item.prepForShiftType]}
+              — Prep owed to {shiftTypeLabel(types, item.prepForShiftType)}
             </span>
           )}
         </span>
@@ -480,14 +526,20 @@ function HorseAlerts({
 }
 
 /** Read-only: what this Shift is owed from an earlier one, never tickable from here (ADR 0013). */
-function PrepOwedLine({ item }: { readonly item: Item }) {
+function PrepOwedLine({
+  item,
+  types,
+}: {
+  readonly item: Item
+  readonly types: readonly ShiftTypeName[]
+}) {
   return (
     <li className="border-b border-border py-2 first:pt-0 last:border-b-0 last:pb-0">
       <strong>{KIND_LABEL[item.kind]}</strong> — {item.instructionText}
       {item.prepForShiftType !== null && (
         <span className="text-muted-foreground">
           {' '}
-          — Prep owed to {SHIFT_TYPE_LABEL[item.prepForShiftType]}
+          — Prep owed to {shiftTypeLabel(types, item.prepForShiftType)}
         </span>
       )}
       <span className="text-muted-foreground">
@@ -585,6 +637,227 @@ function ShiftNotes({
 }
 
 /**
+ * Reporting something seen, from the Shift itself — offered only at an
+ * Organisation that does not use Attendance, where there is no sign-in
+ * screen to record one from and the Observation attaches to this Shift
+ * instead (ADR 0031). The person who saw the leaning fence post never loses
+ * the way to say so; it reaches this Shift's close like any other.
+ */
+function ReportSection({
+  shiftId,
+  onChanged,
+}: {
+  readonly shiftId: string
+  readonly onChanged: () => void
+}) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  const submit = useCallback(
+    async (event: FormEvent) => {
+      event.preventDefault()
+      setBusy(true)
+      setProblem(null)
+      try {
+        await client.post('/observations', { shiftId, text })
+        setText('')
+        onChanged()
+      } catch (error: unknown) {
+        setProblem(refusalText(error))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [shiftId, text, onChanged],
+  )
+
+  return (
+    <section className={CARD}>
+      <h2 className="m-0 mb-3">Report something</h2>
+      <form onSubmit={(event) => void submit(event)}>
+        <label
+          htmlFor="observation-text"
+          className="mb-1 block text-sm font-medium text-foreground"
+        >
+          What did you see?
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id="observation-text"
+            className="max-w-96 flex-1 basis-52"
+            value={text}
+            maxLength={2000}
+            onChange={(event) => setText(event.target.value)}
+          />
+          <Button type="submit" disabled={busy || text.trim() === ''}>
+            Record
+          </Button>
+        </div>
+      </form>
+      {problem !== null && (
+        <AlertBox variant="destructive" className="mt-3">
+          <AlertTitle>
+            <Refusal>{problem}</Refusal>
+          </AlertTitle>
+        </AlertBox>
+      )}
+    </section>
+  )
+}
+
+type Tasks = Answers<typeof contract, '/tasks'>['tasks']
+
+/**
+ * Adding an Item by hand to this Shift, with a note (#137, ADR 0031) — for a
+ * holder of `roster` or `horse_care`, the door a Pop-up already is. It names a
+ * catalogue Task and never a chore of its own; the same Task may be added
+ * twice. Online only, like the write (`neverQueued`): an instruction is not
+ * true until the people doing the work can read it.
+ */
+function AddByHand({
+  shiftId,
+  horseRecordsEnabled,
+  onChanged,
+}: {
+  readonly shiftId: string
+  readonly horseRecordsEnabled: boolean
+  readonly onChanged: () => void
+}) {
+  const [tasks, setTasks] = useState<Tasks | null>(null)
+  const [subjects, setSubjects] = useState<{
+    horse: readonly { id: string; name: string }[]
+    space: readonly { id: string; name: string }[]
+  }>({ horse: [], space: [] })
+  const [taskId, setTaskId] = useState('')
+  const [subjectId, setSubjectId] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  useEffect(() => {
+    let current = true
+    Promise.all([client.get('/tasks'), client.get('/spaces')])
+      .then(async ([catalogue, spaces]) => {
+        const visibleTasks = horseRecordsEnabled
+          ? catalogue.tasks
+          : catalogue.tasks.filter((task) => task.subjectKind !== 'horse')
+        const needsHorses =
+          horseRecordsEnabled && visibleTasks.some((task) => task.subjectKind === 'horse')
+        const horses = needsHorses ? (await client.get('/horses')).horses : []
+        if (!current) return
+        setTasks(visibleTasks)
+        setSubjects({
+          horse: horses.filter((horse) => horse.departedOn === null),
+          space: spaces.spaces.filter((space) => space.retiredOn === null),
+        })
+      })
+      .catch((error: unknown) => {
+        if (current) setProblem(refusalText(error))
+      })
+    return () => {
+      current = false
+    }
+  }, [horseRecordsEnabled])
+
+  const task = tasks?.find((candidate) => candidate.id === taskId) ?? null
+  const choices = task === null || task.subjectKind === 'rescue' ? [] : subjects[task.subjectKind]
+
+  const submit = useCallback(
+    async (event: FormEvent) => {
+      event.preventDefault()
+      setBusy(true)
+      setProblem(null)
+      try {
+        await client.post('/items/hand', {
+          shiftId,
+          taskId,
+          subjectId: subjectId === '' ? null : subjectId,
+          note: note.trim() === '' ? null : note,
+        })
+        setNote('')
+        onChanged()
+      } catch (error: unknown) {
+        setProblem(refusalText(error))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [shiftId, taskId, subjectId, note, onChanged],
+  )
+
+  const select = 'h-11 max-w-96 rounded-md border border-border bg-background px-2 text-foreground'
+
+  return (
+    <section className={CARD}>
+      <h2 className="m-0 mb-3">Add work to this Shift</h2>
+      <form className="grid gap-3" onSubmit={(event) => void submit(event)}>
+        <label className="grid gap-1 text-sm font-medium text-foreground">
+          Task
+          <select
+            className={select}
+            value={taskId}
+            onChange={(event) => {
+              setTaskId(event.target.value)
+              setSubjectId('')
+            }}
+          >
+            <option value="">Pick a Task</option>
+            {(tasks ?? []).map((candidate) => (
+              <option key={candidate.id} value={candidate.id}>
+                {candidate.instructionText}
+              </option>
+            ))}
+          </select>
+        </label>
+        {task !== null && task.subjectKind !== 'rescue' && (
+          <label className="grid gap-1 text-sm font-medium text-foreground">
+            {task.subjectKind === 'horse' ? 'Horse' : 'Space'}
+            <select
+              className={select}
+              value={subjectId}
+              onChange={(event) => setSubjectId(event.target.value)}
+            >
+              <option value="">Pick one</option>
+              {choices.map((choice) => (
+                <option key={choice.id} value={choice.id}>
+                  {choice.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="grid gap-1 text-sm font-medium text-foreground">
+          Note for this one (optional)
+          <Input
+            className="max-w-96"
+            value={note}
+            maxLength={500}
+            placeholder="14 Mill Lane"
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </label>
+        <div>
+          <Button
+            type="submit"
+            disabled={busy || task === null || (task.subjectKind !== 'rescue' && subjectId === '')}
+          >
+            Add
+          </Button>
+        </div>
+      </form>
+      {problem !== null && (
+        <AlertBox variant="destructive" className="mt-3">
+          <AlertTitle>
+            <Refusal>{problem}</Refusal>
+          </AlertTitle>
+        </AlertBox>
+      )}
+    </section>
+  )
+}
+
+/**
  * The close gate: blockers computed by the one pure function the write
  * itself checks, folding in this phone's own Unsent count beside the two the
  * server already read (ADR 0013, ADR 0014, #45).
@@ -593,21 +866,26 @@ function CloseSection({
   checklist,
   shiftId,
   unsentCount,
+  usesAttendance,
   onClosed,
 }: {
   readonly checklist: Checklist
   readonly shiftId: string
   readonly unsentCount: number
+  readonly usesAttendance: boolean
   readonly onClosed: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
 
-  const blockers = closeBlockers({
-    unsentCount,
-    openAttendanceCount: checklist.openAttendanceCount,
-    undispositionedObservationCount: checklist.undispositionedObservationCount,
-  })
+  const blockers = closeBlockers(
+    {
+      unsentCount,
+      openAttendanceCount: checklist.openAttendanceCount,
+      undispositionedObservationCount: checklist.undispositionedObservationCount,
+    },
+    { attendance: usesAttendance },
+  )
 
   const close = useCallback(async () => {
     setBusy(true)
@@ -667,6 +945,14 @@ export function ShiftChecklist() {
   const [checklist, setChecklist] = useState<Checklist | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [myVolunteerId, setMyVolunteerId] = useState<string | null>(null)
+  // Today's shape if `/me` cannot be read at all; the checklist is not drawn
+  // until it has answered or failed, so neither a rescue's Medicate warning
+  // nor a farm's missing sign-in flickers in and out (#60's half-loaded rule).
+  const [meAnswered, setMeAnswered] = useState(false)
+  const [asksMedicationAuthority, setAsksMedicationAuthority] = useState(true)
+  const [usesAttendance, setUsesAttendance] = useState(true)
+  const [usesHorseRecords, setUsesHorseRecords] = useState(true)
+  const [addsByHand, setAddsByHand] = useState(false)
   const queue = useTickQueue()
 
   const load = useCallback(async () => {
@@ -689,9 +975,18 @@ export function ShiftChecklist() {
     client
       .get('/me')
       .then((me) => {
-        if (current) setMyVolunteerId(me.volunteerId)
+        if (!current) return
+        setMyVolunteerId(me.volunteerId)
+        setAsksMedicationAuthority(me.settings.medication_authority)
+        setUsesAttendance(me.settings.attendance)
+        setUsesHorseRecords(me.settings.horse_records)
+        setAddsByHand(me.domainScopes.includes('roster') || me.domainScopes.includes('horse_care'))
+        setMeAnswered(true)
       })
-      .catch((error: unknown) => report(error, { where: 'shift-checklist-me' }))
+      .catch((error: unknown) => {
+        report(error, { where: 'shift-checklist-me' })
+        if (current) setMeAnswered(true)
+      })
     return () => {
       current = false
     }
@@ -741,7 +1036,7 @@ export function ShiftChecklist() {
     )
   }
 
-  if (checklist === null || shiftId === undefined) {
+  if (checklist === null || !meAnswered || shiftId === undefined) {
     return (
       <main>
         <Loading what="the checklist" />
@@ -753,7 +1048,7 @@ export function ShiftChecklist() {
     return (
       <main>
         <h1>
-          {SHIFT_TYPE_LABEL[checklist.shiftType]} — {checklist.day}
+          {shiftTypeLabel(checklist.shiftTypes, checklist.shiftType)} — {checklist.day}
         </h1>
         {/* Before the checklist is fixed, too: a farrier coming at seven is
             known the evening before, when nothing has materialized yet. */}
@@ -775,11 +1070,13 @@ export function ShiftChecklist() {
   return (
     <main>
       <h1>
-        {SHIFT_TYPE_LABEL[checklist.shiftType]} — {checklist.day}
+        {shiftTypeLabel(checklist.shiftTypes, checklist.shiftType)} — {checklist.day}
       </h1>
       <p className="mb-4">
         <Link to="/shifts">Back to my shifts</Link>
       </p>
+
+      {checklist.boss !== null && <Boss boss={checklist.boss} />}
 
       {queue.blocked && (
         <AlertBox variant="destructive" className="mb-4">
@@ -817,7 +1114,7 @@ export function ShiftChecklist() {
           <h2 className="m-0 mb-3">Prep owed to this Shift</h2>
           <ul className="m-0 list-none p-0">
             {checklist.prepOwed.map((item) => (
-              <PrepOwedLine key={item.id} item={item} />
+              <PrepOwedLine key={item.id} item={item} types={checklist.shiftTypes} />
             ))}
           </ul>
         </section>
@@ -837,11 +1134,13 @@ export function ShiftChecklist() {
               <ul className="m-0 list-none p-0">
                 {card.items.map((item) => (
                   <ItemLine
+                    types={checklist.shiftTypes}
                     key={item.id}
                     item={item}
                     shiftId={shiftId}
                     queue={queue}
                     myVolunteerId={myVolunteerId}
+                    asksMedicationAuthority={asksMedicationAuthority}
                     onChanged={() => void load()}
                   />
                 ))}
@@ -855,11 +1154,13 @@ export function ShiftChecklist() {
               <ul className="m-0 list-none p-0">
                 {card.items.map((item) => (
                   <ItemLine
+                    types={checklist.shiftTypes}
                     key={item.id}
                     item={item}
                     shiftId={shiftId}
                     queue={queue}
                     myVolunteerId={myVolunteerId}
+                    asksMedicationAuthority={asksMedicationAuthority}
                     onChanged={() => void load()}
                   />
                 ))}
@@ -873,11 +1174,13 @@ export function ShiftChecklist() {
               <ul className="m-0 list-none p-0">
                 {arranged.rescue.map((item) => (
                   <ItemLine
+                    types={checklist.shiftTypes}
                     key={item.id}
                     item={item}
                     shiftId={shiftId}
                     queue={queue}
                     myVolunteerId={myVolunteerId}
+                    asksMedicationAuthority={asksMedicationAuthority}
                     onChanged={() => void load()}
                   />
                 ))}
@@ -887,10 +1190,23 @@ export function ShiftChecklist() {
         </>
       )}
 
+      {addsByHand && checklist.closedAt === null && (
+        <AddByHand
+          shiftId={shiftId}
+          horseRecordsEnabled={usesHorseRecords}
+          onChanged={() => void load()}
+        />
+      )}
+
+      {!usesAttendance && checklist.closedAt === null && (
+        <ReportSection shiftId={shiftId} onChanged={() => void load()} />
+      )}
+
       <CloseSection
         checklist={checklist}
         shiftId={shiftId}
         unsentCount={queue.pendingCount}
+        usesAttendance={usesAttendance}
         onClosed={() => void load()}
       />
     </main>

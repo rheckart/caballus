@@ -13,16 +13,17 @@
  * a mistyped instruction is a correction rather than a new plan somebody
  * executed under the old one.
  */
-import { eq } from 'drizzle-orm'
+import { asc, eq, max } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { tasks } from '../../db/schema'
-import type { ShiftType } from '../../shared/feed-schedule'
 import type { TaskPeriod, TaskPriority, TaskSubjectKind } from '../../shared/materialization'
 import type { ConditionName } from '../../shared/weather'
 import { audit, type AuditEntry } from '../roster/audit'
+import { pipelineHere } from '../composition'
 import { recorded, refused, type Recorded } from './outcome'
+import { shiftTypeForNewWork } from '../shifts/types'
 
 export { type Recorded, type Refusal } from './outcome'
 
@@ -32,7 +33,7 @@ export interface NewTask {
   readonly period: TaskPeriod
   readonly requiresMedicationAuthority: boolean
   readonly conditionName?: ConditionName | null
-  readonly prepForShiftType?: ShiftType | null
+  readonly prepForShiftType?: string | null
   readonly toleranceCount?: number | null
   readonly closing: boolean
   readonly instructionText: string
@@ -45,8 +46,19 @@ export async function createTask(
   actorVolunteerId: string,
   details: NewTask,
 ): Promise<Recorded<{ id: string }>> {
+  const pipeline = await pipelineHere(db)
+  if (!pipeline.allowedTaskSubjects.includes(details.subjectKind)) {
+    return refused('horse_records_not_used')
+  }
+  if (details.prepForShiftType !== undefined && details.prepForShiftType !== null) {
+    const named = await shiftTypeForNewWork(db, details.prepForShiftType)
+    if (!named.ok) return refused(named.because)
+  }
   const id = uuidv7()
   const instructionText = details.instructionText.trim()
+  // A new Task goes to the end of the list; the Organisation moves it from
+  // there (#136).
+  const [last] = await db.select({ position: max(tasks.position) }).from(tasks)
   await db.insert(tasks).values({
     id,
     orgId,
@@ -59,6 +71,7 @@ export async function createTask(
     toleranceCount: details.toleranceCount ?? null,
     closing: details.closing,
     instructionText,
+    position: (last?.position ?? 0) + 1,
     createdBy: actorVolunteerId,
   })
 
@@ -74,7 +87,7 @@ interface TaskEdit {
   readonly priority?: TaskPriority
   readonly requiresMedicationAuthority?: boolean
   readonly conditionName?: ConditionName | null
-  readonly prepForShiftType?: ShiftType | null
+  readonly prepForShiftType?: string | null
   readonly toleranceCount?: number | null
   readonly closing?: boolean
   readonly instructionText?: string
@@ -109,6 +122,14 @@ export async function editTask(
     .where(eq(tasks.id, about.taskId))
     .limit(1)
   if (existing === undefined) return refused('task_not_found')
+  if (
+    about.prepForShiftType !== undefined &&
+    about.prepForShiftType !== null &&
+    about.prepForShiftType !== existing.prepForShiftType
+  ) {
+    const named = await shiftTypeForNewWork(db, about.prepForShiftType)
+    if (!named.ok) return refused(named.because)
+  }
 
   const before = existing
   const after = {
@@ -153,6 +174,55 @@ export async function editTask(
     await db.update(tasks).set(next).where(eq(tasks.id, about.taskId))
   }
   await audit(db, orgId, actorVolunteerId, entries)
+
+  return recorded(null)
+}
+
+/**
+ * Moves one Task to a place in the list, and renumbers the rest densely
+ * around it (#136, ADR 0031).
+ *
+ * Current state with an audit entry for the Task that moved — the others
+ * shift by one because of it, and that entry is what explains them. A place
+ * past the end is the end. The order is read from the Task whenever a Shift is
+ * shown, never fixed into an Item, so this moves today's Work Surface too.
+ */
+export async function moveTask(
+  db: OrgScopedDatabase,
+  orgId: OrgId,
+  actorVolunteerId: string,
+  about: { readonly taskId: string; readonly position: number },
+): Promise<Recorded> {
+  const listed = await db
+    .select({ id: tasks.id, position: tasks.position })
+    .from(tasks)
+    .orderBy(asc(tasks.position), asc(tasks.createdAt), asc(tasks.id))
+  const from = listed.findIndex((task) => task.id === about.taskId)
+  const moving = listed[from]
+  if (moving === undefined) return refused('task_not_found')
+
+  const to = Math.min(Math.max(about.position, 1), listed.length) - 1
+  const order = listed.filter((task) => task.id !== about.taskId)
+  order.splice(to, 0, moving)
+
+  for (const [index, task] of order.entries()) {
+    if (task.position === index + 1) continue
+    await db
+      .update(tasks)
+      .set({ position: index + 1 })
+      .where(eq(tasks.id, task.id))
+  }
+  if (moving.position !== to + 1) {
+    await audit(db, orgId, actorVolunteerId, [
+      {
+        entity: 'task',
+        entityId: about.taskId,
+        field: 'position',
+        before: String(moving.position),
+        after: String(to + 1),
+      },
+    ])
+  }
 
   return recorded(null)
 }

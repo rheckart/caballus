@@ -31,8 +31,8 @@ import {
   volunteers,
 } from '../../db/schema'
 import { currentFeedSchedulesByHorse } from '../horses/feed-schedules'
+import { pipelineHere } from '../composition'
 import { resolveConditions, windowFor, type HourReading } from '../../shared/conditions'
-import { isShiftType, type ShiftType } from '../../shared/feed-schedule'
 import { isItemOutcome, isOverdue, type ItemOutcome } from '../../shared/item-outcomes'
 import {
   materializeDay,
@@ -42,6 +42,7 @@ import {
   type ShiftOccurrence,
   type TaskCatalog,
 } from '../../shared/materialization'
+import { inTaskOrder } from '../../shared/prep-queue'
 import { instant, type DayString, type Instant } from '../../shared/time'
 import { conditionsScoped, isConditionName, type ConditionName } from '../../shared/weather'
 import { currentTaskAssignments, taskList, type TaskAssignmentRow } from './assignments'
@@ -55,7 +56,7 @@ async function shiftsOfDay(
   db: OrgScopedDatabase,
   day: DayString,
 ): Promise<
-  readonly { readonly id: string; readonly shiftType: ShiftType; readonly startTime: string }[]
+  readonly { readonly id: string; readonly shiftType: string; readonly startTime: string }[]
 > {
   const rows = await db
     .select({ id: shifts.id, shiftType: shifts.shiftType, startTime: shifts.startTime })
@@ -63,8 +64,9 @@ async function shiftsOfDay(
     .where(eq(shifts.day, day))
     .orderBy(shifts.startTime)
 
+  // A Pop-up names no Shift Type (#135), and only it does.
   return rows.flatMap((row) =>
-    isShiftType(row.shiftType) ? [{ ...row, shiftType: row.shiftType }] : [],
+    row.shiftType === null ? [] : [{ ...row, shiftType: row.shiftType }],
   )
 }
 
@@ -168,14 +170,24 @@ export async function materializeDayFor(
   day: DayString,
   timeZone: string,
 ): Promise<MaterializationResult> {
+  const pipeline = await pipelineHere(db)
+  const includeHorses = pipeline.includesHorseMaterialization
+  const includeFeedSchedules = pipeline.includesFeedScheduleMaterialization
+  const evaluatesWeather = pipeline.evaluatesWeatherConditions
+  const allowedSubjects = new Set(pipeline.allowedTaskSubjects)
+
   const [shiftRows, taskRows, assignmentRows, horseRows, spaceRows, feedByHorse] =
     await Promise.all([
       shiftsOfDay(db, day),
       taskList(db),
       currentTaskAssignments(db, day),
-      db.select({ id: horses.id }).from(horses).where(isNull(horses.departedOn)),
+      includeHorses
+        ? db.select({ id: horses.id }).from(horses).where(isNull(horses.departedOn))
+        : Promise.resolve([]),
       db.select({ id: spaces.id }).from(spaces),
-      currentFeedSchedulesByHorse(db, day),
+      includeFeedSchedules
+        ? currentFeedSchedulesByHorse(db, day)
+        : Promise.resolve(new Map<string, never[]>()),
     ])
 
   const shiftOccurrences: readonly ShiftOccurrence[] = shiftRows.map((row) => ({
@@ -192,17 +204,22 @@ export async function materializeDayFor(
     }
   }
 
-  const tasks: readonly TaskCatalog[] = taskRows
+  const eligibleTasks = taskRows.filter((task) => allowedSubjects.has(task.subjectKind))
+  const tasks: readonly TaskCatalog[] = evaluatesWeather
+    ? eligibleTasks
+    : eligibleTasks.map((task) => ({ ...task, conditionName: null }))
 
   const assignments: TaskAssignmentRow[] = [...assignmentRows]
 
-  const conditionAnswers = await conditionAnswersForDay(
-    db,
-    day,
-    timeZone,
-    shiftRows,
-    horseRows.map((row) => row.id),
-  )
+  const conditionAnswers = evaluatesWeather
+    ? await conditionAnswersForDay(
+        db,
+        day,
+        timeZone,
+        shiftRows,
+        horseRows.map((row) => row.id),
+      )
+    : []
 
   const materialized = materializeDay({
     day,
@@ -263,9 +280,9 @@ export interface ChecklistItem {
   readonly priority: 'essential' | 'discretionary'
   readonly requiresMedicationAuthority: boolean
   readonly instructionText: string
-  readonly assignedShiftType: ShiftType | null
+  readonly assignedShiftType: string | null
   readonly assignmentUndecided: boolean
-  readonly prepForShiftType: ShiftType | null
+  readonly prepForShiftType: string | null
   readonly closing: boolean
   readonly conditionName: ConditionName | null
   /** Whether the latest claim against this Item is `done` (ADR 0013, #42). */
@@ -282,6 +299,12 @@ export interface ChecklistItem {
   readonly overdue: boolean
   readonly assignedToVolunteerId: string | null
   readonly assignedToVolunteerName: string | null
+  /** The Item's Task's place in the list, read now (#136); null for Feed and Medicate. */
+  readonly taskPosition: number | null
+  /** The note for this occurrence, on a hand-added Item alone (#137). */
+  readonly note: string | null
+  /** Who added this Item by hand, or null for one materialization derived. */
+  readonly addedByName: string | null
 }
 
 export interface Checklist {
@@ -304,7 +327,7 @@ export interface Checklist {
  */
 export async function checklistForShift(
   db: OrgScopedDatabase,
-  shift: { readonly id: string; readonly day: DayString; readonly shiftType: ShiftType },
+  shift: { readonly id: string; readonly day: DayString; readonly shiftType: string },
   timeZone: string,
 ): Promise<Checklist> {
   // Prep crosses midnight (feed cans and bedding carts filled "for next
@@ -346,19 +369,26 @@ export async function checklistForShift(
     ),
     namesOf(
       db,
-      allRows.flatMap((row) =>
-        row.assignedToVolunteerId === null ? [] : [row.assignedToVolunteerId],
-      ),
+      allRows.flatMap((row) => [
+        ...(row.assignedToVolunteerId === null ? [] : [row.assignedToVolunteerId]),
+        ...(row.addedBy === null ? [] : [row.addedBy]),
+      ]),
     ),
     overdueFor(db, allRows),
   ])
 
-  const materialized = ownRows.length > 0
+  // A hand-added Item is not the day being fixed (#137): `materialized` stays
+  // the honest answer about whether a run has happened.
+  const materialized = ownRows.some((row) => row.addedBy === null)
 
   return {
     materialized,
-    items: ownRows.map((row) => view(row, stallNames, outcomes, assignedNames, overdueById)),
-    prepOwed: prepRows.map((row) => view(row, stallNames, outcomes, assignedNames, overdueById)),
+    items: inTaskOrder(
+      ownRows.map((row) => view(row, stallNames, outcomes, assignedNames, overdueById)),
+    ),
+    prepOwed: inTaskOrder(
+      prepRows.map((row) => view(row, stallNames, outcomes, assignedNames, overdueById)),
+    ),
   }
 }
 
@@ -388,9 +418,12 @@ async function overdueFor(
     readonly horseId: string | null
     readonly spaceId: string | null
     readonly toleranceCount: number | null
+    readonly addedBy: string | null
   }[],
 ): Promise<ReadonlyMap<string, boolean>> {
-  const candidates = rows.filter((row) => row.taskId !== null && row.toleranceCount !== null)
+  const candidates = rows.filter(
+    (row) => row.taskId !== null && row.toleranceCount !== null && row.addedBy === null,
+  )
   const entries = await Promise.all(
     candidates.map(async (row) => {
       const priorSkips = await priorConsecutiveSkips(db, row)
@@ -401,7 +434,7 @@ async function overdueFor(
 }
 
 /** Every horse's own stall, by horse id — the Board's own `stall` kind (ADR 0002). */
-async function stallNamesFor(db: OrgScopedDatabase): Promise<ReadonlyMap<string, string>> {
+export async function stallNamesFor(db: OrgScopedDatabase): Promise<ReadonlyMap<string, string>> {
   const rows = await db
     .select({ horseId: horseSpaceAssignments.horseId, stallName: spaces.name })
     .from(horseSpaceAssignments)
@@ -411,7 +444,7 @@ async function stallNamesFor(db: OrgScopedDatabase): Promise<ReadonlyMap<string,
   return new Map(rows.map((row) => [row.horseId, row.stallName]))
 }
 
-interface LatestOutcome {
+export interface LatestOutcome {
   readonly outcome: ItemOutcome
   readonly reason: string | null
   readonly at: Instant
@@ -424,7 +457,7 @@ interface LatestOutcome {
  * 0013 makes an Item's current outcome the newest of its append-only series,
  * never a value overwritten in place.
  */
-async function outcomesFor(
+export async function outcomesFor(
   db: OrgScopedDatabase,
   itemIds: readonly string[],
 ): Promise<ReadonlyMap<string, LatestOutcome>> {
@@ -478,7 +511,10 @@ const SELECTED = {
   conditionName: items.conditionName,
   taskId: items.taskId,
   toleranceCount: tasksTable.toleranceCount,
+  taskPosition: tasksTable.position,
   assignedToVolunteerId: items.assignedToVolunteerId,
+  addedBy: items.addedBy,
+  note: items.note,
 }
 
 function view(
@@ -500,7 +536,10 @@ function view(
     readonly conditionName: string | null
     readonly taskId: string | null
     readonly toleranceCount: number | null
+    readonly taskPosition: number | null
     readonly assignedToVolunteerId: string | null
+    readonly addedBy: string | null
+    readonly note: string | null
   },
   stallNames: ReadonlyMap<string, string>,
   outcomes: ReadonlyMap<string, LatestOutcome>,
@@ -522,15 +561,9 @@ function view(
     priority: row.priority === 'discretionary' ? 'discretionary' : 'essential',
     requiresMedicationAuthority: row.requiresMedicationAuthority,
     instructionText: row.instructionText,
-    assignedShiftType:
-      row.assignedShiftType !== null && isShiftType(row.assignedShiftType)
-        ? row.assignedShiftType
-        : null,
+    assignedShiftType: row.assignedShiftType,
     assignmentUndecided: row.assignmentUndecided,
-    prepForShiftType:
-      row.prepForShiftType !== null && isShiftType(row.prepForShiftType)
-        ? row.prepForShiftType
-        : null,
+    prepForShiftType: row.prepForShiftType,
     closing: row.closing,
     conditionName:
       row.conditionName !== null && isConditionName(row.conditionName) ? row.conditionName : null,
@@ -548,5 +581,8 @@ function view(
       row.assignedToVolunteerId === null
         ? null
         : (assignedNames.get(row.assignedToVolunteerId) ?? null),
+    taskPosition: row.taskPosition,
+    note: row.note,
+    addedByName: row.addedBy === null ? null : (assignedNames.get(row.addedBy) ?? null),
   }
 }

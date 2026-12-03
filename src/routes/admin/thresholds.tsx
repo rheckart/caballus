@@ -261,32 +261,36 @@ function Thresholds() {
         </Button>
       </section>
 
-      <section className={CARD}>
-        <h2 className="mt-0">Decisions owed</h2>
-        {owed.length === 0 ? (
-          <p className="m-0 text-[13px] leading-snug text-muted-foreground">
-            Every horse has a sheet and a blanket number, or has been put on the rescue’s.
-          </p>
-        ) : (
-          <ul className="my-3 list-none rounded-md bg-card-tint-peach px-4 py-3 text-sm text-brand-orange-deep dark:border dark:border-card-tint-peach/40 dark:bg-transparent dark:text-card-tint-peach">
-            {owed.map((horse) => (
-              <li key={horse.horseId} className="mb-1 last:mb-0">
-                {horse.horseName} —{' '}
-                {horse.undecided.map((kind) => KIND_LABEL[kind].toLowerCase()).join(' and ')}{' '}
-                <em>not yet decided</em>; the rescue’s number is being used meanwhile.
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {listed.perHorseEnabled && (
+        <>
+          <section className={CARD}>
+            <h2 className="mt-0">Decisions owed</h2>
+            {owed.length === 0 ? (
+              <p className="m-0 text-[13px] leading-snug text-muted-foreground">
+                Every horse has a sheet and a blanket number, or has been put on the rescue’s.
+              </p>
+            ) : (
+              <ul className="my-3 list-none rounded-md bg-card-tint-peach px-4 py-3 text-sm text-brand-orange-deep dark:border dark:border-card-tint-peach/40 dark:bg-transparent dark:text-card-tint-peach">
+                {owed.map((horse) => (
+                  <li key={horse.horseId} className="mb-1 last:mb-0">
+                    {horse.horseName} —{' '}
+                    {horse.undecided.map((kind) => KIND_LABEL[kind].toLowerCase()).join(' and ')}{' '}
+                    <em>not yet decided</em>; the rescue’s number is being used meanwhile.
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
-      <section className={CARD}>
-        <h2 className="mt-0">Each horse</h2>
-        {listed.horses.length === 0 && <Empty>No horses yet.</Empty>}
-        {listed.horses.map((horse) => (
-          <Horse key={horse.horseId} horse={horse} today={listed.today} act={act} />
-        ))}
-      </section>
+          <section className={CARD}>
+            <h2 className="mt-0">Each horse</h2>
+            {listed.horses.length === 0 && <Empty>No horses yet.</Empty>}
+            {listed.horses.map((horse) => (
+              <Horse key={horse.horseId} horse={horse} today={listed.today} act={act} />
+            ))}
+          </section>
+        </>
+      )}
     </main>
   )
 }

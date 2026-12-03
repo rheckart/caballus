@@ -14,13 +14,14 @@
  * automatic join recognises. `src/server/shifts/authority.ts` is asked
  * directly instead, the same module the automatic join itself calls.
  */
-import { and, desc, eq, isNull } from 'drizzle-orm'
+import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { attendance, horses, observations, products, shiftRoster, spaces } from '../../db/schema'
 import { isObservationSubjectKind, type ObservationSubjectKind } from '../../shared/observations'
 import { now } from '../../shared/time'
+import { pipelineHere } from '../composition'
 import type { Actor } from '../request-context'
 import { holdsShiftAuthority } from '../shifts/authority'
 import { addShiftNote } from '../shifts/notes'
@@ -97,6 +98,53 @@ async function openAttendanceRow(
   return row ?? null
 }
 
+/**
+ * What an Observation attaches to (ADR 0031's amendment of ADRs 0012 and
+ * 0014): the recorder's own open Attendance where the Organisation uses
+ * Attendance, as it always has, and otherwise their live roster row on the
+ * Shift named — so the person who saw the leaning fence post never loses the
+ * way to say so. Without Attendance there is no Visit, so a recorder on no
+ * Shift is refused rather than attached to nothing.
+ */
+async function anchorFor(
+  db: OrgScopedDatabase,
+  volunteerId: string,
+  shiftId: string | null,
+): Promise<
+  Recorded<{ attendanceId: string; shiftId: null } | { attendanceId: null; shiftId: string }>
+> {
+  const pipeline = await pipelineHere(db)
+  if (pipeline.observationAttachmentMode === 'attendance') {
+    const open = await openAttendanceRow(db, volunteerId, shiftId)
+    if (open === null) return refused('attendance_not_found')
+    return recorded({ attendanceId: open.id, shiftId: null })
+  }
+
+  if (shiftId === null) return refused('shift_required')
+  const [rostered] = await db
+    .select({ id: shiftRoster.id })
+    .from(shiftRoster)
+    .where(
+      and(
+        eq(shiftRoster.shiftId, shiftId),
+        eq(shiftRoster.volunteerId, volunteerId),
+        isNull(shiftRoster.endedAt),
+      ),
+    )
+    .limit(1)
+  if (rostered === undefined) return refused('recorder_not_rostered')
+  return recorded({ attendanceId: null, shiftId })
+}
+
+/**
+ * The Shift an Observation belongs to, whichever it is anchored to: its own
+ * `shift_id`, or its Attendance's — null for a Visit. Read beside a left join
+ * of `attendance`, which every reader that needs it already makes.
+ */
+export const observationShift = sql<
+  string | null
+>`coalesce(${observations.shiftId}, ${attendance.shiftId})`
+
 export async function recordObservation(
   db: OrgScopedDatabase,
   orgId: OrgId,
@@ -134,14 +182,14 @@ export async function recordObservation(
   const subject = await resolveSubject(db, about)
   if (!subject.ok) return subject
 
-  const openAttendance = await openAttendanceRow(db, actor.volunteerId, shiftId)
-  if (openAttendance === null) return refused('attendance_not_found')
+  const anchor = await anchorFor(db, actor.volunteerId, shiftId)
+  if (!anchor.ok) return anchor
 
   const id = uuidv7()
   await db.insert(observations).values({
     id,
     orgId,
-    attendanceId: openAttendance.id,
+    ...anchor.value,
     text,
     subjectKind: subject.value.kind,
     subjectId: subject.value.id,
@@ -220,24 +268,19 @@ export async function dispositionShiftObservation(
   const [row] = await db
     .select({
       id: observations.id,
-      attendanceId: observations.attendanceId,
+      shiftId: observationShift,
       text: observations.text,
       subjectKind: observations.subjectKind,
       subjectId: observations.subjectId,
       dispositionedAt: observations.dispositionedAt,
     })
     .from(observations)
+    .leftJoin(attendance, eq(attendance.id, observations.attendanceId))
     .where(eq(observations.id, about.observationId))
     .limit(1)
   if (row === undefined) return refused('observation_not_found')
   if (row.dispositionedAt !== null) return refused('already_dispositioned')
-
-  const [att] = await db
-    .select({ shiftId: attendance.shiftId })
-    .from(attendance)
-    .where(eq(attendance.id, row.attendanceId))
-    .limit(1)
-  if (att === undefined || att.shiftId !== about.shiftId) return refused('not_on_this_shift')
+  if (row.shiftId !== about.shiftId) return refused('not_on_this_shift')
 
   if (about.disposition === 'curated_into_shift_notes') {
     const text = (about.noteText ?? row.text).trim()

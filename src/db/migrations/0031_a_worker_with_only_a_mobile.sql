@@ -1,0 +1,2 @@
+ALTER TABLE "volunteers" ALTER COLUMN "email" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "volunteers" ADD CONSTRAINT "volunteers_a_credential" CHECK ("volunteers"."email" is not null or "volunteers"."mobile" is not null);

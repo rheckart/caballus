@@ -89,6 +89,7 @@ import type { Answers, contract } from '../../shared/api-contract'
 import { ROLES, ROLE_NAMES, type Role } from '../../shared/roles'
 import type { RosterGap } from '../../shared/rostering'
 import { dayString, type DayString } from '../../shared/time'
+import { RESCUE_SHAPE, type Settings } from '../../shared/settings'
 
 export const Route = createFileRoute('/admin/volunteers')({
   component: Volunteers,
@@ -108,6 +109,7 @@ type Versions = Answers<typeof contract, '/release-versions'>
 const GAP_TEXT: Record<RosterGap, string> = {
   no_orientation: 'No orientation recorded',
   no_current_release: 'No current release on file',
+  no_date_of_birth: 'No date of birth, so nobody can say whether a consent is owed',
   no_consent: 'No parental consent, and under 18',
 }
 
@@ -124,12 +126,23 @@ function Volunteers() {
   const [openFor, setOpenFor] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [filter, setFilter] = useState('')
+  // The Organisation's Settings, for what this desk offers (ADR 0031). Floored
+  // to every Setting on if `/me` does not answer: cosmetic, like the
+  // navigation, and the server refuses a write to an off Feature on its own.
+  const [settings, setSettings] = useState<Settings>(RESCUE_SHAPE)
 
   const load = useCallback(async () => {
-    const [listed, published] = await Promise.all([
+    // `/me` with the list rather than after it, so a column the Organisation
+    // does not use is never drawn and then taken away (#60).
+    const [listed, me] = await Promise.all([
       client.get('/volunteers'),
-      client.get('/release-versions'),
+      client.get('/me').catch(() => null),
     ])
+    const effective = me?.settings ?? RESCUE_SHAPE
+    const published = effective.release_required
+      ? await client.get('/release-versions')
+      : { versions: [] }
+    if (me !== null) setSettings(me.settings)
     setPeople(listed)
     setVersions(published)
   }, [])
@@ -213,12 +226,14 @@ function Volunteers() {
           list rather than found in it, and as figures rather than as a
           sentence to read past. */}
       <div className="mb-5 grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-3">
-        <div className="rounded-lg bg-secondary p-4">
-          <span className="block text-[28px] font-semibold leading-tight tracking-tight text-foreground">
-            {candidates.length}
-          </span>
-          <span className="block text-[13px] text-muted-foreground">awaiting orientation</span>
-        </div>
+        {settings.orientation_required && (
+          <div className="rounded-lg bg-secondary p-4">
+            <span className="block text-[28px] font-semibold leading-tight tracking-tight text-foreground">
+              {candidates.length}
+            </span>
+            <span className="block text-[13px] text-muted-foreground">awaiting orientation</span>
+          </div>
+        )}
         <div className="rounded-lg bg-secondary p-4">
           <span className="block text-[28px] font-semibold leading-tight tracking-tight text-foreground">
             {flagged.length}
@@ -268,6 +283,7 @@ function Volunteers() {
           people={people.people}
           today={people.today}
           versions={versions?.versions ?? []}
+          settings={settings}
           reload={load}
         />
       )}
@@ -287,7 +303,7 @@ function Volunteers() {
               <TableHead scope="col">State</TableHead>
               <TableHead scope="col">Rosterable</TableHead>
               <TableHead scope="col">Roles</TableHead>
-              <TableHead scope="col">Medication</TableHead>
+              {settings.medication_authority && <TableHead scope="col">Medication</TableHead>}
               <TableHead scope="col" />
             </TableRow>
           </TableHeader>
@@ -320,7 +336,9 @@ function Volunteers() {
                 <TableCell>
                   {person.roles.map((role) => ROLE_NAMES[role]).join(', ') || 'None'}
                 </TableCell>
-                <TableCell>{person.medicationAuthority ? 'Yes' : 'No'}</TableCell>
+                {settings.medication_authority && (
+                  <TableCell>{person.medicationAuthority ? 'Yes' : 'No'}</TableCell>
+                )}
                 <TableCell>
                   <Button
                     type="button"
@@ -346,6 +364,7 @@ function Volunteers() {
           person={openPerson}
           today={people.today}
           versions={versions?.versions ?? []}
+          settings={settings}
           reload={load}
           onClose={() => {
             setOpenFor(null)
@@ -363,6 +382,7 @@ function Volunteers() {
         >
           <NewVolunteer
             act={act}
+            settings={settings}
             onSaved={() => {
               setAdding(false)
             }}
@@ -408,15 +428,28 @@ function ClassBar({
   people,
   today,
   versions,
+  settings,
   reload,
 }: {
   selection: Selection
   people: People['people']
   today: DayString
   versions: Versions['versions']
+  settings: Settings
   reload: () => Promise<void>
 }) {
-  const [act, setAct] = useState<ClassAct>('orientation')
+  // An act for a Setting the Organisation does not require is not offered
+  // (ADR 0031): recording an Orientation nobody asks for is a write the
+  // server would refuse in words anyway.
+  const offered = CLASS_ACTS.filter(
+    (choice) =>
+      (choice !== 'orientation' || settings.orientation_required) &&
+      (choice !== 'release' || settings.release_required) &&
+      ((choice !== 'medication_on' && choice !== 'medication_off') ||
+        settings.medication_authority) &&
+      (choice !== 'sms_off' || settings.urgent_sms),
+  )
+  const [act, setAct] = useState<ClassAct>(offered[0] ?? 'role')
   const [day, setDay] = useState<string>(today)
   // The default is the current Version: newest first, so the first one already
   // in force today — a Version published ahead of its valid-from is not
@@ -522,7 +555,7 @@ function ClassBar({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {CLASS_ACTS.map((choice) => (
+            {offered.map((choice) => (
               <SelectItem key={choice} value={choice}>
                 {CLASS_ACT_LABEL[choice]}
               </SelectItem>
@@ -638,9 +671,11 @@ function ClassBar({
 
 function NewVolunteer({
   act,
+  settings,
   onSaved,
 }: {
   act: (work: () => Promise<unknown>) => Promise<void>
+  settings: Settings
   onSaved: () => void
 }) {
   const { pending, saved, save } = useSaving()
@@ -658,7 +693,8 @@ function NewVolunteer({
           act(() =>
             client.post('/volunteers', {
               name: String(data.get('name') ?? ''),
-              email: String(data.get('email') ?? ''),
+              // One of the two, or both (#134): the server refuses neither.
+              email: String(data.get('email') ?? '').trim() || null,
               mobile: String(data.get('mobile') ?? '') || null,
               smsConsent,
             }),
@@ -668,9 +704,10 @@ function NewVolunteer({
         })
       }}
     >
-      {/* A name and an email address is the whole of it: no Account, no code,
-          no login (ADR 0008). They are rosterable once the three gates hold,
-          and a Candidate until then. */}
+      {/* A name and an email address or a mobile is the whole of it: no
+          Account, no code, no login (ADR 0008). A paid farm hand may have a
+          phone and no inbox (#134), and signs in by text. They are rosterable
+          once the Organisation's gates hold, and a Candidate until then. */}
       <Fields>
         <Field label="Name" htmlFor="new-name">
           <Input id="new-name" name="name" required maxLength={200} autoFocus />
@@ -678,7 +715,7 @@ function NewVolunteer({
         <Field
           label="Email address"
           htmlFor="new-email"
-          hint="Where the six-digit sign-in code will go."
+          hint="Where the six-digit sign-in code will go. Leave it empty for somebody who signs in by text — they need a mobile then, and an address before they can hold a role."
         >
           <Input
             id="new-email"
@@ -686,7 +723,6 @@ function NewVolunteer({
             type="email"
             inputMode="email"
             autoComplete="off"
-            required
             maxLength={320}
             aria-describedby="new-email-hint"
           />
@@ -710,35 +746,37 @@ function NewVolunteer({
             nothing ever ticks it — carriers refuse a pre-checked opt-in
             outright, and it is the volunteer's answer rather than the
             coordinator's assumption. */}
-        <WideField label="Texting" htmlFor="new-sms-consent">
-          <label
-            htmlFor="new-sms-consent"
-            className="m-0 flex min-h-11 items-start gap-2 text-sm font-medium text-foreground"
-          >
-            <Checkbox
-              id="new-sms-consent"
-              className="mt-2.5"
-              checked={smsConsent}
-              onCheckedChange={(checked) => {
-                setSmsConsent(checked === true)
-              }}
-            />
-            <span className="py-2.5 font-normal">
-              You read them this, word for word, and they said yes.
-            </span>
-          </label>
-          <blockquote className="m-0 mt-1 border-l-2 border-border pl-4 text-sm text-muted-foreground">
-            {SMS_CONSENT}
-          </blockquote>
-          <p className="m-0 mt-2 text-sm text-muted-foreground">
-            The same words are on this rescue&rsquo;s{' '}
-            <Link to="/" target="_blank" rel="noreferrer">
-              public page
-            </Link>
-            , if they would rather read them themselves. Leave the box empty if they say no, or if
-            you have not asked.
-          </p>
-        </WideField>
+        {settings.urgent_sms && (
+          <WideField label="Texting" htmlFor="new-sms-consent">
+            <label
+              htmlFor="new-sms-consent"
+              className="m-0 flex min-h-11 items-start gap-2 text-sm font-medium text-foreground"
+            >
+              <Checkbox
+                id="new-sms-consent"
+                className="mt-2.5"
+                checked={smsConsent}
+                onCheckedChange={(checked) => {
+                  setSmsConsent(checked === true)
+                }}
+              />
+              <span className="py-2.5 font-normal">
+                You read them this, word for word, and they said yes.
+              </span>
+            </label>
+            <blockquote className="m-0 mt-1 border-l-2 border-border pl-4 text-sm text-muted-foreground">
+              {SMS_CONSENT}
+            </blockquote>
+            <p className="m-0 mt-2 text-sm text-muted-foreground">
+              The same words are on this rescue&rsquo;s{' '}
+              <Link to="/" target="_blank" rel="noreferrer">
+                public page
+              </Link>
+              , if they would rather read them themselves. Leave the box empty if they say no, or if
+              you have not asked.
+            </p>
+          </WideField>
+        )}
       </Fields>
       <Actions>
         <SaveButton pending={pending}>Add the volunteer</SaveButton>
@@ -770,26 +808,40 @@ function PersonRecord({
   person,
   today,
   versions,
+  settings,
   reload,
   onClose,
 }: {
   person: Person
   today: DayString
   versions: Versions['versions']
+  settings: Settings
   reload: () => Promise<void>
   onClose: () => void
 }) {
+  const hasPaperwork =
+    settings.orientation_required || settings.release_required || settings.consent_required
+  const visibleTabs = TAB_IDS.filter((id) => id !== 'paperwork' || hasPaperwork)
+
   const content: Record<TabId, ReactNode> = {
-    details: <DetailsTab person={person} today={today} reload={reload} />,
-    paperwork: <PaperworkTab person={person} today={today} versions={versions} reload={reload} />,
-    roles: <RolesTab person={person} reload={reload} />,
+    details: <DetailsTab person={person} today={today} settings={settings} reload={reload} />,
+    paperwork: (
+      <PaperworkTab
+        person={person}
+        today={today}
+        versions={versions}
+        settings={settings}
+        reload={reload}
+      />
+    ),
+    roles: <RolesTab person={person} settings={settings} reload={reload} />,
     departure: <DepartureTab person={person} reload={reload} />,
   }
 
   return (
     <RecordModal
       onClose={onClose}
-      tabs={TAB_IDS.map((id) => ({ id, label: TAB_LABEL[id], content: content[id] }))}
+      tabs={visibleTabs.map((id) => ({ id, label: TAB_LABEL[id], content: content[id] }))}
       header={
         <div>
           <DialogTitle>{person.name}</DialogTitle>
@@ -849,10 +901,12 @@ const RECORD_ROW = 'border-b border-border py-3 first:pt-0 last:border-b-0 last:
 function DetailsTab({
   person,
   today,
+  settings,
   reload,
 }: {
   person: Person
   today: DayString
+  settings: Settings
   reload: () => Promise<void>
 }) {
   const behind = person.behindRoster
@@ -861,7 +915,7 @@ function DetailsTab({
   return (
     <>
       <ul className="m-0 mb-4 list-none p-0">
-        <li className={RECORD_ROW}>Email: {behind.email}</li>
+        <li className={RECORD_ROW}>Email: {behind.email ?? '—'}</li>
         <li className={RECORD_ROW}>Mobile: {behind.mobile ?? '—'}</li>
         <li className={RECORD_ROW}>
           Date of birth: {behind.dateOfBirth ?? 'not established'}
@@ -877,21 +931,27 @@ function DetailsTab({
             Turns 18 on {behind.turnsEighteenOn}, which obsoletes a parent&rsquo;s signature
           </li>
         )}
-        <li className={RECORD_ROW}>
-          Texting:{' '}
-          {behind.smsStoppedAt !== null
-            ? 'they replied STOP'
-            : behind.smsConsentAt === null
-              ? 'no consent recorded'
-              : 'agreed'}
-          {behind.mobile === null && ', and there is no number on file'}
-        </li>
+        {settings.urgent_sms && (
+          <li className={RECORD_ROW}>
+            Texting:{' '}
+            {behind.smsStoppedAt !== null
+              ? 'they replied STOP'
+              : behind.smsConsentAt === null
+                ? 'no consent recorded'
+                : 'agreed'}
+            {behind.mobile === null && ', and there is no number on file'}
+          </li>
+        )}
         <li className={RECORD_ROW}>Account: {person.hasAccount ? 'claimed' : 'never signed in'}</li>
       </ul>
 
-      <RecordSmsConsent person={person} reload={reload} />
+      {settings.urgent_sms && (
+        <>
+          <RecordSmsConsent person={person} reload={reload} />
 
-      <ClearSmsStop person={person} reload={reload} />
+          <ClearSmsStop person={person} reload={reload} />
+        </>
+      )}
 
       <RecordDateOfBirth person={person} today={today} reload={reload} />
     </>
@@ -1090,33 +1150,47 @@ function PaperworkTab({
   person,
   today,
   versions,
+  settings,
   reload,
 }: {
   person: Person
   today: DayString
   versions: Versions['versions']
+  settings: Settings
   reload: () => Promise<void>
 }) {
   const behind = person.behindRoster
   if (behind === null) return <BehindRoster />
 
+  // A gate the Organisation does not require takes its paper with it (ADR
+  // 0031); what was recorded under it stays on the record, never deleted.
   return (
     <>
-      <ul className="m-0 mb-4 list-none p-0">
-        <li className={RECORD_ROW}>Orientation: {behind.orientedOn ?? 'not recorded'}</li>
-        <li className={RECORD_ROW}>
-          Consent: {behind.consentedOn ?? 'none'}
-          {behind.parentName !== null && ` (${behind.parentName})`}
-          {person.consentIsHistorical && ' — historical, and no longer gating'}
-        </li>
-      </ul>
+      {(settings.orientation_required || settings.consent_required) && (
+        <ul className="m-0 mb-4 list-none p-0">
+          {settings.orientation_required && (
+            <li className={RECORD_ROW}>Orientation: {behind.orientedOn ?? 'not recorded'}</li>
+          )}
+          {settings.consent_required && (
+            <li className={RECORD_ROW}>
+              Consent: {behind.consentedOn ?? 'none'}
+              {behind.parentName !== null && ` (${behind.parentName})`}
+              {person.consentIsHistorical && ' — historical, and no longer gating'}
+            </li>
+          )}
+        </ul>
+      )}
 
-      {behind.orientedOn === null && (
+      {settings.orientation_required && behind.orientedOn === null && (
         <RecordOrientation person={person} today={today} reload={reload} />
       )}
-      {person.isMinor && <RecordConsent person={person} today={today} reload={reload} />}
-      <RecordRelease person={person} today={today} versions={versions} reload={reload} />
-      <Signatures person={person} reload={reload} />
+      {settings.consent_required && person.isMinor && (
+        <RecordConsent person={person} today={today} reload={reload} />
+      )}
+      {settings.release_required && (
+        <RecordRelease person={person} today={today} versions={versions} reload={reload} />
+      )}
+      {settings.release_required && <Signatures person={person} reload={reload} />}
     </>
   )
 }
@@ -1402,7 +1476,15 @@ function Signatures({ person, reload }: { person: Person; reload: () => Promise<
  * and a button that is not there is indistinguishable from a broken app
  * (ADR 0011's argument for the disabled-and-explained Cover action).
  */
-function RolesTab({ person, reload }: { person: Person; reload: () => Promise<void> }) {
+function RolesTab({
+  person,
+  settings,
+  reload,
+}: {
+  person: Person
+  settings: Settings
+  reload: () => Promise<void>
+}) {
   const { refusal, pending, run } = useButtonAct(reload)
   const held = new Set<Role>(person.roles)
 
@@ -1454,28 +1536,37 @@ function RolesTab({ person, reload }: { person: Person; reload: () => Promise<vo
         ))}
       </ul>
 
-      <h3>Medication Authority</h3>
-      {/* A qualification on the person, granted under `horse_care` and not a
-          Domain Scope (ADR 0010). */}
-      <p className="mb-2 text-[13px] leading-snug text-muted-foreground">
-        Not a Role and not a Domain Scope. It is what lets somebody give medication on a Shift.
-      </p>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={pending}
-        onClick={() => {
-          run(() =>
-            client.post('/volunteers/medication-authority', {
-              volunteerId: person.id,
-              granted: !person.medicationAuthority,
-              reason: null,
-            }),
-          )
-        }}
-      >
-        {person.medicationAuthority ? 'Revoke medication authority' : 'Grant medication authority'}
-      </Button>
+      {/* Hidden with its Feature (ADR 0031): where the Organisation does not
+          use Medication Authority, anybody rostered gives the dose and the
+          grant would be refused in words anyway. */}
+      {settings.medication_authority && (
+        <>
+          <h3>Medication Authority</h3>
+          {/* A qualification on the person, granted under `horse_care` and not a
+              Domain Scope (ADR 0010). */}
+          <p className="mb-2 text-[13px] leading-snug text-muted-foreground">
+            Not a Role and not a Domain Scope. It is what lets somebody give medication on a Shift.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            onClick={() => {
+              run(() =>
+                client.post('/volunteers/medication-authority', {
+                  volunteerId: person.id,
+                  granted: !person.medicationAuthority,
+                  reason: null,
+                }),
+              )
+            }}
+          >
+            {person.medicationAuthority
+              ? 'Revoke medication authority'
+              : 'Grant medication authority'}
+          </Button>
+        </>
+      )}
       {refusal !== null && <InlineRefusal>{refusal}</InlineRefusal>}
     </>
   )

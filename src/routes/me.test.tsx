@@ -29,6 +29,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { answeredNothing, refused, stubApi } from '../test/api-stub'
 import { renderRoute } from '../test/route-harness'
 import { Route } from './me'
+import { RESCUE_SHAPE } from '../shared/settings'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -49,6 +50,7 @@ function me(overrides: Record<string, unknown> = {}) {
     mobile: '410-555-0100',
     smsConsentAt: null,
     smsStoppedAt: null,
+    settings: RESCUE_SHAPE,
     domainScopes: [],
     ...overrides,
   }
@@ -228,6 +230,14 @@ describe('the texting section, which is two facts and not one', () => {
       await screen.findByText(/You have agreed to be texted, and nothing is stopping it/),
     ).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'I have started again' })).toBeNull()
+  })
+
+  it('hides the Texting section when urgent_sms is off', async () => {
+    stubApi({ '/me': me({ settings: { ...RESCUE_SHAPE, urgent_sms: false } }) })
+    renderMe()
+
+    expect(await screen.findByRole('heading', { name: 'Sign-in address' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Texting' })).toBeNull()
   })
 })
 

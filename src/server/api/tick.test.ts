@@ -20,6 +20,7 @@ import { anonymousContext } from '../request-context'
 import { today, weekdayOf } from '../time'
 import { buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -86,10 +87,12 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
       insert into orgs (id, name, time_zone)
       values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
     `
+    await seedRescueShiftTypes(owner, FIELD_BARN)
   })
 
   afterEach(async () => {
     await wipe({ keepOrg: true })
+    await owner`update orgs set uses_medication_authority = true where id = ${FIELD_BARN}`
   })
 
   afterAll(async () => {
@@ -117,7 +120,10 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
     await owner`delete from release_versions where org_id = ${FIELD_BARN}`
     await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
     await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${FIELD_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
+      await owner`delete from orgs where id = ${FIELD_BARN}`
+    }
   }
 
   function day(): DayString {
@@ -228,6 +234,35 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
     return item.id
   }
 
+  it('lets a Worker with only a mobile number be rostered and tick (#134)', async () => {
+    const shiftId = await todaysShift()
+    await sweepTask()
+    await materialize()
+    // Signing in by text is `src/server/api/me.test.ts`'s; this is the rest of
+    // the acceptance — the same Worker, with no address at all, on a Shift.
+    const [row] = await owner`
+      insert into volunteers (id, org_id, name, email, mobile, date_of_birth, oriented_on)
+      values (gen_random_uuid(), ${FIELD_BARN}, 'Mike Farmhand', null, '+14105550177',
+              '1980-05-04', ${day()})
+      returning id
+    `
+    const mike = String(row?.id)
+    await owner`
+      insert into release_signatures
+        (id, org_id, volunteer_id, release_version_id, signed_on, by_parent, recorded_by)
+      values (gen_random_uuid(), ${FIELD_BARN}, ${mike}, ${await releaseVersion()}, ${day()},
+              false, ${mike})
+    `
+    await rosterOnto(shiftId, mike)
+
+    const ticked = await post(apiAs(mike, []), '/items/done', {
+      shiftId,
+      itemId: await sweepItemId(shiftId),
+    })
+
+    expect(ticked.status).toBe(201)
+  })
+
   it('ticks an Item Done, credited to the actor who ticked it', async () => {
     const shiftId = await todaysShift()
     await sweepTask()
@@ -333,6 +368,38 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
     expect(ticked.status).toBe(201)
   })
 
+  it('lets anybody rostered tick a Medicate Item where the Organisation does not use Medication Authority (ADR 0031)', async () => {
+    const shiftId = await todaysShift()
+    const desk = await horseCareHolder()
+    const horseId = (await post(desk, '/horses', { name: 'Dawson' })).body.horseId as string
+    const bute = (
+      await post(desk, '/products', { name: 'Bute', kind: 'medication', prescription: false })
+    ).body.productId as string
+    await post(desk, '/feed-schedules', {
+      horseId,
+      shiftType: 'feed_am',
+      validFrom: '2020-01-01',
+      lines: [{ productId: bute, amount: '1 g', route: 'oral_syringe' }],
+    })
+    await owner`update orgs set uses_medication_authority = false where id = ${FIELD_BARN}`
+    await materialize()
+
+    // The dose is still its own Item, still asking for the qualification where
+    // an Organisation asks for it — this one does not.
+    const checklist = shiftChecklist.parse((await get(desk, `/shifts/${shiftId}`)).body)
+    const medicateItem = checklist.items.find((each) => each.kind === 'medicate')
+    if (medicateItem === undefined) throw new Error('The Medicate Item did not materialize.')
+    expect(medicateItem.requiresMedicationAuthority).toBe(true)
+
+    const unqualified = await volunteer('Unqualified Uma')
+    await rosterOnto(shiftId, unqualified)
+    const ticked = await post(apiAs(unqualified, []), '/items/done', {
+      shiftId,
+      itemId: medicateItem.id,
+    })
+    expect(ticked.status).toBe(201)
+  })
+
   it('lets a per-Day Item be ticked from either Shift that shares its day', async () => {
     const morning = await todaysShift()
 
@@ -398,11 +465,13 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
 
       const elsewhere = '00000000-0000-0000-0000-0000000000c2'
       await owner`delete from item_outcomes where org_id = ${elsewhere}`
+      await owner`delete from shift_types where org_id = ${elsewhere}`
       await owner`delete from orgs where id = ${elsewhere}`
       await owner`
         insert into orgs (id, name, time_zone)
         values (${elsewhere}, 'Somebody Else', 'America/Chicago')
       `
+      await seedRescueShiftTypes(owner, elsewhere)
       await owner`
         insert into item_outcomes (id, org_id, item_id, shift_id, outcome, claimed_by)
         select gen_random_uuid(), ${elsewhere}, ${itemId}, ${shiftId}, 'done', id
@@ -416,6 +485,7 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
       expect(item?.done).toBe(false)
 
       await owner`delete from item_outcomes where org_id = ${elsewhere}`
+      await owner`delete from shift_types where org_id = ${elsewhere}`
       await owner`delete from orgs where id = ${elsewhere}`
     })
   })

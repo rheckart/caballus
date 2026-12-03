@@ -34,6 +34,7 @@ import {
 } from '../../components/forms'
 import { Refusal } from '../../components/refusal'
 import { Alert, AlertTitle } from '../../components/ui/alert'
+import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import {
@@ -100,7 +101,9 @@ function ContactsAdmin() {
 
       <p className="mb-5 max-w-[68ch] text-base leading-relaxed text-muted-foreground">
         A posted number, its hours and what it is for. Nothing here ever resolves an Escalation:
-        that is the point of the Contacts screen (ADR 0010, ADR 0014).
+        that is the point of the Contacts screen (ADR 0010, ADR 0014). One Contact may be pinned to
+        the top of every Shift with Call and Text — the Boss — and nothing is sent through the app
+        either way.
       </p>
 
       {problem !== null && (
@@ -140,22 +143,54 @@ function ContactsAdmin() {
           <TableBody>
             {page.contacts.map((contact) => (
               <TableRow key={contact.id}>
-                <TableCell>{contact.name}</TableCell>
+                <TableCell>
+                  {contact.name}
+                  {contact.pinned && (
+                    <Badge variant="blue" className="ml-2">
+                      The Boss
+                    </Badge>
+                  )}
+                </TableCell>
                 <TableCell>{contact.number}</TableCell>
                 <TableCell>{contact.hours ?? 'Any time'}</TableCell>
                 <TableCell>{contact.purpose}</TableCell>
                 <TableCell>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setOpen({ kind: 'contact', contact })
-                    }}
-                  >
-                    <Pencil aria-hidden="true" />
-                    Edit
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setOpen({ kind: 'contact', contact })
+                      }}
+                    >
+                      <Pencil aria-hidden="true" />
+                      Edit
+                    </Button>
+                    {/* The Boss: one Contact on every Shift's Work Surface,
+                        with Call and Text. Pinning another unpins this one
+                        (#141, ADR 0031). */}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-label={
+                        contact.pinned
+                          ? `Unpin ${contact.name}`
+                          : `Pin ${contact.name} to every Shift`
+                      }
+                      onClick={() => {
+                        void act(() =>
+                          client.post('/contacts/pin', {
+                            contactId: contact.id,
+                            pinned: !contact.pinned,
+                          }),
+                        ).catch(() => undefined)
+                      }}
+                    >
+                      {contact.pinned ? 'Unpin' : 'Pin to every Shift'}
+                    </Button>
+                  </div>
                 </TableCell>
               </TableRow>
             ))}

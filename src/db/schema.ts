@@ -21,6 +21,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   numeric,
@@ -75,12 +76,40 @@ export const orgs = pgTable(
      */
     barnLatitude: numeric('barn_latitude', { mode: 'number' }),
     barnLongitude: numeric('barn_longitude', { mode: 'number' }),
+    /**
+     * The Organisation's Settings (ADR 0031), one column per Setting in
+     * `SETTINGS` (`src/shared/settings.ts`), because they are current state on
+     * the Organisation the way Short is current state on a Shift — and a
+     * closed list is a fixed set of columns, never a table of rows anybody
+     * could add to. Every one defaults **on**, which is today's behaviour
+     * exactly: the migration changes nothing for a rescue already here, and an
+     * Organisation created without a shape is a rescue. A change is an audit
+     * entry carrying a required reason (`src/server/organisation/settings.ts`).
+     */
+    orientationRequired: boolean('orientation_required').notNull().default(true),
+    releaseRequired: boolean('release_required').notNull().default(true),
+    consentRequired: boolean('consent_required').notNull().default(true),
+    usesMedicationAuthority: boolean('uses_medication_authority').notNull().default(true),
+    usesLeads: boolean('uses_leads').notNull().default(true),
+    usesWeather: boolean('uses_weather').notNull().default(true),
+    usesSupplies: boolean('uses_supplies').notNull().default(true),
+    usesBoard: boolean('uses_board').notNull().default(true),
+    usesAttendance: boolean('uses_attendance').notNull().default(true),
+    usesHorseRecords: boolean('uses_horse_records').notNull().default(true),
+    usesUrgentSms: boolean('uses_urgent_sms').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     check(
       'orgs_barn_both_or_neither',
       sql`(${table.barnLatitude} is null) = (${table.barnLongitude} is null)`,
+    ),
+    // The one direction `FEATURES` declares a need in (ADR 0031): the Board and
+    // Medication Authority cannot run without horse records. The write refuses
+    // first and names what is in the way; this is what holds if it ever does not.
+    check(
+      'orgs_features_have_what_they_need',
+      sql`${table.usesHorseRecords} or not (${table.usesBoard} or ${table.usesMedicationAuthority})`,
     ),
     check(
       'orgs_barn_on_the_globe',
@@ -235,12 +264,18 @@ export const volunteers = pgTable(
       .references(() => orgs.id),
     name: text('name').notNull(),
     /**
-     * Required at invite and lower-cased on the way in (ADR 0009): it is the
-     * precondition for having an account at all, since the credential is a
-     * code sent to it. Comparison is exact, so normalisation happens once, in
-     * `src/server/auth/volunteers.ts`, rather than at every call site.
+     * Lower-cased on the way in (ADR 0009), and comparison is exact, so
+     * normalisation happens once, in `src/server/auth/volunteers.ts`, rather
+     * than at every call site.
+     *
+     * **Nullable since #134** (ADR 0031's amendment to ADR 0029): a paid farm
+     * hand may have a phone and no inbox they read, so a Worker may be created
+     * from a mobile alone and sign in by text. `volunteers_a_credential` keeps
+     * at least one of the two, and a Role needs an address because
+     * Escalations, close notes, the digest and Reorders reach Scope holders by
+     * email (`src/server/roster/grants.ts`).
      */
-    email: text('email').notNull(),
+    email: text('email'),
     /**
      * **A credential, as of ADR 0029, and no longer decoration.**
      *
@@ -357,6 +392,11 @@ export const volunteers = pgTable(
     uniqueIndex('volunteers_mobile_in_org')
       .on(table.orgId, table.mobile)
       .where(sql`removed_at is null`),
+    // A Worker always keeps a credential (#134): an address, a mobile, or both.
+    check(
+      'volunteers_a_credential',
+      sql`${table.email} is not null or ${table.mobile} is not null`,
+    ),
     inScope('volunteers_in_scope'),
   ],
 ).enableRLS()
@@ -916,6 +956,58 @@ export const products = pgTable(
 ).enableRLS()
 
 /**
+ * The Organisation's own Shift Types (`CONTEXT.md`'s Shift Type; ADR 0031,
+ * #135). Feed AM, Feed PM and Lunch were one barn's words written into a
+ * constant; a farm's day may be one morning _Job_. Each Organisation names its
+ * own, and every column that names a Shift Type is a composite foreign key
+ * `(org_id, …)` onto this table, so another Organisation's type cannot be
+ * named even by a handler that forgot to ask.
+ *
+ * **`id` is text.** The three types every rescue already had migrated with
+ * their old values — `feed_am`, `feed_pm`, `lunch` — as their ids, so no stored
+ * value anywhere had to be rewritten; a type created since gets a generated
+ * id. A rename changes `name` in place, which is why every screen joins the
+ * name at read time and nothing ever copies it.
+ *
+ * **Pop-up is not a row.** It is the one kind every Organisation has, defined
+ * by how it is staffed rather than by its name, and a Pop-up Shift's
+ * `shift_type` is null.
+ *
+ * Retired and never deleted, the same act as a Product, a Space or a Departed
+ * horse: refused while a live Pattern or a current Feed Schedule names it
+ * (`src/server/shifts/types.ts`), and once set nothing new may name it.
+ */
+export const shiftTypes = pgTable(
+  'shift_types',
+  {
+    id: text('id').notNull(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => orgs.id),
+    name: text('name').notNull(),
+    /** Its place in the order the Organisation wants its types listed, 1-based. */
+    position: integer('position').notNull(),
+    retiredOn: date('retired_on'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    createdBy: uuid('created_by').references(() => volunteers.id),
+  },
+  (table) => [primaryKey({ columns: [table.orgId, table.id] }), inScope('shift_types_in_scope')],
+).enableRLS()
+
+/** The composite reference a column naming a Shift Type carries (#135). */
+function namesAShiftType(
+  name: string,
+  orgId: AnyPgColumn,
+  shiftType: AnyPgColumn,
+): ReturnType<typeof foreignKey> {
+  return foreignKey({
+    name,
+    columns: [orgId, shiftType],
+    foreignColumns: [shiftTypes.orgId, shiftTypes.id],
+  })
+}
+
+/**
  * One version of a Feed Schedule for one horse at one Shift Type (`CONTEXT.md`'s
  * Feed Schedule; ADR 0003's versioned tier). Immutable, carrying a valid-from
  * date; the current one for a `(horseId, shiftType)` pair is the latest by
@@ -941,7 +1033,7 @@ export const feedScheduleVersions = pgTable(
     horseId: uuid('horse_id')
       .notNull()
       .references(() => horses.id),
-    /** One of `SHIFT_TYPES` in `src/shared/feed-schedule.ts`. */
+    /** One of the Organisation's `shift_types` (#135). */
     shiftType: text('shift_type').notNull(),
     validFrom: date('valid_from').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -951,6 +1043,7 @@ export const feedScheduleVersions = pgTable(
     // The current version for one (horse, Shift Type) is the latest row here —
     // the read the horse profile and, later, materialization both make.
     index('feed_schedule_versions_current').on(table.horseId, table.shiftType, table.validFrom),
+    namesAShiftType('feed_schedule_versions_shift_type', table.orgId, table.shiftType),
     inScope('feed_schedule_versions_in_scope'),
   ],
 ).enableRLS()
@@ -1236,7 +1329,7 @@ export const shiftPatterns = pgTable(
       .references(() => orgs.id),
     /** One of `WEEKDAYS` in `src/shared/shifts.ts` — a word, never a number. */
     weekday: text('weekday').notNull(),
-    /** One of `SHIFT_TYPES` — a Pattern never generates a Pop-up, which has no Pattern. */
+    /** One of the Organisation's `shift_types` — a Pattern never generates a Pop-up, which has no Pattern. */
     shiftType: text('shift_type').notNull(),
     /** `HH:MM` on the barn's own clock, copied onto every Shift generated from it. */
     startTime: time('start_time').notNull(),
@@ -1262,6 +1355,7 @@ export const shiftPatterns = pgTable(
     uniqueIndex('shift_patterns_live_occurrence')
       .on(table.orgId, table.weekday, table.shiftType)
       .where(sql`retired_at is null`),
+    namesAShiftType('shift_patterns_shift_type', table.orgId, table.shiftType),
     inScope('shift_patterns_in_scope'),
   ],
 ).enableRLS()
@@ -1328,8 +1422,8 @@ export const shifts = pgTable(
     /** Null for a Pop-up, which is an occurrence of nothing. */
     patternId: uuid('pattern_id').references(() => shiftPatterns.id),
     day: date('day').notNull(),
-    /** One of `SHIFT_TYPES_INCLUDING_POP_UP` in `src/shared/shifts.ts`. */
-    shiftType: text('shift_type').notNull(),
+    /** One of the Organisation's `shift_types`, or null for a Pop-up (#135). */
+    shiftType: text('shift_type'),
     /** Copied from the Pattern at generation, and editable on this Shift alone. */
     startTime: time('start_time').notNull(),
     targetHeadcount: integer('target_headcount').notNull(),
@@ -1401,6 +1495,14 @@ export const shifts = pgTable(
     uniqueIndex('shifts_occurrence').on(table.orgId, table.patternId, table.day),
     // The schedule read: this organisation's Shifts from today forward.
     index('shifts_day').on(table.orgId, table.day),
+    namesAShiftType('shifts_shift_type', table.orgId, table.shiftType),
+    // A Pop-up is the Shift with no Shift Type, and it is an occurrence of
+    // nothing — its kind is how it is staffed (#135) — so a Shift naming no
+    // type names no Pattern either.
+    check(
+      'shifts_pop_up_has_no_type',
+      sql`${table.shiftType} is not null or ${table.patternId} is null`,
+    ),
     inScope('shifts_in_scope'),
   ],
 ).enableRLS()
@@ -1485,7 +1587,7 @@ export const tasks = pgTable(
     requiresMedicationAuthority: boolean('requires_medication_authority').notNull().default(false),
     /** One of `CONDITIONS` in `src/shared/weather.ts`, or null for an unconditional Task. */
     conditionName: text('condition_name'),
-    /** One of `SHIFT_TYPES`, where this Task is Prep owed to a later Shift Type rather than work done now. */
+    /** One of the Organisation's `shift_types`, where this Task is Prep owed to a later Shift Type rather than work done now. */
     prepForShiftType: text('prep_for_shift_type'),
     /** Nullable, in the Task's own `period` unit — null means never overdue (ADR 0013). */
     toleranceCount: integer('tolerance_count'),
@@ -1493,11 +1595,20 @@ export const tasks = pgTable(
     closing: boolean('closing').notNull().default(false),
     /** Generic instruction text, shown first on every Item this Task produces. */
     instructionText: text('instruction_text').notNull(),
+    /**
+     * The Task's place in the order the Organisation wants its work listed
+     * (ADR 0031, #136), 1-based and dense. Read at display time and never
+     * copied onto an Item, so a reorder moves today's Work Surface too. Not
+     * unique in the database: a reorder renumbers every Task in one
+     * transaction, and a unique index would refuse the intermediate state.
+     */
+    position: integer('position').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     createdBy: uuid('created_by').references(() => volunteers.id),
   },
   (table) => [
     index('tasks_subject_kind').on(table.orgId, table.subjectKind),
+    namesAShiftType('tasks_prep_for_shift_type', table.orgId, table.prepForShiftType),
     inScope('tasks_in_scope'),
   ],
 ).enableRLS()
@@ -1536,7 +1647,7 @@ export const taskAssignments = pgTable(
     spaceId: uuid('space_id').references(() => spaces.id),
     /** One of `TASK_ASSIGNMENT_STANCES` — `assigned` or `deliberately_none`. */
     stance: text('stance').notNull(),
-    /** One of `SHIFT_TYPES`. Required by `assigned`; null for `deliberately_none`. */
+    /** One of the Organisation's `shift_types`. Required by `assigned`; null for `deliberately_none`. */
     shiftType: text('shift_type'),
     /** Subject-specific instruction text, shown second on the Item (ADR 0013). */
     instructionText: text('instruction_text'),
@@ -1555,6 +1666,7 @@ export const taskAssignments = pgTable(
       table.spaceId,
       table.validFrom,
     ),
+    namesAShiftType('task_assignments_shift_type', table.orgId, table.shiftType),
     inScope('task_assignments_in_scope'),
   ],
 ).enableRLS()
@@ -1606,7 +1718,7 @@ export const items = pgTable(
     assignedShiftType: text('assigned_shift_type'),
     /** True where a Horse or Space Subject has no Task Assignment row at all — an unanswered question, never no work. */
     assignmentUndecided: boolean('assignment_undecided').notNull().default(false),
-    /** One of `SHIFT_TYPES`, where this Item is Prep owed to a later Shift Type. */
+    /** One of the Organisation's `shift_types`, where this Item is Prep owed to a later Shift Type. */
     prepForShiftType: text('prep_for_shift_type'),
     closing: boolean('closing').notNull().default(false),
     /** One of `CONDITIONS`, where this Item exists only because it held. */
@@ -1632,12 +1744,30 @@ export const items = pgTable(
     assignedToVolunteerId: uuid('assigned_to_volunteer_id').references(() => volunteers.id),
     assignedAt: timestamp('assigned_at', { withTimezone: true }),
     assignedBy: uuid('assigned_by').references(() => volunteers.id),
+    /**
+     * Who added this Item **by hand** to one dated Shift (#137, ADR 0031), or
+     * null for every Item materialization derived. A hand-added Item still
+     * names a catalogue Task, so the catalogue stays the only source of
+     * Tasks; its `materialization_key` is `hand:<id>`, unique per addition and
+     * outside the space `itemKey` ever produces, so the same Task added twice
+     * is two Items and a later materialization run neither duplicates nor
+     * removes it (a run only ever inserts, on conflict doing nothing).
+     */
+    addedBy: uuid('added_by').references(() => volunteers.id),
+    /**
+     * The note for this occurrence — _14 Mill Lane_ — part of what the Item
+     * says to do and never a chore's name. Only a hand-added Item carries one.
+     */
+    note: text('note'),
   },
   (table) => [
     uniqueIndex('items_materialization_key').on(table.orgId, table.materializationKey),
+    check('items_note_is_by_hand', sql`${table.note} is null or ${table.addedBy} is not null`),
     // The read a Shift's checklist makes: its own Items, plus the day's.
     index('items_shift').on(table.orgId, table.shiftId),
     index('items_day').on(table.orgId, table.day),
+    namesAShiftType('items_assigned_shift_type', table.orgId, table.assignedShiftType),
+    namesAShiftType('items_prep_for_shift_type', table.orgId, table.prepForShiftType),
     inScope('items_in_scope'),
   ],
 ).enableRLS()
@@ -1857,9 +1987,15 @@ export const observations = pgTable(
     orgId: uuid('org_id')
       .notNull()
       .references(() => orgs.id),
-    attendanceId: uuid('attendance_id')
-      .notNull()
-      .references(() => attendance.id),
+    /**
+     * What the Observation is anchored to: the recorder's own Attendance, or —
+     * at an Organisation that does not use Attendance (ADR 0031) — the Shift
+     * the recorder is rostered on. **Exactly one of the two**, held by
+     * `observations_one_anchor`: an Attendance already names its Shift, so
+     * carrying both would be two statements of one fact free to disagree.
+     */
+    attendanceId: uuid('attendance_id').references(() => attendance.id),
+    shiftId: uuid('shift_id').references(() => shifts.id),
     text: text('text').notNull(),
     /** One of `OBSERVATION_SUBJECT_KINDS` in `src/shared/observations.ts`, or null for none. */
     subjectKind: text('subject_kind'),
@@ -1889,6 +2025,12 @@ export const observations = pgTable(
     // A Shift's or a Visit's own Observations, and the Visit sign-out gate's
     // own read.
     index('observations_attendance').on(table.orgId, table.attendanceId),
+    // A Shift's own Observations where there is no Attendance to go through.
+    index('observations_shift').on(table.orgId, table.shiftId),
+    check(
+      'observations_one_anchor',
+      sql`(${table.attendanceId} is null) <> (${table.shiftId} is null)`,
+    ),
     // A horse's Timeline (#74). `subjectId` carries no foreign key, because an
     // Observation names a Space, a Product or *a record that is wrong* as
     // readily as a horse (ADR 0014) — so the pair is what a subject is, and it
@@ -2047,9 +2189,21 @@ export const contacts = pgTable(
     /** Display text a person reads at 2am, not a modelled availability window (ADR 0014). */
     hours: text('hours'),
     purpose: text('purpose').notNull(),
+    /**
+     * The Boss (#141, ADR 0031): the one Contact shown at the top of every
+     * Shift's Work Surface with Call and Text beside it. At most one per
+     * Organisation, held by the partial unique index below; pinning another
+     * unpins this one in the same transaction.
+     */
+    pinned: boolean('pinned').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  () => [inScope('contacts_in_scope')],
+  (table) => [
+    uniqueIndex('contacts_one_pinned')
+      .on(table.orgId)
+      .where(sql`pinned`),
+    inScope('contacts_in_scope'),
+  ],
 ).enableRLS()
 
 /**
@@ -2179,5 +2333,70 @@ export const reorderComments = pgTable(
   (table) => [
     index('reorder_comments_reorder').on(table.orgId, table.reorderId),
     inScope('reorder_comments_in_scope'),
+  ],
+).enableRLS()
+
+/**
+ * Org-local transactional SMS outbox (ADR 0033).
+ *
+ * Queued atomically inside short DB transactions (alongside `urgent_sent_at`
+ * stamps or contact-change writes) and drained outside any transaction so slow
+ * carrier HTTP calls never hold database locks. Also tracks the durable
+ * rolling 24-hour cap per Organisation across restarts.
+ */
+export const outboxSms = pgTable(
+  'outbox_sms',
+  {
+    id: uuid('id').primaryKey(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => orgs.id, { onDelete: 'cascade' }),
+    batchId: uuid('batch_id').notNull(),
+    kind: text('kind').notNull(),
+    volunteerId: uuid('volunteer_id').references(() => volunteers.id, { onDelete: 'set null' }),
+    recipient: text('recipient').notNull(),
+    body: text('body').notNull(),
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('outbox_sms_org_created_idx').on(table.orgId, table.createdAt),
+    index('outbox_sms_batch_idx').on(table.orgId, table.batchId),
+    index('outbox_sms_pending_idx').on(table.orgId, table.status, table.createdAt),
+    inScope('outbox_sms_in_scope'),
+  ],
+).enableRLS()
+
+/**
+ * Org-local transactional email outbox (ADR 0033).
+ *
+ * Enqueued inside transactions (e.g., `/shifts/digest`) and drained over SMTP
+ * outside any transaction so mail latency never stalls concurrent Shift work.
+ */
+export const outboxEmail = pgTable(
+  'outbox_email',
+  {
+    id: uuid('id').primaryKey(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => orgs.id, { onDelete: 'cascade' }),
+    batchId: uuid('batch_id').notNull(),
+    kind: text('kind').notNull(),
+    recipient: text('recipient').notNull(),
+    subject: text('subject').notNull(),
+    body: text('body').notNull(),
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('outbox_email_batch_idx').on(table.orgId, table.batchId),
+    index('outbox_email_pending_idx').on(table.orgId, table.status, table.createdAt),
+    inScope('outbox_email_in_scope'),
   ],
 ).enableRLS()

@@ -31,7 +31,8 @@
  * in-process interval pretending to be durable is a job that stops the next
  * time the container restarts and nobody notices for a fortnight (ADR 0007).
  */
-import type { OrgScopedDatabase } from '../../db/for-org'
+import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
+import { enqueueEmailBatch } from '../../core/outbox/email'
 import { isUrgentGap, staffingFacts } from '../../shared/staffing'
 import type { DayString } from '../../shared/time'
 import { sendEmail, EmailNotSentError } from '../email'
@@ -39,6 +40,8 @@ import { log } from '../observability'
 import { peopleList } from '../roster/people'
 import { addDays } from '../time'
 import { shiftList, type ShiftRecord } from './list'
+import { shiftTypesIn } from './types'
+import { shiftTypeLabel, type ShiftTypeName } from '../../shared/shifts'
 
 /** How far ahead the digest looks: tomorrow, and the day after (ADR 0011). */
 export const DIGEST_DAYS = 2
@@ -52,26 +55,48 @@ export interface DigestSent {
   readonly shifts: number
 }
 
+export interface EnqueuedDigest {
+  readonly batchId: string
+  readonly recipients: number
+  readonly shifts: number
+}
+
 /**
- * Composes the digest and sends it.
- *
- * The count that comes back is the honest one: a send that fails takes a line
- * in the log and lowers `sent`, and nothing here swallows it. `src/server/email.ts`
- * is emphatic about that for the sign-in code — a volunteer standing in a barn
- * waiting for a message that never left — and a Coordinator who thinks the
- * digest went out is the same failure a day slower.
+ * Enqueues the evening digest into `outbox_email` inside the caller's
+ * transaction so SMTP latency never stalls concurrent writes (ADR 0033).
  */
-export async function sendStaffingDigest(
+export async function enqueueStaffingDigest(
+  db: OrgScopedDatabase,
+  orgId: OrgId,
+  clock: { readonly today: DayString; readonly timeZone: string; readonly organisation: string },
+): Promise<EnqueuedDigest> {
+  const { recipients, message, shifts } = await composeDigest(db, clock)
+  const batch = await enqueueEmailBatch(
+    db,
+    orgId,
+    recipients.map((recipient) => ({
+      kind: 'staffing_digest',
+      recipient,
+      subject: message.subject,
+      body: message.text,
+    })),
+  )
+  return { batchId: batch.batchId, recipients: recipients.length, shifts }
+}
+
+async function composeDigest(
   db: OrgScopedDatabase,
   clock: { readonly today: DayString; readonly timeZone: string; readonly organisation: string },
-): Promise<DigestSent> {
+): Promise<{
+  readonly recipients: readonly string[]
+  readonly message: { readonly subject: string; readonly text: string }
+  readonly shifts: number
+}> {
   const { today, timeZone } = clock
-  const [schedule, people] = await Promise.all([
+  const [schedule, people, types] = await Promise.all([
     shiftList(db, today, timeZone),
-    // `seesRoster: true`: this read is *addressing* the holders of `roster`, so
-    // it needs the email addresses that read is behind. Nothing from it reaches
-    // a screen.
     peopleList(db, today, true),
+    shiftTypesIn(db),
   ])
 
   const from = addDays(today, 1, timeZone)
@@ -82,12 +107,29 @@ export async function sendStaffingDigest(
   const recipients = people
     .filter((person) => person.domainScopes.includes('roster'))
     .map((person) => person.behindRoster?.email)
-    .filter((email): email is string => email !== undefined)
+    .filter((email): email is string => typeof email === 'string')
 
-  const message = {
-    subject: `${clock.organisation}: shifts for ${from} and ${until}`,
-    text: digestText(reportable, { from, until }),
+  return {
+    recipients,
+    message: {
+      subject: `${clock.organisation}: shifts for ${from} and ${until}`,
+      text: digestText(reportable, { from, until }, types),
+    },
+    shifts: reportable.length,
   }
+}
+
+/**
+ * Composes the digest and sends it.
+ *
+ * Retained for direct callers outside API transactions; `POST /shifts/digest`
+ * uses `enqueueStaffingDigest` + `drainEmailBatch` outside the transaction.
+ */
+export async function sendStaffingDigest(
+  db: OrgScopedDatabase,
+  clock: { readonly today: DayString; readonly timeZone: string; readonly organisation: string },
+): Promise<DigestSent> {
+  const { recipients, message, shifts } = await composeDigest(db, clock)
 
   let sent = 0
   for (const to of recipients) {
@@ -95,9 +137,6 @@ export async function sendStaffingDigest(
       await sendEmail({ to, ...message })
       sent += 1
     } catch (cause) {
-      // One address failing must not stop the other four arriving — and the
-      // failure is a line rather than a swallow, because "did we mail Priya at
-      // all" is the question this log exists to answer (ADR 0007).
       log('warn', 'digest_not_sent', {
         to,
         because: cause instanceof EmailNotSentError ? cause.because : String(cause),
@@ -105,7 +144,7 @@ export async function sendStaffingDigest(
     }
   }
 
-  return { recipients: recipients.length, sent, shifts: reportable.length }
+  return { recipients: recipients.length, sent, shifts }
 }
 
 /**
@@ -149,6 +188,7 @@ function urgent(shift: ShiftRecord): boolean {
 export function digestText(
   shifts: readonly ShiftRecord[],
   window: { readonly from: DayString; readonly until: DayString },
+  types: readonly ShiftTypeName[],
 ): string {
   const lines = [`Staffing for ${window.from} and ${window.until}.`, '']
 
@@ -156,7 +196,11 @@ export function digestText(
     lines.push('Nothing is missing on either day, and nobody has declared a shift short.')
   } else {
     for (const shift of shifts) {
-      lines.push(`${shift.day} ${shift.startTime} ${shift.shiftType}: ${facts(shift)}`)
+      // The Organisation's own word for the type, read when the digest is
+      // composed, so a rename is in tonight's digest (#135).
+      lines.push(
+        `${shift.day} ${shift.startTime} ${shiftTypeLabel(types, shift.shiftType)}: ${facts(shift)}`,
+      )
     }
   }
 

@@ -172,3 +172,61 @@ describe('a rescue the sender is not registered for (#113)', () => {
     expect(sent).toHaveLength(DAILY_CAP)
   })
 })
+
+describe('per-organisation Twilio senders & isolated caps (ADR 0033)', () => {
+  it('routes sends to each organisation’s own Twilio account & number', async () => {
+    setSmsTransport(undefined)
+    servingRescues(
+      { 'org-a.invalid': REGISTERED, 'org-b.invalid': UNREGISTERED },
+      {
+        'org-a.invalid': {
+          sms: { accountSid: 'AC_A', authToken: 'TOK_A', fromNumber: '+15550001111' },
+        },
+        'org-b.invalid': {
+          sms: { accountSid: 'AC_B', authToken: 'TOK_B', messagingServiceSid: 'MG_B' },
+        },
+      },
+    )
+    const calls: { url: string; auth: string | null; body: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init: RequestInit = {}) => {
+        const headers = new Headers(init.headers)
+        calls.push({
+          url: String(input),
+          auth: headers.get('authorization'),
+          body: String(init.body),
+        })
+        return Promise.resolve(new Response('{}', { status: 201 }))
+      }),
+    )
+
+    expect(smsIsConfigured(REGISTERED)).toBe(true)
+    expect(smsIsConfigured(UNREGISTERED)).toBe(true)
+
+    await sendText(REGISTERED, { to: '+14105550101', text: 'Org A alert' })
+    await sendText(UNREGISTERED, { to: '+14105550102', text: 'Org B alert' })
+
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.url).toContain('/Accounts/AC_A/Messages.json')
+    expect(calls[0]?.body).toContain('From=%2B15550001111')
+    expect(calls[1]?.url).toContain('/Accounts/AC_B/Messages.json')
+    expect(calls[1]?.body).toContain('MessagingServiceSid=MG_B')
+  })
+
+  it('tracks the 120/24h cap separately per organisation', async () => {
+    servingRescues(
+      { 'org-a.invalid': REGISTERED, 'org-b.invalid': UNREGISTERED },
+      {
+        'org-a.invalid': { sms: { accountSid: 'AC_A', authToken: 'TOK_A', fromNumber: '+15551' } },
+        'org-b.invalid': { sms: { accountSid: 'AC_B', authToken: 'TOK_B', fromNumber: '+15552' } },
+      },
+    )
+    for (let index = 0; index < DAILY_CAP; index += 1) {
+      await sendText(REGISTERED, text)
+    }
+    await expect(sendText(REGISTERED, text)).rejects.toThrow(/cap of 120/)
+    // Org B retains its full 120-message budget even when Org A is saturated.
+    await expect(sendText(UNREGISTERED, text)).resolves.toBeUndefined()
+  })
+})

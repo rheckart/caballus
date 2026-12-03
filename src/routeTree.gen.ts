@@ -14,6 +14,7 @@ import { Route as AttendanceRouteImport } from './routes/attendance'
 import { Route as BoardRouteImport } from './routes/board'
 import { Route as ContactsRouteImport } from './routes/contacts'
 import { Route as EscalationsRouteImport } from './routes/escalations'
+import { Route as HistoryRouteImport } from './routes/history'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MeRouteImport } from './routes/me'
 import { Route as PrivacyRouteImport } from './routes/privacy'
@@ -26,7 +27,9 @@ import { Route as AdminContactsRouteImport } from './routes/admin/contacts'
 import { Route as AdminHorsesRouteImport } from './routes/admin/horses'
 import { Route as AdminProductsRouteImport } from './routes/admin/products'
 import { Route as AdminReleaseVersionsRouteImport } from './routes/admin/release-versions'
+import { Route as AdminSettingsRouteImport } from './routes/admin/settings'
 import { Route as AdminShiftPatternsRouteImport } from './routes/admin/shift-patterns'
+import { Route as AdminShiftTypesRouteImport } from './routes/admin/shift-types'
 import { Route as AdminSpacesRouteImport } from './routes/admin/spaces'
 import { Route as AdminTasksRouteImport } from './routes/admin/tasks'
 import { Route as AdminThresholdsRouteImport } from './routes/admin/thresholds'
@@ -60,6 +63,11 @@ const ContactsRoute = ContactsRouteImport.update({
 const EscalationsRoute = EscalationsRouteImport.update({
   id: '/escalations',
   path: '/escalations',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HistoryRoute = HistoryRouteImport.update({
+  id: '/history',
+  path: '/history',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -122,9 +130,19 @@ const AdminReleaseVersionsRoute = AdminReleaseVersionsRouteImport.update({
   path: '/admin/release-versions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminSettingsRoute = AdminSettingsRouteImport.update({
+  id: '/admin/settings',
+  path: '/admin/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminShiftPatternsRoute = AdminShiftPatternsRouteImport.update({
   id: '/admin/shift-patterns',
   path: '/admin/shift-patterns',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminShiftTypesRoute = AdminShiftTypesRouteImport.update({
+  id: '/admin/shift-types',
+  path: '/admin/shift-types',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminSpacesRoute = AdminSpacesRouteImport.update({
@@ -179,6 +197,7 @@ export interface FileRoutesByFullPath {
   '/board': typeof BoardRoute
   '/contacts': typeof ContactsRoute
   '/escalations': typeof EscalationsRoute
+  '/history': typeof HistoryRoute
   '/login': typeof LoginRoute
   '/me': typeof MeRoute
   '/privacy': typeof PrivacyRoute
@@ -191,7 +210,9 @@ export interface FileRoutesByFullPath {
   '/admin/horses': typeof AdminHorsesRoute
   '/admin/products': typeof AdminProductsRoute
   '/admin/release-versions': typeof AdminReleaseVersionsRoute
+  '/admin/settings': typeof AdminSettingsRoute
   '/admin/shift-patterns': typeof AdminShiftPatternsRoute
+  '/admin/shift-types': typeof AdminShiftTypesRoute
   '/admin/spaces': typeof AdminSpacesRoute
   '/admin/tasks': typeof AdminTasksRoute
   '/admin/thresholds': typeof AdminThresholdsRoute
@@ -208,6 +229,7 @@ export interface FileRoutesByTo {
   '/board': typeof BoardRoute
   '/contacts': typeof ContactsRoute
   '/escalations': typeof EscalationsRoute
+  '/history': typeof HistoryRoute
   '/login': typeof LoginRoute
   '/me': typeof MeRoute
   '/privacy': typeof PrivacyRoute
@@ -220,7 +242,9 @@ export interface FileRoutesByTo {
   '/admin/horses': typeof AdminHorsesRoute
   '/admin/products': typeof AdminProductsRoute
   '/admin/release-versions': typeof AdminReleaseVersionsRoute
+  '/admin/settings': typeof AdminSettingsRoute
   '/admin/shift-patterns': typeof AdminShiftPatternsRoute
+  '/admin/shift-types': typeof AdminShiftTypesRoute
   '/admin/spaces': typeof AdminSpacesRoute
   '/admin/tasks': typeof AdminTasksRoute
   '/admin/thresholds': typeof AdminThresholdsRoute
@@ -238,6 +262,7 @@ export interface FileRoutesById {
   '/board': typeof BoardRoute
   '/contacts': typeof ContactsRoute
   '/escalations': typeof EscalationsRoute
+  '/history': typeof HistoryRoute
   '/login': typeof LoginRoute
   '/me': typeof MeRoute
   '/privacy': typeof PrivacyRoute
@@ -250,7 +275,9 @@ export interface FileRoutesById {
   '/admin/horses': typeof AdminHorsesRoute
   '/admin/products': typeof AdminProductsRoute
   '/admin/release-versions': typeof AdminReleaseVersionsRoute
+  '/admin/settings': typeof AdminSettingsRoute
   '/admin/shift-patterns': typeof AdminShiftPatternsRoute
+  '/admin/shift-types': typeof AdminShiftTypesRoute
   '/admin/spaces': typeof AdminSpacesRoute
   '/admin/tasks': typeof AdminTasksRoute
   '/admin/thresholds': typeof AdminThresholdsRoute
@@ -269,6 +296,7 @@ export interface FileRouteTypes {
     | '/board'
     | '/contacts'
     | '/escalations'
+    | '/history'
     | '/login'
     | '/me'
     | '/privacy'
@@ -281,7 +309,9 @@ export interface FileRouteTypes {
     | '/admin/horses'
     | '/admin/products'
     | '/admin/release-versions'
+    | '/admin/settings'
     | '/admin/shift-patterns'
+    | '/admin/shift-types'
     | '/admin/spaces'
     | '/admin/tasks'
     | '/admin/thresholds'
@@ -298,6 +328,7 @@ export interface FileRouteTypes {
     | '/board'
     | '/contacts'
     | '/escalations'
+    | '/history'
     | '/login'
     | '/me'
     | '/privacy'
@@ -310,7 +341,9 @@ export interface FileRouteTypes {
     | '/admin/horses'
     | '/admin/products'
     | '/admin/release-versions'
+    | '/admin/settings'
     | '/admin/shift-patterns'
+    | '/admin/shift-types'
     | '/admin/spaces'
     | '/admin/tasks'
     | '/admin/thresholds'
@@ -327,6 +360,7 @@ export interface FileRouteTypes {
     | '/board'
     | '/contacts'
     | '/escalations'
+    | '/history'
     | '/login'
     | '/me'
     | '/privacy'
@@ -339,7 +373,9 @@ export interface FileRouteTypes {
     | '/admin/horses'
     | '/admin/products'
     | '/admin/release-versions'
+    | '/admin/settings'
     | '/admin/shift-patterns'
+    | '/admin/shift-types'
     | '/admin/spaces'
     | '/admin/tasks'
     | '/admin/thresholds'
@@ -357,6 +393,7 @@ export interface RootRouteChildren {
   BoardRoute: typeof BoardRoute
   ContactsRoute: typeof ContactsRoute
   EscalationsRoute: typeof EscalationsRoute
+  HistoryRoute: typeof HistoryRoute
   LoginRoute: typeof LoginRoute
   MeRoute: typeof MeRoute
   PrivacyRoute: typeof PrivacyRoute
@@ -369,7 +406,9 @@ export interface RootRouteChildren {
   AdminHorsesRoute: typeof AdminHorsesRoute
   AdminProductsRoute: typeof AdminProductsRoute
   AdminReleaseVersionsRoute: typeof AdminReleaseVersionsRoute
+  AdminSettingsRoute: typeof AdminSettingsRoute
   AdminShiftPatternsRoute: typeof AdminShiftPatternsRoute
+  AdminShiftTypesRoute: typeof AdminShiftTypesRoute
   AdminSpacesRoute: typeof AdminSpacesRoute
   AdminTasksRoute: typeof AdminTasksRoute
   AdminThresholdsRoute: typeof AdminThresholdsRoute
@@ -415,6 +454,13 @@ declare module '@tanstack/react-router' {
       path: '/escalations'
       fullPath: '/escalations'
       preLoaderRoute: typeof EscalationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/history': {
+      id: '/history'
+      path: '/history'
+      fullPath: '/history'
+      preLoaderRoute: typeof HistoryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -501,11 +547,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminReleaseVersionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/settings': {
+      id: '/admin/settings'
+      path: '/admin/settings'
+      fullPath: '/admin/settings'
+      preLoaderRoute: typeof AdminSettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/shift-patterns': {
       id: '/admin/shift-patterns'
       path: '/admin/shift-patterns'
       fullPath: '/admin/shift-patterns'
       preLoaderRoute: typeof AdminShiftPatternsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/shift-types': {
+      id: '/admin/shift-types'
+      path: '/admin/shift-types'
+      fullPath: '/admin/shift-types'
+      preLoaderRoute: typeof AdminShiftTypesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/spaces': {
@@ -591,6 +651,7 @@ const rootRouteChildren: RootRouteChildren = {
   BoardRoute: BoardRoute,
   ContactsRoute: ContactsRoute,
   EscalationsRoute: EscalationsRoute,
+  HistoryRoute: HistoryRoute,
   LoginRoute: LoginRoute,
   MeRoute: MeRoute,
   PrivacyRoute: PrivacyRoute,
@@ -603,7 +664,9 @@ const rootRouteChildren: RootRouteChildren = {
   AdminHorsesRoute: AdminHorsesRoute,
   AdminProductsRoute: AdminProductsRoute,
   AdminReleaseVersionsRoute: AdminReleaseVersionsRoute,
+  AdminSettingsRoute: AdminSettingsRoute,
   AdminShiftPatternsRoute: AdminShiftPatternsRoute,
+  AdminShiftTypesRoute: AdminShiftTypesRoute,
   AdminSpacesRoute: AdminSpacesRoute,
   AdminTasksRoute: AdminTasksRoute,
   AdminThresholdsRoute: AdminThresholdsRoute,

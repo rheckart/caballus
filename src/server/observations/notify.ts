@@ -28,7 +28,7 @@ async function scopeHolderEmails(
   return people
     .filter((person) => person.domainScopes.includes(scope))
     .map((person) => person.behindRoster?.email)
-    .filter((email): email is string => email !== undefined)
+    .filter((email): email is string => typeof email === 'string')
 }
 
 async function deliver(

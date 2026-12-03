@@ -55,7 +55,9 @@ import {
 } from '../../shared/item-outcomes'
 import type { TaskPriority } from '../../shared/materialization'
 import { now } from '../../shared/time'
+import { pipelineFor } from '../composition'
 import { timestampOf } from '../time'
+import { settingsIn } from '../organisation/settings'
 
 export type Refusal =
   | 'shift_not_found'
@@ -119,6 +121,7 @@ async function resolveItem(
       horseId: items.horseId,
       spaceId: items.spaceId,
       toleranceCount: tasks.toleranceCount,
+      addedBy: items.addedBy,
     })
     .from(items)
     .leftJoin(tasks, eq(tasks.id, items.taskId))
@@ -137,7 +140,9 @@ async function resolveItem(
     taskId: item.taskId,
     horseId: item.horseId,
     spaceId: item.spaceId,
-    toleranceCount: item.toleranceCount,
+    // A hand-added Item is a one-off, never an occurrence of the recurring
+    // work, so no tolerance applies to it (#137).
+    toleranceCount: item.addedBy === null ? item.toleranceCount : null,
     late: shift.closedAt !== null,
   })
 }
@@ -196,7 +201,9 @@ export async function priorConsecutiveSkips(
   const priorRows = await db
     .select({ id: items.id, materializedAt: items.materializedAt })
     .from(items)
-    .where(and(eq(items.taskId, item.taskId), subjectMatch))
+    // Hand-added Items are one-offs (#137): the second dead animal call this
+    // morning is not a skipped occurrence of the first.
+    .where(and(eq(items.taskId, item.taskId), subjectMatch, isNull(items.addedBy)))
     .orderBy(desc(items.materializedAt))
     .limit(item.toleranceCount + 1)
 
@@ -241,7 +248,9 @@ export async function tickItemDone(
 
   if (!(await isRostered(db, about.shiftId, actorVolunteerId))) return refused('not_rostered')
 
-  if (item.requiresMedicationAuthority) {
+  const pipeline = pipelineFor(await settingsIn(db, orgId))
+  let actorHasMedicationAuthority = true
+  if (item.requiresMedicationAuthority && pipeline.hasCapability('medication_authority')) {
     const [held] = await db
       .select({ volunteerId: medicationAuthority.volunteerId })
       .from(medicationAuthority)
@@ -252,7 +261,14 @@ export async function tickItemDone(
         ),
       )
       .limit(1)
-    if (held === undefined) return refused('medication_authority_required')
+    actorHasMedicationAuthority = held !== undefined
+  }
+  const guardRefusal = pipeline.checkTickGuards({
+    requiresMedicationAuthority: item.requiresMedicationAuthority,
+    actorHasMedicationAuthority,
+  })
+  if (guardRefusal === 'medication_authority_required') {
+    return refused('medication_authority_required')
   }
 
   return recorded(

@@ -24,6 +24,8 @@
  */
 import type { OrgScopedDatabase } from '../../db/for-org'
 import type { DayString } from '../../shared/time'
+import type { Settings } from '../../shared/settings'
+import { pipelineFor } from '../composition'
 import { peopleList, type Person } from '../roster/people'
 
 /** Everybody still at the rescue, with their gates derived against `on`. */
@@ -60,13 +62,15 @@ export function assignable(
 export function mayCover(
   people: ReadonlyMap<string, Person>,
   volunteerId: string,
+  required: Settings,
 ):
   | { readonly ok: true; readonly person: Person }
-  | { readonly ok: false; readonly because: 'volunteer_not_found' | 'no_orientation' } {
+  | {
+      readonly ok: false
+      readonly because: 'volunteer_not_found' | 'no_orientation' | 'no_account'
+    } {
   const person = people.get(volunteerId)
   if (person === undefined) return { ok: false, because: 'volunteer_not_found' }
-  // `state` is `volunteer` from the Orientation onwards and `candidate` before
-  // it, which is the same fact the gap list carries and the word the barn uses.
-  if (person.gaps.includes('no_orientation')) return { ok: false, because: 'no_orientation' }
-  return { ok: true, person }
+  const gate = pipelineFor(required).mayCover(person)
+  return gate.ok ? { ok: true, person } : gate
 }

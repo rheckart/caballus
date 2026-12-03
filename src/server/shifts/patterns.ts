@@ -20,19 +20,19 @@ import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { shiftPatternRoster, shiftPatterns, shiftRoster, shifts } from '../../db/schema'
-import type { ShiftType } from '../../shared/feed-schedule'
 import { asTimeOfDay, type AssignablePosition, type Weekday } from '../../shared/shifts'
 import { now, type DayString } from '../../shared/time'
 import { audit } from '../roster/audit'
 import { timestampOf } from '../time'
 import { assignable, gatesOf } from './gates'
 import { recorded, refused, type Recorded } from './outcome'
+import { shiftTypeForNewWork } from './types'
 
 export { type Recorded, type Refusal } from './outcome'
 
 export interface NewShiftPattern {
   readonly weekday: Weekday
-  readonly shiftType: ShiftType
+  readonly shiftType: string
   /** `HH:MM` on the barn's own clock. */
   readonly startTime: string
   readonly targetHeadcount: number
@@ -45,6 +45,9 @@ export async function createPattern(
   actorVolunteerId: string,
   about: NewShiftPattern,
 ): Promise<Recorded<{ id: string }>> {
+  const named = await shiftTypeForNewWork(db, about.shiftType)
+  if (!named.ok) return refused(named.because)
+
   const id = uuidv7()
   await db.insert(shiftPatterns).values({
     id,
@@ -68,7 +71,7 @@ export async function createPattern(
 }
 
 export interface NewShiftPatterns {
-  readonly shiftType: ShiftType
+  readonly shiftType: string
   readonly weekdays: readonly Weekday[]
   readonly startTime: string
   readonly targetHeadcount: number
@@ -104,6 +107,9 @@ export async function createPatterns(
   actorVolunteerId: string,
   about: NewShiftPatterns,
 ): Promise<Recorded<{ ids: string[]; skipped: Weekday[] }>> {
+  const named = await shiftTypeForNewWork(db, about.shiftType)
+  if (!named.ok) return refused(named.because)
+
   const live = await db
     .select({ weekday: shiftPatterns.weekday })
     .from(shiftPatterns)

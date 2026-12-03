@@ -40,7 +40,7 @@ import { client } from '../shared/api-client'
 import { rosteredAbsent } from '../shared/attendance'
 import { refusalText } from '../shared/refusals'
 import type { AssignablePosition } from '../shared/shifts'
-import { carriesShiftAuthority, SHIFT_TYPE_LABEL } from '../shared/shifts'
+import { carriesShiftAuthority, POP_UP, shiftTypeLabel } from '../shared/shifts'
 import { PROMINENT_DAYS, staffingFacts } from '../shared/staffing'
 import { daysBetween } from '../shared/time'
 import type { Answers, contract } from '../shared/api-contract'
@@ -259,7 +259,7 @@ function MyShifts() {
                   >
                     <p className="m-0">
                       <strong className="font-mono">{shift.day}</strong> —{' '}
-                      {SHIFT_TYPE_LABEL[shift.shiftType]} at {shift.startTime}
+                      {shiftTypeLabel(schedule.shiftTypes, shift.shiftType)} at {shift.startTime}
                       {member !== undefined && <> — {POSITION_LABEL[member.position]}</>}
                       {shift.purpose !== null && <> — {shift.purpose}</>}
                       {shift.state === 'in_progress' && <em> — under way</em>}
@@ -268,55 +268,63 @@ function MyShifts() {
                     {/* Who a Lead can see is standing and rostered but has not
                         signed in — a displayed fact, never a label the app
                         applies to a person (ADR 0012). */}
-                    {member !== undefined &&
-                      carriesShiftAuthority(member.position) &&
+                    {/* Not shown without Attendance: there is no arrival
+                        to compare the roster against (ADR 0031). */}
+                    {me.settings.attendance &&
+                      member !== undefined &&
+                      carriesShiftAuthority(member.position, me.settings) &&
                       shift.state === 'in_progress' && <RosteredAbsent shift={shift} />}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       {/* A Pop-up materializes no checklist — it authors its own
                           list, and this ticket does not build that screen
                           (ADR 0013) — so the link is offered only where one
                           might exist. */}
-                      {shift.shiftType !== 'pop_up' && (
+                      {shift.shiftType !== POP_UP && (
                         <Button asChild variant="outline" size="sm">
                           <Link to="/shifts/$shiftId" params={{ shiftId: shift.id }}>
                             Checklist
                           </Link>
                         </Button>
                       )}
-                      <AttendanceControl
-                        shiftId={shift.id}
-                        forVolunteer={{
-                          volunteerId: me.volunteerId,
-                          entry: shift.attendance.find(
-                            (entry) => entry.volunteerId === me.volunteerId,
-                          ),
-                        }}
-                        busy={busy}
-                        act={act}
-                      />
+                      {/* Sign-in goes with Attendance (ADR 0031); the server
+                          refuses the write on its own. */}
+                      {me.settings.attendance && (
+                        <AttendanceControl
+                          shiftId={shift.id}
+                          forVolunteer={{
+                            volunteerId: me.volunteerId,
+                            entry: shift.attendance.find(
+                              (entry) => entry.volunteerId === me.volunteerId,
+                            ),
+                          }}
+                          busy={busy}
+                          act={act}
+                        />
+                      )}
                       {/* Short is declared and cleared by whoever carries Shift
                           Authority here, which is what the Lead needs at 5am on
                           the screen they are already looking at (ADR 0011). The
                           server refuses anybody else, and the button is shown only
                           to somebody it will take. */}
-                      {member !== undefined && carriesShiftAuthority(member.position) && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => {
-                            void act(() =>
-                              client.post('/shifts/short', {
-                                shiftId: shift.id,
-                                short: shift.short === null,
-                              }),
-                            )
-                          }}
-                        >
-                          {shift.short === null ? 'Call it short' : 'Clear short'}
-                        </Button>
-                      )}
+                      {member !== undefined &&
+                        carriesShiftAuthority(member.position, me.settings) && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => {
+                              void act(() =>
+                                client.post('/shifts/short', {
+                                  shiftId: shift.id,
+                                  short: shift.short === null,
+                                }),
+                              )
+                            }}
+                          >
+                            {shift.short === null ? 'Call it short' : 'Clear short'}
+                          </Button>
+                        )}
                       {/* The Urgent Send (#77, ADR 0028), offered **after**
                           Short is declared and never as part of declaring it.
                           Two acts, because they queue differently: the
@@ -331,7 +339,8 @@ function MyShifts() {
                           only asks how many it would reach. */}
                       {shift.short !== null &&
                         shift.short.urgentSentAt === null &&
-                        ((member !== undefined && carriesShiftAuthority(member.position)) ||
+                        ((member !== undefined &&
+                          carriesShiftAuthority(member.position, me.settings)) ||
                           me.domainScopes.length > 0) && (
                           <UrgentSend
                             audience={{ kind: 'shift', shiftId: shift.id }}
@@ -407,7 +416,7 @@ function MyShifts() {
                 >
                   <p className="m-0">
                     <strong className="font-mono">{shift.day}</strong> —{' '}
-                    {SHIFT_TYPE_LABEL[shift.shiftType]} at {shift.startTime}
+                    {shiftTypeLabel(schedule.shiftTypes, shift.shiftType)} at {shift.startTime}
                     {shift.purpose !== null && <> — {shift.purpose}</>}
                     <span className="font-mono">
                       {' '}

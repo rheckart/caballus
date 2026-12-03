@@ -37,10 +37,22 @@ import { z } from 'zod'
 import { API_ROOT } from '../shared/api-client'
 
 /**
+ * Per-Organisation Twilio messaging sender credentials (ADR 0033, amending
+ * ADR 0028/0030). Keeping these in `RESCUES` keeps carrier secrets out of each
+ * Organisation's SQLite database and therefore out of Litestream backups.
+ */
+export interface SmsSenderConfig {
+  readonly accountSid: string
+  readonly authToken: string
+  readonly fromNumber?: string | undefined
+  readonly messagingServiceSid?: string | undefined
+}
+
+/**
  * One rescue's configuration — the secrets and switches that are one per
- * rescue (#113, ADR 0030). Facts somebody might reasonably correct, like where
- * the barn is, are columns on `orgs` instead; what lives here is what only a
- * deploy should change.
+ * rescue (#113, ADR 0030, ADR 0033). Facts somebody might reasonably correct,
+ * like where the barn is, are columns on `orgs` instead; what lives here is
+ * what only a deploy should change.
  */
 export interface Rescue {
   readonly host: string
@@ -52,16 +64,18 @@ export interface Rescue {
    */
   readonly boardToken: string | null
   /**
-   * Whether this rescue may text through the one Twilio sender (ADR 0028).
-   *
-   * The sender is registered for the existing rescue alone, so a second rescue
-   * texting through it would put its volunteers under somebody else's consent
-   * and somebody else's STOP. Until #114 gives each rescue its own sender, the
-   * existing rescue's entry carries `"sms": true` and every other rescue's
-   * sends are refused. Sign-in by text is not a send and is untouched (ADR
-   * 0029): Verify is platform-wide and outside A2P registration.
+   * Whether and how this Organisation sends Urgent SMS (ADR 0028, ADR 0033):
+   * - An `SmsSenderConfig` object gives this Organisation its own 10DLC Twilio
+   *   account/subaccount and sender number or messaging service SID.
+   * - Legacy boolean `true` falls back to process-wide `TWILIO_*` env vars.
+   * - `false` (default) refuses every Urgent Send cleanly.
+   * Sign-in by text via Twilio Verify is platform-wide and untouched (ADR 0029).
    */
-  readonly sms: boolean
+  readonly sms: boolean | SmsSenderConfig
+}
+
+export function isSmsSenderConfig(value: boolean | SmsSenderConfig): value is SmsSenderConfig {
+  return typeof value === 'object' && value !== null
 }
 
 // `guid` rather than `uuid`: Postgres takes any 8-4-4-4-12 hex, and RFC 9562's
@@ -74,6 +88,24 @@ export interface Rescue {
 // reads — and `deploy/render-env.sh` checks the same pattern, so the render and
 // the application cannot disagree about a token.
 const KIOSK_TOKEN = /^[A-Za-z0-9_-]{24,}$/
+const ENV_SAFE_VALUE = /^[^\s']+$/
+const smsSenderSchema = z
+  .object({
+    accountSid: z.string().min(1).regex(ENV_SAFE_VALUE, 'invalid accountSid'),
+    authToken: z.string().min(1).regex(ENV_SAFE_VALUE, 'invalid authToken'),
+    fromNumber: z.string().min(1).regex(ENV_SAFE_VALUE, 'invalid fromNumber').optional(),
+    messagingServiceSid: z
+      .string()
+      .min(1)
+      .regex(ENV_SAFE_VALUE, 'invalid messagingServiceSid')
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (sender) => sender.fromNumber !== undefined || sender.messagingServiceSid !== undefined,
+    'sms sender requires fromNumber or messagingServiceSid',
+  )
+
 const entry = z
   .object({
     orgId: z.guid(),
@@ -81,7 +113,7 @@ const entry = z
       .string()
       .regex(KIOSK_TOKEN, 'a kiosk token is at least 24 base64url characters')
       .optional(),
-    sms: z.boolean().optional(),
+    sms: z.union([z.boolean(), smsSenderSchema]).optional(),
   })
   .strict()
 
@@ -146,7 +178,7 @@ export function parseRescues(raw: string | undefined): ReadonlyMap<string, Rescu
         host,
         orgId: rescue.orgId,
         boardToken: rescue.boardToken ?? null,
-        sms: rescue.sms === true,
+        sms: rescue.sms ?? false,
       },
     ]),
   )
@@ -208,6 +240,23 @@ export function rescueFor(request: Request): Rescue | null {
 export function rescueOfOrg(orgId: string): Rescue | null {
   for (const rescue of rescues().values()) if (rescue.orgId === orgId) return rescue
   return null
+}
+
+/**
+ * Resolves the Twilio sender credentials configured for an Organisation, or
+ * `null` when texting is unconfigured/disabled for that Organisation.
+ */
+export function smsSenderOfOrg(orgId: string): SmsSenderConfig | null {
+  const rescue = rescueOfOrg(orgId)
+  if (rescue === null) return null
+  if (isSmsSenderConfig(rescue.sms)) return rescue.sms
+  if (rescue.sms !== true) return null
+
+  const accountSid = (process.env.TWILIO_ACCOUNT_SID ?? '').trim()
+  const authToken = (process.env.TWILIO_AUTH_TOKEN ?? '').trim()
+  const fromNumber = (process.env.TWILIO_FROM_NUMBER ?? '').trim()
+  if (accountSid === '' || authToken === '' || fromNumber === '') return null
+  return { accountSid, authToken, fromNumber }
 }
 
 /**

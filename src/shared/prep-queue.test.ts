@@ -9,6 +9,7 @@ function item(overrides: Partial<PrepQueueItem> & { readonly id: string }): Prep
     horseStallName: null,
     spaceId: null,
     spaceName: null,
+    taskPosition: null,
     ...overrides,
   }
 }
@@ -76,5 +77,58 @@ describe('arrangePrepQueue', () => {
       ...arranged.rescue.map((each) => each.id),
     ]
     expect(seen.sort()).toEqual(items.map((each) => each.id).sort())
+  })
+
+  it('lists Organisation-wide Items in Task position, whatever order they arrived in (#136)', () => {
+    const arranged = arrangePrepQueue([
+      item({ id: 'pigs', taskPosition: 3 }),
+      item({ id: 'water-horses', taskPosition: 1 }),
+      item({ id: 'chickens', taskPosition: 5 }),
+      item({ id: 'cattle', taskPosition: 2 }),
+    ])
+
+    expect(arranged.rescue.map((each) => each.id)).toEqual([
+      'water-horses',
+      'cattle',
+      'pigs',
+      'chickens',
+    ])
+  })
+
+  it('orders a card by Task position, Feed and Medicate first, and keeps cards in stall order', () => {
+    const arranged = arrangePrepQueue([
+      item({
+        id: 'nora-groom',
+        horseId: 'nora',
+        horseName: 'Nora',
+        horseStallName: '9',
+        taskPosition: 4,
+      }),
+      item({
+        id: 'apollo-fly',
+        horseId: 'apollo',
+        horseName: 'Apollo',
+        horseStallName: '2',
+        taskPosition: 6,
+      }),
+      item({
+        id: 'apollo-groom',
+        horseId: 'apollo',
+        horseName: 'Apollo',
+        horseStallName: '2',
+        taskPosition: 4,
+      }),
+      item({ id: 'apollo-feed', horseId: 'apollo', horseName: 'Apollo', horseStallName: '2' }),
+      item({ id: 'field-water', spaceId: 'f', spaceName: 'Field', taskPosition: 2 }),
+      item({ id: 'field-muck', spaceId: 'f', spaceName: 'Field', taskPosition: 1 }),
+    ])
+
+    expect(arranged.horses.map((card) => card.horseId)).toEqual(['apollo', 'nora'])
+    expect(arranged.horses[0]?.items.map((each) => each.id)).toEqual([
+      'apollo-feed',
+      'apollo-groom',
+      'apollo-fly',
+    ])
+    expect(arranged.spaces[0]?.items.map((each) => each.id)).toEqual(['field-muck', 'field-water'])
   })
 })

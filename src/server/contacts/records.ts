@@ -11,7 +11,7 @@
  * Everything here takes the scoped transaction `mutation` opened, so the
  * effect and its audit entry commit together (ADR 0020).
  */
-import { eq } from 'drizzle-orm'
+import { and, eq, ne } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
@@ -171,6 +171,59 @@ export async function editStandingRule(
       reason: about.reason ?? null,
     },
   ])
+
+  return recorded(null)
+}
+
+/**
+ * Pins one Contact as the Boss, or unpins it (#141, ADR 0031).
+ *
+ * Its own write rather than a field on `/contacts/edit`, because pinning is
+ * the one Contact change that touches a second row: the Contact pinned before
+ * is unpinned in the same transaction, and both carry an audit entry, so the
+ * log says who the Boss stopped being as well as who it became. Pinning one
+ * already pinned, or unpinning one that is not, changes nothing.
+ */
+export async function pinContact(
+  db: OrgScopedDatabase,
+  orgId: OrgId,
+  actorVolunteerId: string,
+  about: { readonly contactId: string; readonly pinned: boolean },
+): Promise<Recorded> {
+  const [existing] = await db
+    .select({ pinned: contacts.pinned })
+    .from(contacts)
+    .where(eq(contacts.id, about.contactId))
+    .limit(1)
+  if (existing === undefined) return refused('contact_not_found')
+  if (existing.pinned === about.pinned) return recorded(null)
+
+  const entries: AuditEntry[] = []
+  if (about.pinned) {
+    const unpinned = await db
+      .update(contacts)
+      .set({ pinned: false })
+      .where(and(eq(contacts.pinned, true), ne(contacts.id, about.contactId)))
+      .returning({ id: contacts.id })
+    for (const { id } of unpinned) {
+      entries.push({
+        entity: 'contact',
+        entityId: id,
+        field: 'pinned',
+        before: 'true',
+        after: 'false',
+      })
+    }
+  }
+  await db.update(contacts).set({ pinned: about.pinned }).where(eq(contacts.id, about.contactId))
+  entries.push({
+    entity: 'contact',
+    entityId: about.contactId,
+    field: 'pinned',
+    before: String(existing.pinned),
+    after: String(about.pinned),
+  })
+  await audit(db, orgId, actorVolunteerId, entries)
 
   return recorded(null)
 }

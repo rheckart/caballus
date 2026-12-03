@@ -28,7 +28,6 @@
  */
 import type { ConditionName } from './weather'
 import { CONDITION_SPECS } from './weather'
-import type { ShiftType } from './feed-schedule'
 import { ITEM_FOR_PRODUCT_KIND, isProductKind } from './products'
 import type { DayString } from './time'
 
@@ -89,7 +88,7 @@ export interface TaskCatalog {
   readonly period: TaskPeriod
   readonly requiresMedicationAuthority: boolean
   readonly conditionName: ConditionName | null
-  readonly prepForShiftType: ShiftType | null
+  readonly prepForShiftType: string | null
   readonly closing: boolean
   /** Generic instruction text — shown first on every Item this Task produces. */
   readonly instructionText: string
@@ -102,7 +101,7 @@ export interface TaskAssignmentRecord {
   readonly spaceId: string | null
   readonly stance: TaskAssignmentStance
   /** Set exactly when `stance` is `assigned`. */
-  readonly shiftType: ShiftType | null
+  readonly shiftType: string | null
   /** Subject-specific instruction text — shown second on the Item. */
   readonly instructionText: string | null
 }
@@ -110,13 +109,13 @@ export interface TaskAssignmentRecord {
 /** A Shift-occurrence of the day, as far as materialization needs to see one. */
 export interface ShiftOccurrence {
   readonly id: string
-  readonly shiftType: ShiftType
+  readonly shiftType: string
 }
 
 /** One current Feed Schedule line, resolved by the caller for one horse at one Shift Type. */
 export interface FeedLine {
   readonly horseId: string
-  readonly shiftType: ShiftType
+  readonly shiftType: string
   readonly productKind: string
 }
 
@@ -168,10 +167,10 @@ export interface MaterializedItem {
   readonly priority: TaskPriority
   readonly requiresMedicationAuthority: boolean
   readonly instructionText: string
-  readonly assignedShiftType: ShiftType | null
+  readonly assignedShiftType: string | null
   /** True for a Horse or Space Subject with no Task Assignment row at all — an unanswered question, never no work. */
   readonly assignmentUndecided: boolean
-  readonly prepForShiftType: ShiftType | null
+  readonly prepForShiftType: string | null
   readonly closing: boolean
   readonly conditionName: ConditionName | null
   readonly conditionReadingId: string | null

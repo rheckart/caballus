@@ -26,6 +26,7 @@ import { newIdempotencyKey } from '../../shared/api-client'
 import { anonymousContext } from '../request-context'
 import { buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -106,6 +107,7 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
       insert into orgs (id, name, time_zone)
       values (${FRONT_BARN}, 'Front Barn Horse Rescue', 'America/New_York')
     `
+    await seedRescueShiftTypes(owner, FRONT_BARN)
   })
 
   afterEach(async () => {
@@ -131,7 +133,10 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
     await owner`update volunteers set date_of_birth_recorded_by = null,
       orientation_recorded_by = null where org_id = ${FRONT_BARN}`
     await owner`delete from volunteers where org_id = ${FRONT_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${FRONT_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${FRONT_BARN}`
+      await owner`delete from orgs where id = ${FRONT_BARN}`
+    }
   }
 
   /** A Volunteer created outside the API, for the actor the API needs. */
@@ -946,11 +951,13 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
     it('sees no Volunteer of another organisation', async () => {
       const elsewhere = '00000000-0000-0000-0000-0000000000d5'
       await owner`delete from volunteers where org_id = ${elsewhere}`
+      await owner`delete from shift_types where org_id = ${elsewhere}`
       await owner`delete from orgs where id = ${elsewhere}`
       await owner`
         insert into orgs (id, name, time_zone)
         values (${elsewhere}, 'Somebody Else', 'America/Chicago')
       `
+      await seedRescueShiftTypes(owner, elsewhere)
       await owner`
         insert into volunteers (id, org_id, name, email)
         values (gen_random_uuid(), ${elsewhere}, 'Not Ours', 'not-ours@example.invalid')
@@ -963,6 +970,7 @@ describe.skipIf(!reachable)('the roster, through the API', () => {
       expect(names).not.toContain('Not Ours')
 
       await owner`delete from volunteers where org_id = ${elsewhere}`
+      await owner`delete from shift_types where org_id = ${elsewhere}`
       await owner`delete from orgs where id = ${elsewhere}`
     })
 

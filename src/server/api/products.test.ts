@@ -17,6 +17,7 @@ import type { DomainScope } from '../../shared/domain-scopes'
 import { anonymousContext } from '../request-context'
 import { buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -77,6 +78,7 @@ describe.skipIf(!reachable)('Products, Suppliers and Feed Schedules, through the
       insert into orgs (id, name, time_zone)
       values (${FIELD_BARN}, 'Field Barn Horse Rescue', 'America/New_York')
     `
+    await seedRescueShiftTypes(owner, FIELD_BARN)
   })
 
   afterEach(async () => {
@@ -100,7 +102,10 @@ describe.skipIf(!reachable)('Products, Suppliers and Feed Schedules, through the
     await owner`delete from horses where org_id = ${FIELD_BARN}`
     await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
     await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${FIELD_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
+      await owner`delete from orgs where id = ${FIELD_BARN}`
+    }
   }
 
   async function seedVolunteer(name: string, email: string): Promise<string> {
@@ -688,11 +693,13 @@ describe.skipIf(!reachable)('Products, Suppliers and Feed Schedules, through the
     it('sees no Product of another organisation', async () => {
       const elsewhere = '00000000-0000-0000-0000-0000000000e8'
       await owner`delete from products where org_id = ${elsewhere}`
+      await owner`delete from shift_types where org_id = ${elsewhere}`
       await owner`delete from orgs where id = ${elsewhere}`
       await owner`
         insert into orgs (id, name, time_zone)
         values (${elsewhere}, 'Somebody Else', 'America/Chicago')
       `
+      await seedRescueShiftTypes(owner, elsewhere)
       await owner`
         insert into products (id, org_id, name, kind, prescription)
         values (gen_random_uuid(), ${elsewhere}, 'Not Ours', 'feed', false)
@@ -705,6 +712,7 @@ describe.skipIf(!reachable)('Products, Suppliers and Feed Schedules, through the
       expect(names).not.toContain('Not Ours')
 
       await owner`delete from products where org_id = ${elsewhere}`
+      await owner`delete from shift_types where org_id = ${elsewhere}`
       await owner`delete from orgs where id = ${elsewhere}`
     })
   })

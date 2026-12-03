@@ -14,6 +14,7 @@ import {
   type ReleaseSignature,
   type VolunteerGates,
 } from './rostering'
+import { RESCUE_SHAPE } from './settings'
 import { dayString, type DayString } from './time'
 
 const TODAY = dayString('2026-08-17')
@@ -46,7 +47,7 @@ function signature(overrides: Partial<ReleaseSignature> = {}): ReleaseSignature 
 
 describe('rosterability', () => {
   it('opens every gate for an oriented adult with a current release', () => {
-    const derived = rosterability(oriented(), TODAY)
+    const derived = rosterability(oriented(), TODAY, RESCUE_SHAPE)
 
     expect(derived.rosterable).toBe(true)
     expect(derived.gaps).toEqual([])
@@ -54,20 +55,24 @@ describe('rosterability', () => {
   })
 
   it('blocks a Candidate, who is a Volunteer without an Orientation', () => {
-    const derived = rosterability(oriented({ orientedOn: null }), TODAY)
+    const derived = rosterability(oriented({ orientedOn: null }), TODAY, RESCUE_SHAPE)
 
     expect(derived.rosterable).toBe(false)
     expect(derived.gaps).toEqual(['no_orientation'])
   })
 
   it('blocks a Volunteer with no release at all', () => {
-    const derived = rosterability(oriented({ signatures: [] }), TODAY)
+    const derived = rosterability(oriented({ signatures: [] }), TODAY, RESCUE_SHAPE)
 
     expect(derived.gaps).toEqual(['no_current_release'])
   })
 
   it('blocks a Volunteer whose release was revoked in writing', () => {
-    const derived = rosterability(oriented({ signatures: [signature({ revoked: true })] }), TODAY)
+    const derived = rosterability(
+      oriented({ signatures: [signature({ revoked: true })] }),
+      TODAY,
+      RESCUE_SHAPE,
+    )
 
     expect(derived.gaps).toEqual(['no_current_release'])
   })
@@ -82,6 +87,7 @@ describe('rosterability', () => {
         consentedOn: null,
       },
       TODAY,
+      RESCUE_SHAPE,
     )
 
     expect(derived.gaps).toEqual(['no_orientation', 'no_current_release', 'no_consent'])
@@ -90,7 +96,11 @@ describe('rosterability', () => {
 
 describe('a Release Version published to obsolete what came before', () => {
   it('stales a signature given before it became valid', () => {
-    const derived = rosterability(oriented({ obsoletingVersionsFrom: [day('2026-01-01')] }), TODAY)
+    const derived = rosterability(
+      oriented({ obsoletingVersionsFrom: [day('2026-01-01')] }),
+      TODAY,
+      RESCUE_SHAPE,
+    )
 
     expect(derived.gaps).toEqual(['no_current_release'])
   })
@@ -102,6 +112,7 @@ describe('a Release Version published to obsolete what came before', () => {
         obsoletingVersionsFrom: [day('2026-01-01')],
       }),
       TODAY,
+      RESCUE_SHAPE,
     )
 
     expect(derived.rosterable).toBe(true)
@@ -117,6 +128,7 @@ describe('a Release Version published to obsolete what came before', () => {
         obsoletingVersionsFrom: [day('2026-01-01')],
       }),
       TODAY,
+      RESCUE_SHAPE,
     )
 
     expect(derived.rosterable).toBe(true)
@@ -134,6 +146,7 @@ describe('a Release Version published to obsolete what came before', () => {
         obsoletingVersionsFrom: [day('2026-01-01')],
       }),
       TODAY,
+      RESCUE_SHAPE,
     )
 
     expect(derived.gaps).toEqual(['no_current_release'])
@@ -142,7 +155,7 @@ describe('a Release Version published to obsolete what came before', () => {
   it('does not stale anything when the version was published without the flag', () => {
     // The flag is what makes the rest of the time livable: a typo fix publishes
     // without sweeping sixty people back through a signature.
-    const derived = rosterability(oriented({ obsoletingVersionsFrom: [] }), TODAY)
+    const derived = rosterability(oriented({ obsoletingVersionsFrom: [] }), TODAY, RESCUE_SHAPE)
 
     expect(derived.rosterable).toBe(true)
   })
@@ -159,7 +172,7 @@ describe('an eighteenth birthday', () => {
   }
 
   it('leaves a minor with a parent signature and a Consent rosterable', () => {
-    const derived = rosterability(minor, TODAY)
+    const derived = rosterability(minor, TODAY, RESCUE_SHAPE)
 
     expect(derived.rosterable).toBe(true)
     expect(derived.isMinor).toBe(true)
@@ -168,20 +181,20 @@ describe('an eighteenth birthday', () => {
   })
 
   it('blocks a minor with no Consent', () => {
-    const derived = rosterability({ ...minor, consentedOn: null }, TODAY)
+    const derived = rosterability({ ...minor, consentedOn: null }, TODAY, RESCUE_SHAPE)
 
     expect(derived.gaps).toEqual(['no_consent'])
   })
 
   it("obsoletes the parent's signature on the day itself, with nothing having run", () => {
-    const derived = rosterability(minor, day('2026-09-01'))
+    const derived = rosterability(minor, day('2026-09-01'), RESCUE_SHAPE)
 
     expect(derived.isMinor).toBe(false)
     expect(derived.gaps).toEqual(['no_current_release'])
   })
 
   it('retires the Consent rather than deleting it', () => {
-    const derived = rosterability(minor, day('2026-09-01'))
+    const derived = rosterability(minor, day('2026-09-01'), RESCUE_SHAPE)
 
     expect(derived.consentIsHistorical).toBe(true)
   })
@@ -192,6 +205,7 @@ describe('an eighteenth birthday', () => {
     const derived = rosterability(
       { ...minor, signatures: [signature({ signedOn: day('2025-04-01'), byParent: false })] },
       TODAY,
+      RESCUE_SHAPE,
     )
 
     expect(derived.gaps).toEqual(['no_current_release'])
@@ -201,6 +215,7 @@ describe('an eighteenth birthday', () => {
     const derived = rosterability(
       { ...minor, signatures: [signature({ signedOn: day('2026-09-02'), byParent: false })] },
       day('2026-09-02'),
+      RESCUE_SHAPE,
     )
 
     expect(derived.rosterable).toBe(true)
@@ -219,6 +234,7 @@ describe('an eighteenth birthday', () => {
         consentedOn: null,
       },
       TODAY,
+      RESCUE_SHAPE,
     )
 
     expect(derived.isMinor).toBe(false)
@@ -256,5 +272,75 @@ describe('what the floor sees and what roster sees', () => {
     ['1980-12-31', '2026-01-01', 45],
   ])('ages %s on %s to %i', (born, on, years) => {
     expect(ageOn(day(born), day(on))).toBe(years)
+  })
+})
+
+describe('the Organisation’s three Compliance Settings (ADR 0031)', () => {
+  const combinations = [true, false].flatMap((orientation) =>
+    [true, false].flatMap((release) =>
+      [true, false].map((consent) => ({
+        orientation_required: orientation,
+        release_required: release,
+        consent_required: consent,
+      })),
+    ),
+  )
+
+  /** A minor with nothing recorded: every gate that is asked for is open. */
+  const bareMinor = oriented({
+    orientedOn: null,
+    dateOfBirth: day('2012-01-01'),
+    signatures: [],
+    consentedOn: null,
+  })
+
+  /** An adult with no date of birth and nothing else either. */
+  const undated = oriented({ orientedOn: null, dateOfBirth: null, signatures: [] })
+
+  it.each(combinations)(
+    'opens only the gates asked for: %o',
+    ({ orientation_required, release_required, consent_required }) => {
+      const required = { orientation_required, release_required, consent_required }
+
+      const minor = rosterability(bareMinor, TODAY, required)
+      const adult = rosterability(undated, TODAY, required)
+
+      expect(minor.gaps).toEqual([
+        ...(orientation_required ? ['no_orientation'] : []),
+        ...(release_required ? ['no_current_release'] : []),
+        ...(consent_required ? ['no_consent'] : []),
+      ])
+      expect(adult.gaps).toEqual([
+        ...(orientation_required ? ['no_orientation'] : []),
+        ...(release_required ? ['no_current_release'] : []),
+        // The Orientation carries the date of birth where it is required;
+        // where it is not, _Consent required_ asks for the date itself.
+        ...(consent_required && !orientation_required ? ['no_date_of_birth'] : []),
+      ])
+      expect(minor.rosterable).toBe(minor.gaps.length === 0)
+      // A minor is a minor whatever is asked of them.
+      expect(minor.isMinor).toBe(true)
+    },
+  )
+
+  it('rosters a Worker with nothing recorded once nothing is required', () => {
+    const none = { orientation_required: false, release_required: false, consent_required: false }
+
+    expect(rosterability(undated, TODAY, none)).toMatchObject({ rosterable: true, gaps: [] })
+  })
+
+  it('still retires a parent’s signature on the eighteenth birthday', () => {
+    const turning = oriented({
+      dateOfBirth: day('2008-08-17'),
+      signatures: [signature({ byParent: true })],
+      consentedOn: day('2024-03-01'),
+    })
+    const releaseOnly = {
+      orientation_required: false,
+      release_required: true,
+      consent_required: true,
+    }
+
+    expect(rosterability(turning, TODAY, releaseOnly).gaps).toEqual(['no_current_release'])
   })
 })

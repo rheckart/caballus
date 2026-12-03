@@ -17,22 +17,17 @@ import { and, eq, gte } from 'drizzle-orm'
 import type { OrgScopedDatabase } from '../../db/for-org'
 import { shiftPatternRoster, shiftPatterns, shiftRoster, shifts, volunteers } from '../../db/schema'
 import type { RosterGap } from '../../shared/rostering'
-import {
-  staffingGaps,
-  suggestedActingLead,
-  type StaffingGap,
-  type StaffingMember,
-} from '../../shared/staffing'
+import { type StaffingGap, type StaffingMember } from '../../shared/staffing'
+import { pipelineFor } from '../composition'
 import {
   asTimeOfDay,
-  isAnyShiftType,
   isRosterEndKind,
   isRosterOrigin,
   isShiftPosition,
   isStaffingMode,
   isWeekday,
+  shiftTypeOnTheWire,
   WEEKDAYS,
-  type AnyShiftType,
   type RosterEndKind,
   type RosterOrigin,
   type ShiftPosition,
@@ -45,6 +40,7 @@ import { shiftAttendanceSummaries } from '../attendance/list'
 import { gatesOf } from './gates'
 import { staffingInputs } from './staffing'
 import { instantOfTimestamp, startOfShift } from '../time'
+import { settingsHere } from '../organisation/settings'
 
 export interface StandingRosterMember {
   readonly volunteerId: string
@@ -58,7 +54,7 @@ export interface StandingRosterMember {
 export interface ShiftPatternRecord {
   readonly id: string
   readonly weekday: Weekday
-  readonly shiftType: AnyShiftType
+  readonly shiftType: string
   readonly startTime: string
   readonly targetHeadcount: number
   readonly retired: boolean
@@ -110,11 +106,11 @@ export async function patternList(
   }
 
   return patternRows
-    .filter((row) => isWeekday(row.weekday) && isAnyShiftType(row.shiftType))
+    .filter((row) => isWeekday(row.weekday))
     .map((row) => ({
       id: row.id,
       weekday: isWeekday(row.weekday) ? row.weekday : 'monday',
-      shiftType: isAnyShiftType(row.shiftType) ? row.shiftType : 'pop_up',
+      shiftType: row.shiftType,
       startTime: asTimeOfDay(row.startTime),
       targetHeadcount: row.targetHeadcount,
       retired: row.retiredAt !== null,
@@ -175,7 +171,7 @@ export interface ShiftRecord {
   readonly id: string
   readonly patternId: string | null
   readonly day: DayString
-  readonly shiftType: AnyShiftType
+  readonly shiftType: string
   readonly startTime: string
   readonly targetHeadcount: number
   readonly staffingMode: StaffingMode
@@ -211,7 +207,7 @@ export async function shiftList(
   today: DayString,
   timeZone: string,
 ): Promise<readonly ShiftRecord[]> {
-  const [shiftRows, rosterRows, people, inputs, attendanceRows] = await Promise.all([
+  const [shiftRows, rosterRows, people, inputs, attendanceRows, settings] = await Promise.all([
     db
       .select({
         id: shifts.id,
@@ -248,6 +244,8 @@ export async function shiftList(
     gatesOf(db, today),
     staffingInputs(db),
     shiftAttendanceSummaries(db),
+    // Which staffing facts this Organisation has at all (ADR 0031).
+    settingsHere(db),
   ])
 
   const attendanceBy = new Map<string, ShiftAttendanceMember[]>()
@@ -281,12 +279,13 @@ export async function shiftList(
   }
 
   const at = now()
+  const pipeline = pipelineFor(settings)
 
   return shiftRows
-    .filter((row) => isAnyShiftType(row.shiftType) && isStaffingMode(row.staffingMode))
+    .filter((row) => isStaffingMode(row.staffingMode))
     .map((row) => {
       const day = dayString(row.day)
-      const shiftType = isAnyShiftType(row.shiftType) ? row.shiftType : 'pop_up'
+      const shiftType = shiftTypeOnTheWire(row.shiftType)
       const roster = rosterBy.get(row.id) ?? []
       const subject = {
         targetHeadcount: row.targetHeadcount,
@@ -314,14 +313,9 @@ export async function shiftList(
         // passed is under way; Close is what will end it (ADR 0001).
         state: startOfShift(day, row.startTime, timeZone) <= at ? 'in_progress' : 'scheduled',
         roster,
-        // The pure derivation, handed exactly what it needs and nothing else:
-        // *does this Shift's feeding need medication* is a question about Feed
-        // Schedule versions, and *how long has she been here* is a question
-        // behind `roster` — both answered before this point, so the arithmetic
-        // itself stays a table of inputs (`src/shared/staffing.ts`).
         staffing: {
-          gaps: staffingGaps(subject),
-          suggestedActingLead: suggestedActingLead(subject),
+          gaps: pipeline.staffingGaps(subject),
+          suggestedActingLead: pipeline.suggestedActingLead(subject),
         },
         // Declared and cleared by people. `clearedAt` after `declaredAt` is a
         // Shift that is no longer Short — read here rather than sent, because
@@ -355,7 +349,7 @@ export async function shiftById(
 ): Promise<{
   id: string
   day: DayString
-  shiftType: AnyShiftType
+  shiftType: string
   /** `HH:MM`, normalised from the column's `HH:MM:SS`. */
   startTime: string
   targetHeadcount: number
@@ -373,11 +367,11 @@ export async function shiftById(
     .from(shifts)
     .where(and(eq(shifts.id, shiftId)))
     .limit(1)
-  if (row === undefined || !isAnyShiftType(row.shiftType)) return null
+  if (row === undefined) return null
   return {
     id: row.id,
     day: dayString(row.day),
-    shiftType: row.shiftType,
+    shiftType: shiftTypeOnTheWire(row.shiftType),
     startTime: asTimeOfDay(row.startTime),
     targetHeadcount: row.targetHeadcount,
     closedAt: row.closedAt === null ? null : instantOfTimestamp(row.closedAt),

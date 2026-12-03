@@ -10,10 +10,11 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Route, Shell } from './__root'
+import { Route, SHELL_REFRESH_EVENT, Shell } from './__root'
 import { refused, stubApi } from '../test/api-stub'
 import { renderRoutes } from '../test/route-harness'
 import { DESTINATIONS } from '../shared/navigation'
+import { RESCUE_SHAPE } from '../shared/settings'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -58,6 +59,7 @@ function me(domainScopes: readonly string[] = []) {
     mobile: null,
     smsConsentAt: null,
     smsStoppedAt: null,
+    settings: RESCUE_SHAPE,
     domainScopes,
   }
 }
@@ -132,5 +134,41 @@ describe('whether the shell is drawn at all', () => {
       expect(sidebar()).toBeNull()
     })
     expect(tabBar()).toBeNull()
+  })
+
+  it('refreshes sidebar links in place when SHELL_REFRESH_EVENT fires', async () => {
+    let currentSettings = RESCUE_SHAPE
+    stubApi({
+      '/me': () => ({ ...me(['roster', 'horse_care']), settings: currentSettings }),
+    })
+    renderRoutes(
+      [
+        { path: '/shifts', component: Shell },
+        ...elsewhere.filter((route) => route.path !== '/shifts'),
+      ],
+      '/shifts',
+    )
+
+    await waitFor(() => {
+      const bar = sidebar()
+      expect(bar).not.toBeNull()
+      if (bar === null) throw new Error('Expected sidebar')
+      expect(within(bar).getAllByRole('link', { name: 'Horses' }).length).toBeGreaterThan(0)
+    })
+
+    currentSettings = {
+      ...RESCUE_SHAPE,
+      horse_records: false,
+      board: false,
+      medication_authority: false,
+    }
+    window.dispatchEvent(new CustomEvent(SHELL_REFRESH_EVENT))
+
+    await waitFor(() => {
+      const bar = sidebar()
+      expect(bar).not.toBeNull()
+      if (bar === null) throw new Error('Expected sidebar')
+      expect(within(bar).queryAllByRole('link', { name: 'Horses' })).toHaveLength(0)
+    })
   })
 })

@@ -19,6 +19,7 @@
  * would be a second answer to the question this module exists to have one
  * answer to.
  */
+import type { Settings } from './settings'
 import { type DayString } from './time'
 
 /**
@@ -29,7 +30,23 @@ import { type DayString } from './time'
  * `DOMAIN_SCOPES` is: the phone is told which gate failed, and two spellings of
  * that vocabulary is the drift ADR 0021 exists to remove.
  */
-export const ROSTER_GAPS = ['no_orientation', 'no_current_release', 'no_consent'] as const
+export const ROSTER_GAPS = [
+  'no_orientation',
+  'no_current_release',
+  'no_date_of_birth',
+  'no_consent',
+] as const
+
+/**
+ * The three Compliance Settings, which are what this derivation takes from the
+ * Organisation (ADR 0031). A gate whose Setting is off contributes no gap — a
+ * standing policy for everybody, never an override for one person, which is
+ * why the input is the Organisation's Settings and nothing about the Worker.
+ */
+export type ComplianceSettings = Pick<
+  Settings,
+  'orientation_required' | 'release_required' | 'consent_required'
+>
 
 export type RosterGap = (typeof ROSTER_GAPS)[number]
 
@@ -115,14 +132,34 @@ export interface Rosterability {
  * gate that derived its own *today* would derive it in whatever timezone the
  * machine asking happened to be in (ADR 0007).
  */
-export function rosterability(gates: VolunteerGates, on: DayString): Rosterability {
+export function rosterability(
+  gates: VolunteerGates,
+  on: DayString,
+  required: ComplianceSettings,
+): Rosterability {
   const turnsEighteenOn = gates.dateOfBirth === null ? null : eighteenthBirthday(gates.dateOfBirth)
   const isMinor = turnsEighteenOn !== null && on < turnsEighteenOn
 
   const gaps: RosterGap[] = []
-  if (gates.orientedOn === null) gaps.push('no_orientation')
-  if (!hasCurrentRelease(gates, isMinor)) gaps.push('no_current_release')
-  if (isMinor && gates.consentedOn === null) gaps.push('no_consent')
+  if (required.orientation_required && gates.orientedOn === null) gaps.push('no_orientation')
+  // Switching _Release required_ on is the arming act ADR 0017 asked for — one
+  // deliberate human act, by a named person with a reason, rather than a
+  // config flag that lingers (ADR 0031). Arming it flags every Worker with no
+  // current signature on the next read, and takes nobody off anything.
+  if (required.release_required && !hasCurrentRelease(gates, isMinor)) {
+    gaps.push('no_current_release')
+  }
+  // **Each Setting brings the fact it depends on.** An absent date of birth was
+  // safe only because recording an Orientation needs one: no date, no
+  // Orientation, and no Orientation already blocks. With the Orientation not
+  // required that reasoning is gone, so _Consent required_ carries its own
+  // demand for the date — without one nobody can say whether a Consent is
+  // owed. Where the Orientation is required it still carries the date, as it
+  // always has, and a Worker with neither reads exactly as before.
+  if (required.consent_required && !required.orientation_required && gates.dateOfBirth === null) {
+    gaps.push('no_date_of_birth')
+  }
+  if (required.consent_required && isMinor && gates.consentedOn === null) gaps.push('no_consent')
 
   return {
     rosterable: gaps.length === 0,

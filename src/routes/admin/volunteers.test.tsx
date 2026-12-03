@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { refused, stubApi } from '../../test/api-stub'
 import { chooseOption, renderRoutes } from '../../test/route-harness'
 import { Route } from './volunteers'
+import { RESCUE_SHAPE } from '../../shared/settings'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -65,6 +66,149 @@ async function openRecord(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: 'Edit' }))
   return await screen.findByRole('dialog')
 }
+
+function meWith(settings: typeof RESCUE_SHAPE) {
+  return {
+    volunteerId: 'coordinator',
+    name: 'Coordinator',
+    email: 'c@example.com',
+    mobile: null,
+    smsConsentAt: null,
+    smsStoppedAt: null,
+    domainScopes: ['roster'],
+    settings,
+  }
+}
+
+describe('an Organisation that requires no Orientation (ADR 0031)', () => {
+  it('drops the Orientation from the record and from the bulk acts', async () => {
+    const user = userEvent.setup()
+    const candidate = {
+      ...joy,
+      behindRoster: { ...joy.behindRoster, orientedOn: null },
+    }
+    stubApi({
+      '/volunteers': { people: [candidate], today: '2026-08-23', unstaffedScopes: [] },
+      '/release-versions': { versions: [] },
+      '/me': meWith({ ...RESCUE_SHAPE, orientation_required: false }),
+    })
+    renderDesk()
+
+    const dialog = await openRecord(user)
+    await user.click(within(dialog).getByRole('tab', { name: 'Paperwork' }))
+    expect(within(dialog).queryByText(/Orientation:/)).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Record the orientation' })).toBeNull()
+    expect(screen.queryByText('awaiting orientation')).toBeNull()
+  })
+
+  it('still offers the Orientation where it is required', async () => {
+    const user = userEvent.setup()
+    stubApi({
+      '/volunteers': {
+        people: [{ ...joy, behindRoster: { ...joy.behindRoster, orientedOn: null } }],
+        today: '2026-08-23',
+        unstaffedScopes: [],
+      },
+      '/release-versions': { versions: [] },
+      '/me': meWith(RESCUE_SHAPE),
+    })
+    renderDesk()
+
+    const dialog = await openRecord(user)
+    await user.click(within(dialog).getByRole('tab', { name: 'Paperwork' }))
+    expect(
+      await within(dialog).findByRole('button', { name: 'Record the orientation' }),
+    ).toBeTruthy()
+  })
+})
+
+describe('feature gating avoids leaking switched-off controls', () => {
+  it('omits Paperwork tab and skips /release-versions when orientation, release, and consent are off', async () => {
+    const user = userEvent.setup()
+    let versionsRequested = 0
+    stubApi({
+      '/volunteers': {
+        people: [{ ...joy, behindRoster: { ...joy.behindRoster, orientedOn: null } }],
+        today: '2026-08-23',
+        unstaffedScopes: [],
+      },
+      '/release-versions': () => {
+        versionsRequested += 1
+        return { versions: [] }
+      },
+      '/me': meWith({
+        ...RESCUE_SHAPE,
+        orientation_required: false,
+        release_required: false,
+        consent_required: false,
+      }),
+    })
+    renderDesk()
+
+    const dialog = await openRecord(user)
+    expect(within(dialog).getByRole('tab', { name: 'Core Details' })).toBeTruthy()
+    expect(within(dialog).queryByRole('tab', { name: 'Paperwork' })).toBeNull()
+    expect(versionsRequested).toBe(0)
+  })
+
+  it('hides texting controls in PersonRecord when urgent_sms is off', async () => {
+    const user = userEvent.setup()
+    stubApi({
+      '/volunteers': {
+        people: [joy],
+        today: '2026-08-23',
+        unstaffedScopes: [],
+      },
+      '/release-versions': { versions: [] },
+      '/me': meWith({ ...RESCUE_SHAPE, urgent_sms: false }),
+    })
+    renderDesk()
+
+    const dialog = await openRecord(user)
+    await within(dialog).findByRole('button', { name: 'Record' })
+    expect(within(dialog).queryByText(/Texting:/)).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: /consent to text/i })).toBeNull()
+  })
+
+  it('hides texting consent in NewVolunteer when urgent_sms is off', async () => {
+    const user = userEvent.setup()
+    stubApi({
+      '/volunteers': {
+        people: [joy],
+        today: '2026-08-23',
+        unstaffedScopes: [],
+      },
+      '/release-versions': { versions: [] },
+      '/me': meWith({ ...RESCUE_SHAPE, urgent_sms: false }),
+    })
+    renderDesk()
+
+    await user.click(await screen.findByRole('button', { name: 'Add a volunteer' }))
+    await screen.findByRole('button', { name: 'Add the volunteer' })
+    expect(screen.queryByText('You read them this, word for word, and they said yes.')).toBeNull()
+    expect(screen.queryByText('Texting')).toBeNull()
+  })
+
+  it('omits Turn texts off from ClassBar when urgent_sms is off', async () => {
+    const user = userEvent.setup()
+    stubApi({
+      '/volunteers': {
+        people: [joy],
+        today: '2026-08-23',
+        unstaffedScopes: [],
+      },
+      '/release-versions': { versions: [] },
+      '/me': meWith({ ...RESCUE_SHAPE, urgent_sms: false }),
+    })
+    renderDesk()
+
+    await user.click(await screen.findByRole('checkbox', { name: `Select ${joy.name}` }))
+    await user.click(await screen.findByRole('combobox', { name: 'Act' }))
+    const acts = await screen.findByRole('listbox')
+    expect(within(acts).queryByRole('option', { name: 'Turn texts off' })).toBeNull()
+    expect(within(acts).getByRole('option', { name: 'Grant a Role' })).toBeTruthy()
+  })
+})
 
 describe('the volunteer record', () => {
   it('opens from Edit as a modal of four tabs', async () => {

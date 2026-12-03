@@ -61,6 +61,7 @@ import {
   type WeatherProvider,
 } from '../../shared/weather'
 import { dayBounds, dayOf, hourOf, instantOfTimestamp, timestampOf } from '../time'
+import { pipelineHere } from '../composition'
 import { recorded, refused, type Recorded } from './outcome'
 import { currentThresholds } from './thresholds'
 import { NoForecast, barnCoordinates, fetchForecast, type ProviderHour } from './providers'
@@ -163,9 +164,12 @@ export async function recordReading(
     hours = previous.hours.map((hour) => ({ ...hour, at: instant(hour.at) }))
   }
 
+  const includeHorses = (await pipelineHere(db)).hasCapability('per_horse_thresholds')
   const [thresholds, horseRows] = await Promise.all([
-    currentThresholds(db, about.day),
-    db.select({ id: horses.id, departedOn: horses.departedOn }).from(horses),
+    currentThresholds(db, about.day, { includeHorses }),
+    includeHorses
+      ? db.select({ id: horses.id, departedOn: horses.departedOn }).from(horses)
+      : Promise.resolve([]),
   ])
   const here = horseRows.filter((row) => row.departedOn === null).map((row) => ({ id: row.id }))
 

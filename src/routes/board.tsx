@@ -46,7 +46,7 @@ import { KIOSK_TOKEN_HEADER } from '../shared/board'
 import { BOARD_NOT_LINKED, refusalText } from '../shared/refusals'
 import type { Answers, contract } from '../shared/api-contract'
 import { elapsed, now, type Instant } from '../shared/time'
-import { SHIFT_TYPE_LABEL } from '../shared/shifts'
+import { liveShiftTypes, type ShiftTypeName } from '../shared/shifts'
 
 export const Route = createFileRoute('/board')({
   component: Board,
@@ -72,12 +72,6 @@ const MILLIS_PER_MINUTE = 60_000
 
 /** Where the tablet keeps the token it was enrolled with (ADR 0022). */
 const TOKEN_KEY = 'caballus.board-token'
-
-/**
- * The Shift Types across the grid, in the order the day happens in rather than
- * the order the vocabulary is declared in.
- */
-const COLUMNS: readonly Feeding['shiftType'][] = ['feed_am', 'lunch', 'feed_pm']
 
 /** What the barn calls each Condition when it holds. */
 const CONDITION_HOLDS: Record<Resolution['condition'], string> = {
@@ -292,7 +286,7 @@ function Board() {
                   'Stall',
                   'Horse',
                   'Pasture',
-                  ...COLUMNS.map((c) => SHIFT_TYPE_LABEL[c]),
+                  ...liveShiftTypes(grid.shiftTypes).map((column) => column.name),
                   'Alerts',
                 ].map((heading) => (
                   <th key={heading} scope="col" className={`${CELL} ${HEAD_CELL}`}>
@@ -315,13 +309,14 @@ function Board() {
                     // empty stall is information (ADR 0002).
                     <td
                       className={`${CELL} bg-muted font-mono uppercase tracking-[2px] text-stone`}
-                      colSpan={COLUMNS.length + 3}
+                      colSpan={liveShiftTypes(grid.shiftTypes).length + 3}
                     >
                       OPEN
                     </td>
                   ) : (
                     <HorseRow
                       horse={row.horse}
+                      columns={liveShiftTypes(grid.shiftTypes)}
                       linked={token === null}
                       wearing={garmentFor(grid.weather, row.horse.id)}
                       garmentUnknown={garmentUnknown(grid.weather, row.horse.id)}
@@ -512,11 +507,17 @@ function garmentFor(reading: BoardGrid['weather'], horseId: string): Resolution 
 /** The cells of a row with a horse in it. */
 function HorseRow({
   horse,
+  columns,
   linked,
   wearing,
   garmentUnknown: unknown,
 }: {
   horse: BoardHorse
+  /**
+   * The Organisation's own Shift Types still in use, in its own order — the
+   * order its day happens in, which it sets (#135).
+   */
+  columns: readonly ShiftTypeName[]
   linked: boolean
   wearing: Resolution | null
   garmentUnknown: boolean
@@ -575,9 +576,9 @@ function HorseRow({
       <td className={CELL}>
         {horse.pasture === null ? <Blank>no pasture</Blank> : horse.pasture.name}
       </td>
-      {COLUMNS.map((shiftType) => (
-        <td key={shiftType} className={CELL}>
-          <Feed feeding={feedings.get(shiftType) ?? null} shiftType={shiftType} />
+      {columns.map((column) => (
+        <td key={column.id} className={CELL}>
+          <Feed feeding={feedings.get(column.id) ?? null} name={column.name} />
         </td>
       ))}
       {/* The full words, never a count: *2 alerts* on a wall read across a
@@ -620,17 +621,11 @@ const ALERT_TINT: Record<BoardHorse['alerts'][number]['kind'], string> = {
   allergy: 'border-l-brand-teal bg-card-tint-lavender',
 }
 
-function Feed({
-  feeding,
-  shiftType,
-}: {
-  feeding: Feeding | null
-  shiftType: Feeding['shiftType']
-}) {
+function Feed({ feeding, name }: { feeding: Feeding | null; name: string }) {
   if (feeding === null) {
     // In words, never a dash: a horse that is not fed at lunch is a decision,
     // and an empty cell reads as an unanswered question (#32, #36).
-    return <Blank>{`no ${SHIFT_TYPE_LABEL[shiftType].toLowerCase()} feeding`}</Blank>
+    return <Blank>{`no ${name.toLowerCase()} feeding`}</Blank>
   }
 
   if (feeding.lines.length === 0) {

@@ -1,5 +1,5 @@
 /**
- * Registration for the `/api/v1` layer, and the place six of ADR 0016's
+ * Registration for the `/api/v1` layer, and the place seven of ADR 0016's
  * invariants are types rather than lint rules — because the type checker runs
  * on every keystroke and lint runs when something invokes it.
  *
@@ -23,6 +23,11 @@
  *    the `shiftId` a *payload* names — cannot be spelled on one (ADR 0010).
  *    And a write that does declare it must accept a `shiftId`, which the
  *    `auth` parameter's type below makes a condition of the path.
+ * 7. Every endpoint says which Feature it belongs to, or that it belongs to
+ *    none (ADR 0031). `feature` is a required field of the contract's `Read`
+ *    and `Write`, so an endpoint added without deciding does not compile — and
+ *    `mutation` refuses a write whose Feature the Organisation does not use
+ *    before its handler runs, so no handler can forget to ask.
  *
  * The key is also *acted on* here rather than in handlers. `mutation` opens
  * the transaction, records the key inside it and hands the handler the scoped
@@ -59,7 +64,9 @@ import {
   type RequestContext,
 } from '../request-context'
 import { rescueFor, UNKNOWN_RESCUE } from '../rescues'
+import { organisationSettings } from '../organisation/settings'
 import { holdsShiftAuthority } from '../shifts/authority'
+import { featureNamed, isInUse, notUsedSentence, type Settings } from '../../shared/settings'
 import { json, rebuild, type ApiResponse } from './answer'
 import {
   authorize,
@@ -106,6 +113,13 @@ export type Handler<TAnswer> = (
  */
 export interface MutationContext extends HandlerContext {
   readonly db: OrgScopedDatabase
+  /**
+   * Registers post-commit side-effect work to run ONLY after `idempotency.once`
+   * commits (`outcome.kind === 'performed'`). Replays never re-run hooks.
+   * Returning an `ApiResponse` updates the stored idempotency response and
+   * becomes the response sent to the client.
+   */
+  readonly afterCommit: (work: () => Promise<ApiResponse | void>) => void
 }
 
 /**
@@ -433,6 +447,15 @@ export interface ApiOptions<C extends Contract> {
     actor: Actor,
     shiftId: string,
   ) => boolean | Promise<boolean>
+
+  /**
+   * The Organisation's Settings, for refusing a write to a Feature it does not
+   * use (ADR 0031). Injectable for the reason `shiftAuthority` is — a test of
+   * this module's own decisions has no `orgs` row — and defaulted to the real
+   * one. Asked only for a write that belongs to a Feature, so the rest of this
+   * module's tests never reach it.
+   */
+  readonly settings?: (orgId: OrgId) => Settings | Promise<Settings>
 }
 
 /**
@@ -457,6 +480,7 @@ export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = 
   const contextOf = options.context ?? requestContext
   const idempotency = options.idempotency ?? postgresIdempotency()
   const overTheShift = options.shiftAuthority ?? holdsShiftAuthority
+  const settingsOf = options.settings ?? organisationSettings
   // Sound because of the overloads above: without a contract argument the only
   // callable signature is the one that returns the real contract's API.
   const against = options.contract ?? (contract as unknown as C)
@@ -642,6 +666,23 @@ export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = 
         }
       }
 
+      // A write to a Feature this Organisation does not use, refused in words
+      // and before the handler — after authorization, so 401 and 403 keep
+      // meaning *who are you* and *you may not*, and before the key is
+      // recorded, so switching the Feature back on lets the same tick through
+      // rather than replaying a refusal for a policy that has since changed.
+      const belongs = against.writes[path].feature
+      if (belongs !== null && !isInUse(belongs, await settingsOf(ctx.context.orgId))) {
+        const feature = featureNamed(belongs)
+        log('info', 'feature_not_used', {
+          route: `POST ${path}`,
+          feature,
+          requestId: ctx.context.requestId,
+          orgId: ctx.context.orgId,
+        })
+        return json({ error: 'feature_not_used', feature, message: notUsedSentence(feature) }, 403)
+      }
+
       const { idempotencyKey: key } = parsed.data as { idempotencyKey: string }
       // The path that was sent, not the pattern registered above — two
       // horses are two requests, and a digest that cannot tell them apart
@@ -662,6 +703,8 @@ export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = 
         requestId: ctx.context.requestId,
       })
 
+      let hooks: (() => Promise<ApiResponse | void>)[] = []
+
       const outcome = await idempotency.once(
         {
           orgId: ctx.context.orgId,
@@ -673,14 +716,38 @@ export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = 
         // can be read only once, and the thing that gets stored has to be the
         // thing the caller is handed back (#30).
         async (db) => {
+          hooks = []
           // `schema` is this path's `accepts` with the key added, so what it
           // parsed *is* `Received`. Inside the generic that is a fact about
           // `queueable` that the checker cannot follow, so it is said here
           // once rather than being unsaid at every call site.
-          const answered = await handler(parsed.data as Received<C, P>, { ...ctx, db })
+          const answered = await handler(parsed.data as Received<C, P>, {
+            ...ctx,
+            db,
+            afterCommit(work) {
+              hooks.push(work)
+            },
+          })
           return { status: answered.status, body: await answered.text() }
         },
       )
+
+      if (outcome.kind === 'performed' && hooks.length > 0) {
+        let finalAnswered = outcome.answered
+        for (const work of hooks) {
+          const next = await work()
+          if (next !== undefined) {
+            finalAnswered = { status: next.status, body: await next.text() }
+          }
+        }
+        if (finalAnswered !== outcome.answered) {
+          await idempotency.updateAnswer(ctx.context.orgId, key, finalAnswered)
+        }
+        return respond(
+          { ...outcome, answered: finalAnswered },
+          { route, key, requestId: ctx.context.requestId },
+        )
+      }
 
       return respond(outcome, { route, key, requestId: ctx.context.requestId })
     })

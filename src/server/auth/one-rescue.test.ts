@@ -27,6 +27,7 @@ import { forgetCodeRequestsForTest, requestCode, submitCode } from './sign-in'
 import { setVerifier } from './verify'
 import { accountKey, createVolunteer, grantRole, isAccountKey } from './volunteers'
 import { servingRescue } from '../../test/rescue'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -58,7 +59,10 @@ describe.skipIf(!reachable)('an Account belongs to one rescue, against the datab
     await owner`delete from volunteer_roles where org_id = ${rescue}`
     await owner`delete from volunteer_accounts where org_id = ${rescue}`
     await owner`delete from volunteers where org_id = ${rescue}`
-    if (!keepOrg) await owner`delete from orgs where id = ${rescue}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${rescue}`
+      await owner`delete from orgs where id = ${rescue}`
+    }
   }
 
   beforeAll(async () => {
@@ -68,6 +72,7 @@ describe.skipIf(!reachable)('an Account belongs to one rescue, against the datab
         (${RESCUE_A}, 'Rescue A', 'America/New_York'),
         (${RESCUE_B}, 'Rescue B', 'America/Chicago')
     `
+    await seedRescueShiftTypes(owner, RESCUE_A)
   })
 
   beforeEach(() => {

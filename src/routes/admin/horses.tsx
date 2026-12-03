@@ -91,17 +91,17 @@ import {
 } from '../../components/ui/table'
 import { ALERT_KINDS, ALERT_KIND_LABEL, type AlertKind } from '../../shared/alerts'
 import { client } from '../../shared/api-client'
-import {
-  ROUTES,
-  SHIFT_TYPES,
-  type Route as FeedRoute,
-  type ShiftType,
-} from '../../shared/feed-schedule'
+import { ROUTES, type Route as FeedRoute } from '../../shared/feed-schedule'
 import { refusalText } from '../../shared/refusals'
 import type { Answers, contract } from '../../shared/api-contract'
 import { HERD_KINDS, SPACE_KINDS, type HerdKind, type SpaceKind } from '../../shared/spaces'
 import { dayString } from '../../shared/time'
-import { SHIFT_TYPE_LABEL } from '../../shared/shifts'
+import {
+  liveShiftTypes,
+  shiftTypeLabel,
+  shiftTypeOrder,
+  type ShiftTypeName,
+} from '../../shared/shifts'
 
 export const Route = createFileRoute('/admin/horses')({
   component: Horses,
@@ -133,11 +133,6 @@ const ROUTE_LABEL: Record<FeedRoute, string> = {
   topical: 'Topical',
   other: 'Other',
 }
-
-const SHIFT_TYPE_OPTIONS = SHIFT_TYPES.map((type) => ({
-  value: type,
-  label: SHIFT_TYPE_LABEL[type],
-}))
 
 function Horses() {
   const [horses, setHorses] = useState<HorseList | null>(null)
@@ -1250,41 +1245,56 @@ function FeedingTab({
       ) : profile.feedSchedules.length === 0 ? (
         <Empty>No feed schedule recorded for this horse.</Empty>
       ) : (
-        profile.feedSchedules.map((schedule) => (
-          <div key={schedule.shiftType} className="mb-2 rounded-md border border-border px-4 py-3">
-            <h4 className="m-0 mb-1 flex flex-wrap items-center gap-2 text-base font-semibold text-foreground">
-              {SHIFT_TYPE_LABEL[schedule.shiftType]}
-              <span className="text-[13px] font-normal text-muted-foreground">
-                starting on {schedule.validFrom}
-              </span>
-              {schedule.isNew && <Badge variant="purple">New</Badge>}
-              {schedule.lines.length === 0 && <Badge>Retired</Badge>}
-            </h4>
-            {schedule.lines.length === 0 ? (
-              <p className="m-0 text-sm text-muted-foreground">
-                No feeding at this Shift Type. The Shift Type keeps its place here, because a
-                deliberate none and a question nobody answered are different facts.
-              </p>
-            ) : (
-              <>
-                <ul className="m-0 list-disc pl-5">
-                  {schedule.lines.map((line) => (
-                    <li key={line.productId} className="mb-1">
-                      <strong>{line.amount}</strong> of {line.productName}
-                      {line.route !== 'in_feed' && `, ${ROUTE_LABEL[line.route].toLowerCase()}`}
-                    </li>
-                  ))}
-                </ul>
-                <RetireSchedule horse={horse} schedule={schedule} reload={reload} />
-              </>
-            )}
-          </div>
-        ))
+        [...profile.feedSchedules]
+          .sort(
+            (left, right) =>
+              shiftTypeOrder(profile.shiftTypes)(left.shiftType) -
+              shiftTypeOrder(profile.shiftTypes)(right.shiftType),
+          )
+          .map((schedule) => (
+            <div
+              key={schedule.shiftType}
+              className="mb-2 rounded-md border border-border px-4 py-3"
+            >
+              <h4 className="m-0 mb-1 flex flex-wrap items-center gap-2 text-base font-semibold text-foreground">
+                {shiftTypeLabel(profile.shiftTypes, schedule.shiftType)}
+                <span className="text-[13px] font-normal text-muted-foreground">
+                  starting on {schedule.validFrom}
+                </span>
+                {schedule.isNew && <Badge variant="purple">New</Badge>}
+                {schedule.lines.length === 0 && <Badge>Retired</Badge>}
+              </h4>
+              {schedule.lines.length === 0 ? (
+                <p className="m-0 text-sm text-muted-foreground">
+                  No feeding at this Shift Type. The Shift Type keeps its place here, because a
+                  deliberate none and a question nobody answered are different facts.
+                </p>
+              ) : (
+                <>
+                  <ul className="m-0 list-disc pl-5">
+                    {schedule.lines.map((line) => (
+                      <li key={line.productId} className="mb-1">
+                        <strong>{line.amount}</strong> of {line.productName}
+                        {line.route !== 'in_feed' && `, ${ROUTE_LABEL[line.route].toLowerCase()}`}
+                      </li>
+                    ))}
+                  </ul>
+                  <RetireSchedule
+                    horse={horse}
+                    schedule={schedule}
+                    types={profile.shiftTypes}
+                    reload={reload}
+                  />
+                </>
+              )}
+            </div>
+          ))
       )}
 
       {changing ? (
         <ChangeFeedForm
           horse={horse}
+          types={profile?.shiftTypes ?? []}
           products={products}
           reload={reload}
           onDone={() => {
@@ -1330,10 +1340,12 @@ function FeedingTab({
 function RetireSchedule({
   horse,
   schedule,
+  types,
   reload,
 }: {
   horse: Horse
   schedule: HorseProfile['feedSchedules'][number]
+  types: readonly ShiftTypeName[]
   reload: () => Promise<void>
 }) {
   const [confirming, setConfirming] = useState(false)
@@ -1378,7 +1390,7 @@ function RetireSchedule({
   return (
     <form onSubmit={onSubmit} className={`mt-3 ${DANGER_CARD}`}>
       <h5 className="m-0 mb-1 text-sm font-semibold text-foreground">
-        Stop feeding at {SHIFT_TYPE_LABEL[schedule.shiftType]}
+        Stop feeding at {shiftTypeLabel(types, schedule.shiftType)}
       </h5>
       <p className="m-0 text-sm text-muted-foreground">
         A version with no lines, never a delete. What the horse ate before the date below stays
@@ -1430,7 +1442,7 @@ interface FeedLineValues {
 }
 
 interface FeedValues extends FieldValues {
-  shiftType: ShiftType
+  shiftType: string
   validFrom: string
   lines: FeedLineValues[]
 }
@@ -1445,12 +1457,15 @@ const NO_PRODUCT = 'none'
  */
 function ChangeFeedForm({
   horse,
+  types,
   products,
   reload,
   onDone,
   onCancel,
 }: {
   horse: Horse
+  /** The Organisation's own Shift Types, in its order (#135). */
+  types: readonly ShiftTypeName[]
   products: ProductList['products']
   reload: () => Promise<void>
   onDone: () => void
@@ -1458,7 +1473,7 @@ function ChangeFeedForm({
 }) {
   const form = useForm<FeedValues>({
     defaultValues: {
-      shiftType: 'feed_am',
+      shiftType: liveShiftTypes(types)[0]?.id ?? '',
       validFrom: '',
       lines: [{ productId: NO_PRODUCT, amount: '', route: 'in_feed' }],
     },
@@ -1506,21 +1521,23 @@ function ChangeFeedForm({
                   Shift Type
                 </legend>
                 <div className="flex flex-wrap gap-2">
-                  {SHIFT_TYPE_OPTIONS.map((option) => (
-                    <label key={option.value} className="m-0 block">
-                      <input
-                        className="peer sr-only"
-                        type="radio"
-                        name="feed-shift-type"
-                        value={option.value}
-                        checked={field.value === option.value}
-                        onChange={() => {
-                          field.onChange(option.value)
-                        }}
-                      />
-                      <span className={CHOICE_OPTION}>{option.label}</span>
-                    </label>
-                  ))}
+                  {liveShiftTypes(types)
+                    .map((type) => ({ value: type.id, label: type.name }))
+                    .map((option) => (
+                      <label key={option.value} className="m-0 block">
+                        <input
+                          className="peer sr-only"
+                          type="radio"
+                          name="feed-shift-type"
+                          value={option.value}
+                          checked={field.value === option.value}
+                          onChange={() => {
+                            field.onChange(option.value)
+                          }}
+                        />
+                        <span className={CHOICE_OPTION}>{option.label}</span>
+                      </label>
+                    ))}
                 </div>
               </fieldset>
             )}

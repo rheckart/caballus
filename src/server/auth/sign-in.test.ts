@@ -40,6 +40,8 @@ import {
 } from './volunteers'
 import { forgetIdentities } from '../../test/identities'
 import { servingRescue } from '../../test/rescue'
+import { RESCUE_SHAPE } from '../../shared/settings'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -92,11 +94,13 @@ describe.skipIf(!reachable)('email codes, sessions and revocation, against the d
     await owner`delete from volunteer_roles where org_id = ${FRONT_BARN}`
     await owner`delete from volunteer_accounts where org_id = ${FRONT_BARN}`
     await owner`delete from volunteers where org_id = ${FRONT_BARN}`
+    await owner`delete from shift_types where org_id = ${FRONT_BARN}`
     await owner`delete from orgs where id = ${FRONT_BARN}`
     await owner`
       insert into orgs (id, name, time_zone)
       values (${FRONT_BARN}, 'Front Barn Horse Rescue', 'America/New_York')
     `
+    await seedRescueShiftTypes(owner, FRONT_BARN)
   })
 
   beforeEach(() => {
@@ -138,6 +142,7 @@ describe.skipIf(!reachable)('email codes, sessions and revocation, against the d
     await owner`delete from volunteer_roles where org_id = ${FRONT_BARN}`
     await owner`delete from volunteer_accounts where org_id = ${FRONT_BARN}`
     await owner`delete from volunteers where org_id = ${FRONT_BARN}`
+    await owner`delete from shift_types where org_id = ${FRONT_BARN}`
     await owner`delete from orgs where id = ${FRONT_BARN}`
     await owner.end()
     // Closed once, here. Better Auth builds its adapter over the same handle
@@ -658,6 +663,7 @@ describe.skipIf(!reachable)('email codes, sessions and revocation, against the d
         smsConsentAt: null,
         smsStoppedAt: null,
         domainScopes: ['roster'],
+        settings: RESCUE_SHAPE,
       })
     })
 

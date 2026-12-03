@@ -30,6 +30,7 @@ import { anonymousContext } from '../request-context'
 import { addDays, today, weekdayOf } from '../time'
 import { buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -95,10 +96,15 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
       insert into orgs (id, name, time_zone)
       values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
     `
+    await seedRescueShiftTypes(owner, FIELD_BARN)
   })
 
   afterEach(async () => {
     await wipe({ keepOrg: true })
+    await owner`
+      update orgs set uses_medication_authority = true, uses_leads = true
+      where id = ${FIELD_BARN}
+    `
   })
 
   afterAll(async () => {
@@ -108,6 +114,7 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
   })
 
   async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
+    await owner`delete from outbox_email where org_id = ${FIELD_BARN}`
     await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
     await owner`delete from shift_roster where org_id = ${FIELD_BARN}`
     await owner`delete from shifts where org_id = ${FIELD_BARN}`
@@ -124,7 +131,10 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
     await owner`delete from volunteer_consents where org_id = ${FIELD_BARN}`
     await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
     await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${FIELD_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
+      await owner`delete from orgs where id = ${FIELD_BARN}`
+    }
   }
 
   function day(): DayString {
@@ -1112,6 +1122,15 @@ describe.skipIf(!reachable)('Shift Patterns and Shifts, through the API', () => 
 
       await feedingWithMedication()
       expect((await staffingOf(desk, shiftId))?.staffing.gaps).toEqual(['no_medication_authority'])
+    })
+
+    it('never says nobody who can give medication where the Organisation does not use it (ADR 0031)', async () => {
+      const { desk, shiftId } = await aShift({ targetHeadcount: 1 })
+      await onIt(desk, shiftId, 'Beth Ann', 'lead')
+      await feedingWithMedication()
+      await owner`update orgs set uses_medication_authority = false where id = ${FIELD_BARN}`
+
+      expect((await staffingOf(desk, shiftId))?.staffing.gaps).toEqual([])
     })
 
     it('takes the qualification from anybody rostered, Lead or not', async () => {

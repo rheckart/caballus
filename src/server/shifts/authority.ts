@@ -27,8 +27,10 @@ import { and, eq, isNull } from 'drizzle-orm'
 
 import { forOrg, type OrgId } from '../../db/for-org'
 import { shiftRoster } from '../../db/schema'
-import { carriesShiftAuthority, isShiftPosition } from '../../shared/shifts'
+import { isShiftPosition } from '../../shared/shifts'
+import { pipelineFor } from '../composition'
 import type { Actor } from '../request-context'
+import { settingsIn } from '../organisation/settings'
 
 /**
  * Whether this actor holds a standing `lead`, `co_lead` or `acting_lead` row on
@@ -44,19 +46,27 @@ export async function holdsShiftAuthority(
   actor: Actor,
   shiftId: string,
 ): Promise<boolean> {
-  const rows = await forOrg(orgId).run((db) =>
-    db
-      .select({ position: shiftRoster.position })
-      .from(shiftRoster)
-      .where(
-        and(
-          eq(shiftRoster.shiftId, shiftId),
-          eq(shiftRoster.volunteerId, actor.volunteerId),
-          isNull(shiftRoster.endedAt),
-        ),
-      )
-      .limit(1),
+  const [rows, settings] = await forOrg(orgId).run((db) =>
+    Promise.all([
+      db
+        .select({ position: shiftRoster.position })
+        .from(shiftRoster)
+        .where(
+          and(
+            eq(shiftRoster.shiftId, shiftId),
+            eq(shiftRoster.volunteerId, actor.volunteerId),
+            isNull(shiftRoster.endedAt),
+          ),
+        )
+        .limit(1),
+      // Whether this Organisation uses Leads at all (ADR 0031): where it does
+      // not, any live roster row carries the whole set.
+      settingsIn(db, orgId),
+    ]),
   )
 
-  return rows.some((row) => isShiftPosition(row.position) && carriesShiftAuthority(row.position))
+  const pipeline = pipelineFor(settings)
+  return rows.some(
+    (row) => isShiftPosition(row.position) && pipeline.carriesShiftAuthority(row.position),
+  )
 }

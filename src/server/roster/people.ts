@@ -42,14 +42,15 @@ import { DOMAIN_SCOPES, type DomainScope } from '../../shared/domain-scopes'
 import {
   ageOn,
   birthdayOf,
-  rosterability,
   type Birthday,
   type ReleaseSignature,
   type RosterGap,
 } from '../../shared/rostering'
 import { dayString, type DayString } from '../../shared/time'
 import { isRole, scopesOf, type Role } from '../api/authorization'
+import { pipelineFor } from '../composition'
 import { obsoletingVersions } from './gates'
+import { settingsHere } from '../organisation/settings'
 
 /** What everyone in the organisation may read about a Volunteer. */
 export interface PersonOnTheFloor {
@@ -80,7 +81,8 @@ export interface PersonOnTheFloor {
 
 /** Behind `roster`, with the audit log: contact details, the year, the paper. */
 export interface PersonBehindRoster {
-  readonly email: string
+  /** Null for a Worker created from a mobile alone (#134). */
+  readonly email: string | null
   readonly mobile: string | null
   /**
    * **SMS Consent**, and the STOP against it (ADR 0028, #77).
@@ -127,63 +129,75 @@ export async function peopleList(
   today: DayString,
   seesRoster: boolean,
 ): Promise<readonly Person[]> {
-  const [rows, roleRows, authorityRows, accountRows, consentRows, signatureRows, obsoleting] =
-    await Promise.all([
-      db
-        .select({
-          id: volunteers.id,
-          name: volunteers.name,
-          email: volunteers.email,
-          mobile: volunteers.mobile,
-          smsConsentAt: volunteers.smsConsentAt,
-          smsStoppedAt: volunteers.smsStoppedAt,
-          dateOfBirth: volunteers.dateOfBirth,
-          dateOfBirthProvenance: volunteers.dateOfBirthProvenance,
-          orientedOn: volunteers.orientedOn,
-        })
-        .from(volunteers)
-        .where(isNull(volunteers.removedAt))
-        .orderBy(volunteers.name),
-      db
-        .select({ volunteerId: volunteerRoles.volunteerId, role: volunteerRoles.role })
-        .from(volunteerRoles),
-      db
-        .select({ volunteerId: medicationAuthority.volunteerId })
-        .from(medicationAuthority)
-        .where(isNull(medicationAuthority.revokedAt)),
-      db
-        .select({ volunteerId: volunteerAccounts.volunteerId })
-        .from(volunteerAccounts)
-        .where(isNull(volunteerAccounts.revokedAt)),
-      db
-        .select({
-          volunteerId: volunteerConsents.volunteerId,
-          consentedOn: volunteerConsents.consentedOn,
-          parentName: volunteerConsents.parentName,
-        })
-        .from(volunteerConsents),
-      db
-        .select({
-          id: releaseSignatures.id,
-          volunteerId: releaseSignatures.volunteerId,
-          signedOn: releaseSignatures.signedOn,
-          byParent: releaseSignatures.byParent,
-          revokedAt: releaseSignatures.revokedAt,
-          versionLabel: releaseVersions.label,
-          // Staleness is decided by which text was signed rather than by when.
-          versionValidFrom: releaseVersions.validFrom,
-        })
-        .from(releaseSignatures)
-        .innerJoin(releaseVersions, eq(releaseVersions.id, releaseSignatures.releaseVersionId))
-        .orderBy(desc(releaseSignatures.signedOn)),
-      obsoletingVersions(db),
-    ])
+  const [
+    rows,
+    roleRows,
+    authorityRows,
+    accountRows,
+    consentRows,
+    signatureRows,
+    obsoleting,
+    settings,
+  ] = await Promise.all([
+    db
+      .select({
+        id: volunteers.id,
+        name: volunteers.name,
+        email: volunteers.email,
+        mobile: volunteers.mobile,
+        smsConsentAt: volunteers.smsConsentAt,
+        smsStoppedAt: volunteers.smsStoppedAt,
+        dateOfBirth: volunteers.dateOfBirth,
+        dateOfBirthProvenance: volunteers.dateOfBirthProvenance,
+        orientedOn: volunteers.orientedOn,
+      })
+      .from(volunteers)
+      .where(isNull(volunteers.removedAt))
+      .orderBy(volunteers.name),
+    db
+      .select({ volunteerId: volunteerRoles.volunteerId, role: volunteerRoles.role })
+      .from(volunteerRoles),
+    db
+      .select({ volunteerId: medicationAuthority.volunteerId })
+      .from(medicationAuthority)
+      .where(isNull(medicationAuthority.revokedAt)),
+    db
+      .select({ volunteerId: volunteerAccounts.volunteerId })
+      .from(volunteerAccounts)
+      .where(isNull(volunteerAccounts.revokedAt)),
+    db
+      .select({
+        volunteerId: volunteerConsents.volunteerId,
+        consentedOn: volunteerConsents.consentedOn,
+        parentName: volunteerConsents.parentName,
+      })
+      .from(volunteerConsents),
+    db
+      .select({
+        id: releaseSignatures.id,
+        volunteerId: releaseSignatures.volunteerId,
+        signedOn: releaseSignatures.signedOn,
+        byParent: releaseSignatures.byParent,
+        revokedAt: releaseSignatures.revokedAt,
+        versionLabel: releaseVersions.label,
+        // Staleness is decided by which text was signed rather than by when.
+        versionValidFrom: releaseVersions.validFrom,
+      })
+      .from(releaseSignatures)
+      .innerJoin(releaseVersions, eq(releaseVersions.id, releaseSignatures.releaseVersionId))
+      .orderBy(desc(releaseSignatures.signedOn)),
+    obsoletingVersions(db),
+    // The Organisation's Compliance Settings (ADR 0031): every gate is read
+    // here and nowhere else, so this is the one place they arrive.
+    settingsHere(db),
+  ])
 
   const rolesBy = groupBy(roleRows, (row) => row.volunteerId)
   const signaturesBy = groupBy(signatureRows, (row) => row.volunteerId)
   const consentBy = new Map(consentRows.map((row) => [row.volunteerId, row]))
   const hasAuthority = new Set(authorityRows.map((row) => row.volunteerId))
   const hasAccount = new Set(accountRows.map((row) => row.volunteerId))
+  const pipeline = pipelineFor(settings)
 
   return rows.map((row): Person => {
     const held = (rolesBy.get(row.id) ?? []).map((entry) => entry.role).filter(isRole)
@@ -193,7 +207,7 @@ export async function peopleList(
     const orientedOn = row.orientedOn === null ? null : dayString(row.orientedOn)
     const consentedOn = consent === undefined ? null : dayString(consent.consentedOn)
 
-    const derived = rosterability(
+    const derived = pipeline.rosterability(
       {
         orientedOn,
         dateOfBirth,
@@ -212,7 +226,12 @@ export async function peopleList(
     return {
       id: row.id,
       name: row.name,
-      state: orientedOn === null ? 'candidate' : 'volunteer',
+      // A Candidate is somebody an Orientation is still owed by. Where the
+      // Organisation does not require one, nobody is (ADR 0031).
+      state:
+        pipeline.hasCapability('orientation_required') && orientedOn === null
+          ? 'candidate'
+          : 'volunteer',
       rosterable: derived.rosterable,
       gaps: derived.gaps,
       isMinor: derived.isMinor,

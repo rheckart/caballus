@@ -17,16 +17,11 @@ import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { feedScheduleLines, feedScheduleVersions, horses, products } from '../../db/schema'
-import {
-  isNewVersion,
-  isRoute,
-  isShiftType,
-  type Route,
-  type ShiftType,
-} from '../../shared/feed-schedule'
+import { isNewVersion, isRoute, type Route } from '../../shared/feed-schedule'
 import { isProductKind, type ProductKind } from '../../shared/products'
 import { dayString, type DayString } from '../../shared/time'
 import { recorded, refused, type Recorded } from './outcome'
+import { shiftTypeForNewWork } from '../shifts/types'
 
 export { type Recorded, type Refusal } from './outcome'
 
@@ -38,7 +33,7 @@ export interface NewFeedScheduleLine {
 
 export interface NewFeedSchedule {
   readonly horseId: string
-  readonly shiftType: ShiftType
+  readonly shiftType: string
   readonly validFrom: DayString
   readonly lines: readonly NewFeedScheduleLine[]
 }
@@ -60,6 +55,14 @@ export async function publishFeedSchedule(
     .where(eq(horses.id, about.horseId))
     .limit(1)
   if (horse === undefined) return refused('horse_not_found')
+
+  // One of this Organisation's own types (#135). A Retired one may still be
+  // taken off a horse — an empty version names no feeding — but nothing new
+  // is ever fed at it.
+  const named = await shiftTypeForNewWork(db, about.shiftType)
+  if (!named.ok && (named.because === 'shift_type_not_found' || about.lines.length > 0)) {
+    return refused(named.because)
+  }
 
   if (about.lines.length > 0) {
     const productIds = [...new Set(about.lines.map((line) => line.productId))]
@@ -109,7 +112,7 @@ export interface CurrentFeedLine {
 }
 
 export interface CurrentFeedSchedule {
-  readonly shiftType: ShiftType
+  readonly shiftType: string
   readonly validFrom: DayString
   readonly isNew: boolean
   readonly lines: readonly CurrentFeedLine[]
@@ -133,7 +136,7 @@ export async function currentFeedSchedulesFor(
 interface VersionRow {
   readonly id: string
   readonly horseId: string
-  readonly shiftType: ShiftType
+  readonly shiftType: string
   readonly validFrom: string
   readonly createdAt: Date
 }
@@ -170,7 +173,6 @@ async function currentVersions(
 
   const latest = new Map<string, VersionRow>()
   for (const row of versionRows) {
-    if (!isShiftType(row.shiftType)) continue
     const shiftType = row.shiftType
     const at = `${row.horseId}:${shiftType}`
     const held = latest.get(at)
@@ -233,6 +235,37 @@ export async function horsesByProductOnCurrentSchedules(
     byProduct.set(row.productId, held)
   }
   return byProduct
+}
+
+/**
+ * The horses still here whose **current** Feed Schedule at one Shift Type has
+ * a line on it, by name — what refuses retiring that type (#135). An empty
+ * current version is a horse taken off that feeding, which names nothing.
+ */
+export async function horsesWithCurrentScheduleAt(
+  db: OrgScopedDatabase,
+  shiftTypeId: string,
+): Promise<readonly string[]> {
+  const latest = [...(await currentVersions(db)).values()].filter(
+    (version) => version.shiftType === shiftTypeId,
+  )
+  if (latest.length === 0) return []
+
+  const rows = await db
+    .selectDistinct({ name: horses.name })
+    .from(feedScheduleLines)
+    .innerJoin(feedScheduleVersions, eq(feedScheduleVersions.id, feedScheduleLines.versionId))
+    .innerJoin(horses, eq(horses.id, feedScheduleVersions.horseId))
+    .where(
+      and(
+        inArray(
+          feedScheduleLines.versionId,
+          latest.map((version) => version.id),
+        ),
+        isNull(horses.departedOn),
+      ),
+    )
+  return rows.map((row) => row.name).sort()
 }
 
 /**
@@ -303,7 +336,7 @@ export async function currentFeedSchedulesByHorse(
  */
 export async function currentLinesForShiftType(
   db: OrgScopedDatabase,
-  shiftType: ShiftType,
+  shiftType: string,
 ): Promise<readonly { readonly productKind: ProductKind }[]> {
   const versionRows = await db
     .select({

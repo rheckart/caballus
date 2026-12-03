@@ -34,7 +34,13 @@ const RESCUE_LIST = join(ROOT, 'deploy/rescues.tpl')
  * line, by its own test at the end.
  */
 const EXISTING_LINE =
-  '{"host":"{{ op://Caballus/rescue-freedom-hill/hostname }}","orgId":"{{ op://Caballus/rescue-freedom-hill/org-id }}","boardToken":"{{ op://Caballus/rescue-freedom-hill/board-token }}","sms":true}'
+  '{"host":"{{ op://Caballus/rescue-freedom-hill/hostname }}","orgId":"{{ op://Caballus/rescue-freedom-hill/org-id }}","boardToken":"{{ op://Caballus/rescue-freedom-hill/board-token }}","sms":{"accountSid":"{{ op://Caballus/twilio/account-sid }}","authToken":"{{ op://Caballus/twilio/auth-token }}","fromNumber":"{{ op://Caballus/twilio/from-number }}"}}'
+
+const EXPECTED_SMS_SENDER = {
+  accountSid: 'AC',
+  authToken: 'token',
+  fromNumber: '+15555550100',
+}
 
 const ORG = '01a03af7-0000-7000-8000-000000000001'
 const SECOND_ORG = '01a03af7-0000-7000-8000-000000000002'
@@ -168,7 +174,7 @@ describe('render-env.sh', () => {
     const lines = list.split('\n').filter((one) => one.trim().startsWith('{'))
     expect(Object.keys(rendered_)).toHaveLength(lines.length)
     // And exactly one of them texts: the one rescue the sender is registered for.
-    expect(Object.values(rendered_).filter((one) => one.sms === true)).toHaveLength(1)
+    expect(Object.values(rendered_).filter((one) => Boolean(one.sms))).toHaveLength(1)
   })
 
   it('renders the existing rescue, alone, from its own line', async () => {
@@ -178,7 +184,7 @@ describe('render-env.sh', () => {
 
     const env = await rendered()
     expect(rescuesOf(env)).toEqual({
-      'freedom-hill.caballus.tech': { orgId: ORG, boardToken: TOKEN, sms: true },
+      'freedom-hill.caballus.tech': { orgId: ORG, boardToken: TOKEN, sms: EXPECTED_SMS_SENDER },
     })
     expect(line(env, 'CABALLUS_ROUTER_RULE')).toBe('Host(`freedom-hill.caballus.tech`)')
   })
@@ -193,7 +199,7 @@ describe('render-env.sh', () => {
     const env = await rendered()
     // The second rescue texts nothing and has no tablet yet: no sms, no token.
     expect(rescuesOf(env)).toEqual({
-      'freedom-hill.caballus.tech': { orgId: ORG, boardToken: TOKEN, sms: true },
+      'freedom-hill.caballus.tech': { orgId: ORG, boardToken: TOKEN, sms: EXPECTED_SMS_SENDER },
       'second.caballus.tech': { orgId: SECOND_ORG },
     })
     // The same hosts, routed: one list, two outputs.
@@ -256,6 +262,16 @@ describe('render-env.sh', () => {
       'a line with a field nobody reads',
       `{"host":"third.caballus.tech","orgId":"${SECOND_ORG}","colour":"red"}`,
       /at most boardToken and sms/,
+    ],
+    [
+      'an sms object missing both fromNumber and messagingServiceSid',
+      `{"host":"third.caballus.tech","orgId":"${SECOND_ORG}","sms":{"accountSid":"AC1","authToken":"tok1"}}`,
+      /fromNumber or messagingServiceSid/,
+    ],
+    [
+      'an sms authToken containing a single quote',
+      `{"host":"third.caballus.tech","orgId":"${SECOND_ORG}","sms":{"accountSid":"AC1","authToken":"tok'1","fromNumber":"+1555"}}`,
+      /without quotes or whitespace/,
     ],
   ])('refuses %s, and leaves the working .env alone', async (_label, extra, because) => {
     await writeFile(join(stack, '.env'), 'WORKING=yes\n')

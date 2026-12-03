@@ -457,6 +457,18 @@ sudo docker compose run --rm -T app npm run bootstrap -- \
 #      "<host>": { "orgId": "01a0…" }
 ```
 
+**A farm, or anything that is not a rescue** (ADR 0031): add `--shape farm` so
+it starts with every Feature off and no Shift Types, and `--role owner` so its
+first officer is an Owner rather than a President. The shape applies only to an
+organisation this run creates; on one that exists it changes nothing, and its
+Settings are switched on the Settings screen with a reason.
+
+```bash
+sudo docker compose run --rm -T app npm run bootstrap -- \
+  --shape farm --role owner \
+  "<Farm's name>" <IANA/Zone> "<Owner's name>" <owner@their.address>
+```
+
 Run it again with `--org <that id>` if anything stops it halfway; it finishes
 the job rather than creating a second rescue. Without `--barn` the weather
 refuses for the rescue, and `--org <id> --barn <lat>,<lon>` alone adds it later.

@@ -9,6 +9,9 @@
 
 export type Refusal =
   | 'pattern_not_found'
+  /** Not one of this Organisation's Shift Types, or Retired (#135). */
+  | 'shift_type_not_found'
+  | 'shift_type_retired'
   | 'shift_not_found'
   | 'volunteer_not_found'
   /**
@@ -22,6 +25,7 @@ export type Refusal =
    * needs (ADR 0011).
    */
   | 'no_orientation'
+  | 'no_account'
   /** At most one `lead` on a Shift or a Pattern (ADR 0010). */
   | 'lead_already_held'
   /**

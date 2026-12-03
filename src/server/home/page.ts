@@ -27,10 +27,11 @@ import { shifts } from '../../db/schema'
 import { currentAnnouncements, type Announcement } from '../announcements/list'
 import { escalationList } from '../observations/list'
 import { gatesOf, mayCover } from '../shifts/gates'
+import { settingsHere } from '../organisation/settings'
+import type { Settings } from '../../shared/settings'
 import { shiftList, type ShiftRecord } from '../shifts/list'
 import { PROMINENT_DAYS, standing, type StaffingGap } from '../../shared/staffing'
 import { daysBetween, type DayString, type Instant } from '../../shared/time'
-import type { AnyShiftType } from '../../shared/shifts'
 import type { DomainScope } from '../../shared/domain-scopes'
 import type { ShiftState } from '../../shared/shifts'
 
@@ -38,7 +39,7 @@ import type { ShiftState } from '../../shared/shifts'
 export interface NextShift {
   readonly id: string
   readonly day: DayString
-  readonly shiftType: AnyShiftType
+  readonly shiftType: string
   readonly startTime: string
   readonly purpose: string | null
   readonly state: ShiftState
@@ -49,7 +50,7 @@ export interface NextShift {
 export interface CoverableShift {
   readonly id: string
   readonly day: DayString
-  readonly shiftType: AnyShiftType
+  readonly shiftType: string
   readonly startTime: string
   readonly targetHeadcount: number
   readonly standing: number
@@ -88,7 +89,7 @@ export async function homePage(
 ): Promise<HomePage> {
   const held = new Set(reader.domainScopes)
 
-  const [schedule, closed, announcements, escalations, people] = await Promise.all([
+  const [schedule, closed, announcements, escalations, people, settings] = await Promise.all([
     shiftList(db, today, timeZone),
     closedShiftIds(db, today),
     currentAnnouncements(db, today),
@@ -100,6 +101,7 @@ export async function homePage(
     // the cost this composed read exists to avoid.
     held.size === 0 ? [] : escalationList(db),
     gatesOf(db, today),
+    settingsHere(db),
   ])
 
   // A closed Shift is over. `shiftList` carries no closed state — `/shifts`
@@ -111,7 +113,7 @@ export async function homePage(
   return {
     nextShift: nextOf(mine),
     announcements,
-    cover: coverable(open, mine, reader, people, today, held.has('roster')),
+    cover: coverable(open, mine, reader, people, settings, today, held.has('roster')),
     escalations: escalations
       .filter((escalation) => escalation.closedAt === null && held.has(escalation.scope))
       .map((escalation) => ({
@@ -187,10 +189,11 @@ function coverable(
   mine: readonly ShiftRecord[],
   reader: Reader,
   people: Awaited<ReturnType<typeof gatesOf>>,
+  settings: Settings,
   today: DayString,
   seesWholeHorizon: boolean,
 ): readonly CoverableShift[] {
-  if (!mayCover(people, reader.volunteerId).ok) return []
+  if (!mayCover(people, reader.volunteerId, settings).ok) return []
 
   const standingOn = new Set(mine.map((shift) => shift.id))
   return open

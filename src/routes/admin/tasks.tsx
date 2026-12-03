@@ -33,6 +33,7 @@ import {
 import { Refusal } from '../../components/refusal'
 import { Alert, AlertTitle } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
+import { Button } from '../../components/ui/button'
 import { Checkbox } from '../../components/ui/checkbox'
 import { Input } from '../../components/ui/input'
 import {
@@ -51,12 +52,11 @@ import {
   TableRow,
 } from '../../components/ui/table'
 import { client } from '../../shared/api-client'
-import type { ShiftType } from '../../shared/feed-schedule'
-import { SHIFT_TYPES } from '../../shared/feed-schedule'
 import { refusalText } from '../../shared/refusals'
 import { TASK_PERIODS, TASK_PRIORITIES, TASK_SUBJECT_KINDS } from '../../shared/materialization'
 import type { Answers, contract } from '../../shared/api-contract'
-import { SHIFT_TYPE_LABEL } from '../../shared/shifts'
+import { liveShiftTypes, shiftTypeLabel, type ShiftTypeName } from '../../shared/shifts'
+import { RESCUE_SHAPE, type Settings } from '../../shared/settings'
 
 export const Route = createFileRoute('/admin/tasks')({
   component: Tasks,
@@ -72,6 +72,15 @@ const SUBJECT_KIND_LABEL: Record<Task['subjectKind'], string> = {
   horse: 'a horse',
   space: 'a Space',
   rescue: 'the rescue',
+}
+
+/** What a Condition is called beside a Task gated on it. */
+const CONDITION_WORDS: Record<NonNullable<Task['conditionName']>, string> = {
+  blanket_weather: 'Blanket Weather',
+  sheet_weather: 'Sheet Weather',
+  staying_in: 'Staying In',
+  fly_sheet_weather: 'Fly Sheet Weather',
+  cold_and_wet: 'Cold and Wet',
 }
 
 const PRIORITY_LABEL: Record<Task['priority'], string> = {
@@ -102,14 +111,32 @@ function Tasks() {
   const [assignments, setAssignments] = useState<AssignmentList | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  // Today's shape until `/shell` or `/me` says otherwise: what this changes is
+  // what is offered and what is explained, never what the server takes (ADR 0031, ADR 0033).
+  const [settings, setSettings] = useState<Settings>(RESCUE_SHAPE)
+  const [allowedSubjects, setAllowedSubjects] =
+    useState<readonly Task['subjectKind'][]>(TASK_SUBJECT_KINDS)
 
   const load = useCallback(async () => {
-    const [listedTasks, listedAssignments] = await Promise.all([
+    const [listedTasks, listedAssignments, shell, me] = await Promise.all([
       client.get('/tasks'),
       client.get('/task-assignments'),
+      client.get('/shell').catch(() => null),
+      client.get('/me').catch(() => null),
     ])
     setTasks(listedTasks)
     setAssignments(listedAssignments)
+    if (shell !== null) {
+      setSettings(shell.me.settings)
+      setAllowedSubjects(shell.surfaceCapabilities.allowedTaskSubjects)
+    } else if (me !== null) {
+      setSettings(me.settings)
+      setAllowedSubjects(
+        me.settings.horse_records
+          ? TASK_SUBJECT_KINDS
+          : TASK_SUBJECT_KINDS.filter((k) => k !== 'horse'),
+      )
+    }
   }, [])
 
   useEffect(() => {
@@ -169,6 +196,7 @@ function Tasks() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead scope="col">Place</TableHead>
               <TableHead scope="col">Instruction</TableHead>
               <TableHead scope="col">About</TableHead>
               <TableHead scope="col">Priority</TableHead>
@@ -177,9 +205,59 @@ function Tasks() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {tasks.tasks.map((task) => (
+            {tasks.tasks.map((task, index) => (
               <TableRow key={task.id}>
-                <TableCell>{task.instructionText}</TableCell>
+                {/* The order the Organisation wants its work listed in — every
+                    Shift's Work Surface reads it, today's included (#136). */}
+                <TableCell>
+                  <div className="flex items-center gap-1">
+                    <span className="min-w-6 tabular-nums">{task.position}</span>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Move “${task.instructionText}” up`}
+                      disabled={index === 0}
+                      onClick={() => {
+                        void act(() =>
+                          client.post('/tasks/position', {
+                            taskId: task.id,
+                            position: task.position - 1,
+                          }),
+                        )
+                      }}
+                    >
+                      ↑
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Move “${task.instructionText}” down`}
+                      disabled={index === tasks.tasks.length - 1}
+                      onClick={() => {
+                        void act(() =>
+                          client.post('/tasks/position', {
+                            taskId: task.id,
+                            position: task.position + 1,
+                          }),
+                        )
+                      }}
+                    >
+                      ↓
+                    </Button>
+                  </div>
+                </TableCell>
+                <TableCell>
+                  {task.instructionText}
+                  {/* Without Weather there is nothing to evaluate a Condition
+                      against, so the Task is made as though ungated — said
+                      here rather than left silently ungated (ADR 0031). */}
+                  {task.conditionName !== null && !settings.weather && (
+                    <p className="m-0 mt-1 text-sm text-muted-foreground">
+                      Gated on {CONDITION_WORDS[task.conditionName]}, which is not evaluated: this
+                      organisation does not use Weather, so it is on the list every time.
+                    </p>
+                  )}
+                </TableCell>
                 <TableCell>{SUBJECT_KIND_LABEL[task.subjectKind]}</TableCell>
                 <TableCell>
                   <Badge variant={task.priority === 'essential' ? 'orange' : 'purple'}>
@@ -201,18 +279,21 @@ function Tasks() {
         {tasks === null || assignments === null ? (
           <p>One moment…</p>
         ) : (
-          tasks.tasks.map((task) => {
-            const forTask = assignments.tasks.find((each) => each.taskId === task.id)
-            return (
-              <TaskAssignments
-                key={task.id}
-                task={task}
-                forTask={forTask}
-                today={assignments.today}
-                act={act}
-              />
-            )
-          })
+          tasks.tasks
+            .filter((task) => allowedSubjects.includes(task.subjectKind))
+            .map((task) => {
+              const forTask = assignments.tasks.find((each) => each.taskId === task.id)
+              return (
+                <TaskAssignments
+                  key={task.id}
+                  task={task}
+                  forTask={forTask}
+                  today={assignments.today}
+                  types={tasks.shiftTypes}
+                  act={act}
+                />
+              )
+            })
         )}
       </section>
 
@@ -226,6 +307,7 @@ function Tasks() {
         >
           <NewTask
             act={act}
+            allowedSubjects={allowedSubjects}
             onSaved={() => {
               setAdding(false)
             }}
@@ -243,9 +325,12 @@ function Tasks() {
  */
 function NewTask({
   act,
+  allowedSubjects,
   onSaved,
 }: {
   act: (work: () => Promise<unknown>) => Promise<boolean>
+  /** Active subject kinds permitted by this Organisation's Features (ADR 0033). */
+  allowedSubjects: readonly Task['subjectKind'][]
   onSaved: () => void
 }) {
   const { pending, saved, save } = useSaving()
@@ -294,11 +379,13 @@ function NewTask({
           <Choice
             legend="About"
             name="subjectKind"
-            defaultValue="horse"
-            options={TASK_SUBJECT_KINDS.map((kind) => ({
-              value: kind,
-              label: SUBJECT_KIND_LABEL[kind],
-            }))}
+            defaultValue={allowedSubjects.includes('horse') ? 'horse' : 'rescue'}
+            options={TASK_SUBJECT_KINDS.filter((kind) => allowedSubjects.includes(kind)).map(
+              (kind) => ({
+                value: kind,
+                label: SUBJECT_KIND_LABEL[kind],
+              }),
+            )}
           />
         </div>
         <div className="min-w-0">
@@ -356,11 +443,14 @@ function TaskAssignments({
   task,
   forTask,
   today,
+  types,
   act,
 }: {
   task: Task
   forTask: AssignmentsForTask | undefined
   today: AssignmentList['today']
+  /** The Organisation's own Shift Types, in its order (#135). */
+  types: readonly ShiftTypeName[]
   act: (work: () => Promise<unknown>) => Promise<boolean>
 }) {
   const assignments = forTask?.assignments ?? []
@@ -397,7 +487,7 @@ function TaskAssignments({
             >
               {assignment.name} &mdash;{' '}
               {assignment.stance === 'assigned' && assignment.shiftType !== null ? (
-                <>normally {SHIFT_TYPE_LABEL[assignment.shiftType]}&apos;s</>
+                <>normally {shiftTypeLabel(types, assignment.shiftType)}&apos;s</>
               ) : (
                 <>deliberately none</>
               )}
@@ -430,7 +520,7 @@ function TaskAssignments({
                   horseId: chosen.horseId,
                   spaceId: chosen.spaceId,
                   stance,
-                  shiftType: stance === 'assigned' ? (data.get('shiftType') as ShiftType) : null,
+                  shiftType: stance === 'assigned' ? String(data.get('shiftType') ?? '') : null,
                   validFrom: today,
                 }),
               ),
@@ -469,10 +559,10 @@ function TaskAssignments({
                 <Choice
                   legend="Shift Type"
                   name="shiftType"
-                  defaultValue="feed_am"
-                  options={SHIFT_TYPES.map((shiftType) => ({
-                    value: shiftType,
-                    label: SHIFT_TYPE_LABEL[shiftType],
+                  defaultValue={liveShiftTypes(types)[0]?.id}
+                  options={liveShiftTypes(types).map((shiftType) => ({
+                    value: shiftType.id,
+                    label: shiftType.name,
                   }))}
                 />
               </div>

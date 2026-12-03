@@ -16,6 +16,7 @@ import { KIOSK_TOKEN_HEADER } from '../shared/board'
 import { PRODUCT_KINDS } from '../shared/products'
 import Board, { KIND_TEXT_CLASS } from './board'
 import HorseProfile from './horses/$horseId'
+import { RESCUE_TYPES } from '../test/shift-types'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -534,7 +535,7 @@ describe('the Board', () => {
         answers += 1
         if (answers > 1) return Promise.reject(new Error('the network went away'))
         return Promise.resolve(
-          new Response(JSON.stringify(GRID), {
+          new Response(JSON.stringify({ ...GRID, shiftTypes: RESCUE_TYPES }), {
             status: 200,
             headers: { 'content-type': 'application/json' },
           }),

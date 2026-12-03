@@ -19,10 +19,8 @@
 import { isNull } from 'drizzle-orm'
 
 import type { OrgScopedDatabase } from '../../db/for-org'
-import { volunteers } from '../../db/schema'
-import { SHIFT_TYPES, type ShiftType } from '../../shared/feed-schedule'
+import { shiftTypes, volunteers } from '../../db/schema'
 import { shiftTypeIncludesMedication } from '../../shared/feed-schedule'
-import type { AnyShiftType } from '../../shared/shifts'
 import { dayString, type DayString } from '../../shared/time'
 import { currentLinesForShiftType } from '../horses/feed-schedules'
 
@@ -32,7 +30,7 @@ export interface StaffingInputs {
    * A Pop-up is never in here: it has no Feed Schedule at all, so there is
    * nothing on it anybody has to be qualified to give.
    */
-  readonly medicationShiftTypes: ReadonlySet<AnyShiftType>
+  readonly medicationShiftTypes: ReadonlySet<string>
   /**
    * When each Volunteer joined — the Orientation date, which is the barn's own
    * answer to *how long has she been here*. Absent for somebody not yet
@@ -42,11 +40,15 @@ export interface StaffingInputs {
 }
 
 export async function staffingInputs(db: OrgScopedDatabase): Promise<StaffingInputs> {
+  // Every one of the Organisation's own types, Retired included: a Retired
+  // type has no live Pattern, but a Shift already standing under it still
+  // feeds whoever is on its current schedule (#135).
+  const types = await db.select({ id: shiftTypes.id }).from(shiftTypes)
   const [lines, people] = await Promise.all([
     Promise.all(
-      SHIFT_TYPES.map(async (shiftType): Promise<[ShiftType, boolean]> => [
-        shiftType,
-        shiftTypeIncludesMedication(await currentLinesForShiftType(db, shiftType)),
+      types.map(async ({ id }): Promise<[string, boolean]> => [
+        id,
+        shiftTypeIncludesMedication(await currentLinesForShiftType(db, id)),
       ]),
     ),
     db

@@ -61,18 +61,34 @@ describe('adding a week of Patterns', () => {
     })
     // In WEEKDAYS order rather than tick order: the request and anything
     // reading it back run Monday first regardless of which box was hit first.
+    // An Organisation with no Pattern yet opens on a plain morning for one
+    // person: the composer reads its numbers off the Organisation's own week,
+    // and there is none yet (#135).
     expect(posted[0]).toMatchObject({
       shiftType: 'feed_am',
       weekdays: ['monday', 'wednesday', 'friday'],
-      startTime: '06:30',
-      targetHeadcount: 3,
+      startTime: '07:00',
+      targetHeadcount: 1,
     })
   })
 
-  it('carries the generic start time and headcount of the Shift Type picked', async () => {
+  it('carries the start time and headcount the Shift Type picked usually has', async () => {
     const posted: unknown[] = []
+    const lunch = (id: string, weekday: string) => ({
+      id,
+      weekday,
+      shiftType: 'lunch',
+      startTime: '12:00',
+      targetHeadcount: 1,
+      retired: false,
+      roster: [],
+    })
     stubApi({
       ...emptyDesk(),
+      '/shift-patterns': {
+        today: '2026-08-25',
+        patterns: [lunch('p1', 'monday'), lunch('p2', 'wednesday')],
+      },
       '/shift-patterns/batch': (init: RequestInit) => {
         posted.push(JSON.parse(String(init.body)) as unknown)
         return { shiftPatternIds: ['a'], skipped: [] }
@@ -90,6 +106,8 @@ describe('adding a week of Patterns', () => {
     // Presentation and never a rule — but a screen that made somebody retype
     // 12:00 and 1 on every pass is the twenty-one-form problem with three
     // forms instead, so this is the thing that makes the composer worth having.
+    // Read off the Organisation's own Lunch Patterns rather than a constant
+    // naming one barn's day (#135).
     expect(posted[0]).toMatchObject({ shiftType: 'lunch', startTime: '12:00', targetHeadcount: 1 })
   })
 

@@ -49,6 +49,8 @@ export const AUDIT_ENTITIES = [
   'contact',
   'standing_rule',
   'alert',
+  'shift_type',
+  'organisation',
 ] as const
 
 export type AuditEntity = (typeof AUDIT_ENTITIES)[number]

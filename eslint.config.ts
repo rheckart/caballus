@@ -247,6 +247,71 @@ export const CLASS_NAMES: Linter.Config = {
   },
 }
 
+export const CORE_BOUNDARY_IMPORT_MESSAGE =
+  'Core modules may not import from src/features/*; register a contribution via CoreModuleHost in src/server/composition.ts instead (ADR 0033).'
+
+export const CORE_BOUNDARY_SETTINGS_MESSAGE =
+  'Core modules may not branch on specific settings.<feature> flags; register explicit hooks via CoreModuleHost instead (ADR 0033).'
+
+const FEATURE_SETTING_PROPERTIES =
+  'orientation_required|release_required|consent_required|medication_authority|leads|weather|supplies|board|attendance|horse_records|urgent_sms'
+
+/**
+ * The eighth guardrail (ADR 0033): compiles and lints `src/core/` as strictly
+ * feature-blind. Merged onto `rulesExcept()` so every ADR 0016 ban remains
+ * active on Core modules.
+ */
+export const CORE_BOUNDARY: Linter.Config = (() => {
+  const base = rulesExcept()
+  const baseImport = base['no-restricted-imports'] as
+    ['error', { paths: unknown[]; patterns: unknown[] }] | undefined
+  const baseSyntax = base['no-restricted-syntax'] as ['error', ...unknown[]] | undefined
+
+  return {
+    name: 'caballus/core-boundary',
+    files: ['src/core/**/*.ts', 'src/core/**/*.tsx', 'lint-fixtures/core-boundary/**/*.ts'],
+    rules: {
+      ...base,
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: baseImport?.[1].paths ?? [],
+          patterns: [
+            ...(baseImport?.[1].patterns ?? []),
+            {
+              group: [
+                '**/features',
+                '**/features/**',
+                '../features',
+                '../features/**',
+                '../../features',
+                '../../features/**',
+                '../../../features',
+                '../../../features/**',
+                '../../../../features',
+                '../../../../features/**',
+              ],
+              message: CORE_BOUNDARY_IMPORT_MESSAGE,
+            },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        ...(baseSyntax ? baseSyntax.slice(1) : []),
+        {
+          selector: 'ImportExpression[source.value=/features\\//]',
+          message: CORE_BOUNDARY_IMPORT_MESSAGE,
+        },
+        {
+          selector: `MemberExpression[object.name="settings"][property.name=/^(${FEATURE_SETTING_PROPERTIES})$/]`,
+          message: CORE_BOUNDARY_SETTINGS_MESSAGE,
+        },
+      ],
+    },
+  }
+})()
+
 /**
  * The guardrails alone. `npm run lint` runs these with everything else; the
  * PostToolUse hook and the fixture check run only these, because the only
@@ -280,6 +345,7 @@ export const guardrails: Linter.Config[] = [
     files: [...exemption.files],
     rules: rulesExcept(exemption.bans),
   })),
+  CORE_BOUNDARY,
   CLASS_NAMES,
 ]
 

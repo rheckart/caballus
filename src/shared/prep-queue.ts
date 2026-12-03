@@ -22,6 +22,8 @@ export interface PrepQueueItem {
   readonly horseStallName: string | null
   readonly spaceId: string | null
   readonly spaceName: string | null
+  /** The Item's Task's place in the Organisation's list, read now (#136); null for Feed and Medicate. */
+  readonly taskPosition: number | null
 }
 
 export interface HorseCard<I extends PrepQueueItem> {
@@ -43,6 +45,21 @@ export interface PrepQueue<I extends PrepQueueItem> {
   readonly spaces: readonly SpaceCard<I>[]
   /** Items with neither a horse nor a Space — the rescue-wide ones. */
   readonly rescue: readonly I[]
+}
+
+/**
+ * Items in the order the Organisation set its Tasks in (#136, ADR 0031).
+ *
+ * Read from the Task every time, never from the Item, so a reorder on the
+ * desk moves today's list too. An Item with no Task — a horse's Feed and
+ * Medicate, which come straight off the Feed Schedule — comes first, as it
+ * does on a card today. Stable, so Items sharing a place keep the order they
+ * arrived in.
+ */
+export function inTaskOrder<I extends Pick<PrepQueueItem, 'taskPosition'>>(
+  items: readonly I[],
+): I[] {
+  return [...items].sort((left, right) => (left.taskPosition ?? 0) - (right.taskPosition ?? 0))
 }
 
 function compareNames(left: string, right: string): number {
@@ -80,7 +97,7 @@ export function arrangePrepQueue<I extends PrepQueueItem>(items: readonly I[]): 
       horseId,
       horseName: horseItems[0]?.horseName ?? 'A horse',
       stallName: horseItems[0]?.horseStallName ?? null,
-      items: horseItems,
+      items: inTaskOrder(horseItems),
     }))
     .sort((left, right) => {
       if (left.stallName !== null && right.stallName !== null) {
@@ -95,9 +112,9 @@ export function arrangePrepQueue<I extends PrepQueueItem>(items: readonly I[]): 
     .map(([spaceId, spaceItems]): SpaceCard<I> => ({
       spaceId,
       spaceName: spaceItems[0]?.spaceName ?? 'A Space',
-      items: spaceItems,
+      items: inTaskOrder(spaceItems),
     }))
     .sort((left, right) => compareNames(left.spaceName, right.spaceName))
 
-  return { horses, spaces, rescue }
+  return { horses, spaces, rescue: inTaskOrder(rescue) }
 }

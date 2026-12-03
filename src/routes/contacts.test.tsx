@@ -35,6 +35,7 @@ describe('the Contacts screen', () => {
             number: '555-0100',
             hours: '9am–5pm M–F',
             purpose: 'Vet office',
+            pinned: false,
           },
         ],
         standingRules: [],
@@ -64,7 +65,14 @@ describe('the Contacts screen', () => {
     stubApi({
       '/contacts': {
         contacts: [
-          { id: 'c1', name: 'Terry H.', number: '555-0101', hours: null, purpose: 'Maintenance' },
+          {
+            id: 'c1',
+            name: 'Terry H.',
+            number: '555-0101',
+            hours: null,
+            purpose: 'Maintenance',
+            pinned: false,
+          },
         ],
         standingRules: [{ id: 'r1', text: 'Take turns wide.' }],
       },

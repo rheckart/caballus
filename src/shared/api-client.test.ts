@@ -23,18 +23,20 @@ import { day, type Contract } from './api-contract'
  */
 const testContract = {
   reads: {
-    '/day': { answers: day },
-    '/volunteers': { answers: z.object({ volunteers: z.array(z.string()) }) },
-    '/horses/:horseId': { answers: z.object({ id: z.string(), name: z.string() }) },
+    '/day': { feature: null, answers: day },
+    '/volunteers': { feature: null, answers: z.object({ volunteers: z.array(z.string()) }) },
+    '/horses/:horseId': { feature: null, answers: z.object({ id: z.string(), name: z.string() }) },
   },
   writes: {
     '/observations': {
+      feature: null,
       accepts: z.object({ note: z.string() }),
       answers: z.object({ recorded: z.boolean() }),
     },
     // A write whose payload names the field the key goes in. Contrived, and
     // the reason it exists is below: the key must survive it.
     '/pretenders': {
+      feature: null,
       accepts: z.object({ idempotencyKey: z.string() }),
       answers: z.object({ recorded: z.boolean() }),
     },

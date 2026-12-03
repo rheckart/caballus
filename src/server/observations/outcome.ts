@@ -17,6 +17,8 @@ export type Refusal =
   | 'subject_not_found'
   /** No open Attendance for the recorder against this Shift-or-Visit — nothing to attach to. */
   | 'attendance_not_found'
+  | 'shift_required'
+  | 'recorder_not_rostered'
   /** Naming somebody else as the observer only makes sense on a Shift — a Visit has no Lead. */
   | 'on_behalf_requires_shift'
   /** Naming somebody else without holding Shift Authority over that Shift. */

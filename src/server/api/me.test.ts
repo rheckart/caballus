@@ -49,6 +49,8 @@ import { forgetIdentities } from '../../test/identities'
 import { anonymousContext } from '../request-context'
 import { api, buildApi } from './app'
 import { servingRescue } from '../../test/rescue'
+import { RESCUE_SHAPE } from '../../shared/settings'
+import { seedRescueShiftTypes } from '../../test/shift-types'
 
 const applicationUrl = process.env.DATABASE_URL ?? ''
 const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
@@ -161,6 +163,7 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
       insert into orgs (id, name, time_zone)
       values (${HILL_BARN}, 'Hill Barn Horse Rescue', 'America/New_York')
     `
+    await seedRescueShiftTypes(owner, HILL_BARN)
   })
 
   beforeEach(() => {
@@ -214,12 +217,17 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
     // Better Auth's three first, by this organisation's Volunteers rather than
     // wholesale — see the module note and `src/test/identities.ts`.
     await forgetIdentities(owner, HILL_BARN)
+    await owner`delete from outbox_sms where org_id = ${HILL_BARN}`
     await owner`delete from verification where identifier like ${`%${OURS}`}`
     await owner`delete from audit_entries where org_id = ${HILL_BARN}`
     await owner`delete from idempotency_keys where org_id = ${HILL_BARN}`
     await owner`delete from volunteer_accounts where org_id = ${HILL_BARN}`
+    await owner`delete from volunteer_roles where org_id = ${HILL_BARN}`
     await owner`delete from volunteers where org_id = ${HILL_BARN}`
-    if (!keepOrg) await owner`delete from orgs where id = ${HILL_BARN}`
+    if (!keepOrg) {
+      await owner`delete from shift_types where org_id = ${HILL_BARN}`
+      await owner`delete from orgs where id = ${HILL_BARN}`
+    }
   }
 
   async function seedVolunteer(
@@ -372,6 +380,7 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
         smsConsentAt: null,
         smsStoppedAt: null,
         domainScopes: [],
+        settings: RESCUE_SHAPE,
       })
     })
   })
@@ -770,6 +779,122 @@ describe.skipIf(!reachable)('your own contact details, through the API', () => {
       // Even the removal, which **is** safe to repeat: replayed from a pocket
       // days later it would take away a number somebody has since put back.
       expect(contract.writes['/me/mobile/removal'].neverQueued).toBe(true)
+    })
+  })
+
+  /**
+   * A Worker with only a mobile number (#134, ADR 0031's amendment to ADR
+   * 0029): created from a name and a number, signed in by text, never able to
+   * give up their only credential, adding an address through a code, and
+   * refused a Role until they have one.
+   */
+  describe('a Worker with only a mobile number', () => {
+    const MIKE = '+14105550188'
+
+    function officer(volunteerId: string, scopes: ('roster' | 'grants')[]): typeof api {
+      return buildApi({
+        idempotency: postgresIdempotency(),
+        context: (request) => ({
+          ...anonymousContext(request),
+          actor: { volunteerId, domainScopes: scopes },
+        }),
+      })
+    }
+
+    async function invitedByText(): Promise<string> {
+      const coordinatorId = await seedVolunteer('Coordinator Cate', `cate${OURS}`)
+      const created = await post(officer(coordinatorId, ['roster']), '/volunteers', {
+        name: 'Mike Farmhand',
+        mobile: '410-555-0188',
+        smsConsent: false,
+      })
+      expect(created.status).toBe(201)
+      return created.body.volunteerId as string
+    }
+
+    async function signedInByText(): Promise<string> {
+      expect(await requestCode(orgId(), MIKE)).toEqual({ sent: true })
+      const answered = await submitCode(orgId(), MIKE, STANDING_CODE)
+      if (!answered.signedIn) throw new Error(`Not signed in: ${answered.because}`)
+      return (answered.headers.get('set-cookie') ?? '').split(';')[0] ?? ''
+    }
+
+    it('is created from a name and a mobile, signs in by text, and reads the barn', async () => {
+      const mikeId = await invitedByText()
+
+      const cookie = await signedInByText()
+      expect(verified).toEqual([{ to: MIKE, purpose: 'sign-in' }])
+      expect(posted).toEqual([])
+
+      const mine = me.parse((await get(api, '/me', cookie)).body)
+      expect(mine.volunteerId).toBe(mikeId)
+      expect(mine.email).toBeNull()
+      expect(mine.mobile).toBe(MIKE)
+      expect((await get(api, '/shifts', cookie)).status).toBe(200)
+    })
+
+    it('is refused with neither an address nor a mobile', async () => {
+      const coordinatorId = await seedVolunteer('Coordinator Cate', `cate${OURS}`)
+
+      const refused = await post(officer(coordinatorId, ['roster']), '/volunteers', {
+        name: 'Nobody Reachable',
+        email: '',
+        smsConsent: false,
+      })
+
+      expect(refused).toEqual({ status: 409, body: { error: 'credential_required' } })
+    })
+
+    it('cannot remove the only credential it has', async () => {
+      await invitedByText()
+      const cookie = await signedInByText()
+
+      const refused = await post(api, '/me/mobile/removal', {}, cookie)
+
+      expect(refused).toEqual({ status: 409, body: { error: 'last_credential' } })
+    })
+
+    it('adds an address through a code, with no notice to an address that never existed', async () => {
+      const mikeId = await invitedByText()
+      const cookie = await signedInByText()
+
+      const code = await askForCode(cookie, `mike${OURS}`)
+      const added = await post(api, '/me/email', { email: `mike${OURS}`, code }, cookie)
+
+      expect(added.status).toBe(200)
+      expect(await emailOfVolunteer(mikeId)).toBe(`mike${OURS}`)
+      // The code, and nothing else: there was no old address to tell.
+      expect(posted.map((sent) => sent.to)).toEqual([`mike${OURS}`])
+      // And now the number may go, because the address still signs him in.
+      expect((await post(api, '/me/mobile/removal', {}, cookie)).status).toBe(204)
+    })
+
+    it('is refused a Role in words until there is an address, singly and in a batch', async () => {
+      const mikeId = await invitedByText()
+      const grantorId = await seedVolunteer('Owner Olu', `olu${OURS}`)
+      const grantor = officer(grantorId, ['grants'])
+
+      const refused = await post(grantor, '/volunteers/roles', {
+        volunteerId: mikeId,
+        role: 'volunteer_coordinator',
+      })
+      expect(refused).toEqual({ status: 409, body: { error: 'email_required_for_role' } })
+
+      const batch = await post(grantor, '/volunteers/roles/batch', {
+        volunteerIds: [mikeId],
+        role: 'volunteer_coordinator',
+      })
+      expect(batch.body).toEqual({
+        done: [],
+        skipped: [{ volunteerId: mikeId, because: 'email_required_for_role' }],
+      })
+
+      await owner`update volunteers set email = ${`mike${OURS}`} where id = ${mikeId}`
+      const granted = await post(grantor, '/volunteers/roles', {
+        volunteerId: mikeId,
+        role: 'volunteer_coordinator',
+      })
+      expect(granted.status).toBe(204)
     })
   })
 })

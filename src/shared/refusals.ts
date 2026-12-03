@@ -14,6 +14,7 @@
  * thing is broken.
  */
 import { ApiError } from './api-client'
+import { FEATURE_LIST, featureNames, notUsedSentence, type Feature } from './settings'
 
 const REFUSALS: Record<string, string> = {
   not_authorized: 'You do not hold the scope that act needs.',
@@ -68,7 +69,8 @@ const REFUSALS: Record<string, string> = {
   pattern_not_found: 'That shift pattern is gone.',
   shift_not_found: 'That shift is gone.',
   not_rosterable:
-    'They cannot be put on a roster yet — the orientation, release or consent is missing.',
+    'They cannot be put on a roster yet — the orientation, release, date of birth or consent is missing.',
+  no_account: 'You need to have signed in to the app before you can cover a shift.',
   no_orientation: 'An orientation is recorded before anyone takes a shift. Ask the coordinator.',
   lead_already_held: 'Somebody already holds Lead here. Take them off first, or use Co-Lead.',
   already_led: 'Somebody is already leading this shift.',
@@ -94,6 +96,9 @@ const REFUSALS: Record<string, string> = {
   subject_label_required: 'Say what record you mean.',
   subject_not_found: 'That is gone.',
   attendance_not_found: 'Sign in first — there is nothing open to attach this to.',
+  shift_required:
+    'Record it from the Shift you are on — without sign-in, a report belongs to a Shift.',
+  recorder_not_rostered: 'You are not on this Shift, so there is nothing to attach this to.',
   on_behalf_requires_shift: 'Naming somebody else only works on a Shift, never a Visit.',
   not_shift_authority: 'You need to be leading this Shift to record on somebody else’s behalf.',
   observer_not_rostered: 'They are not on this Shift.',
@@ -128,6 +133,67 @@ const REFUSALS: Record<string, string> = {
   not_on_this_shift: 'That report was not recorded on this Shift.',
   relative_may_not_attest: 'A parent, guardian or relative may not attest for this volunteer.',
   attestation_relationship_required: 'Say whether the Supervising Adult is a relative.',
+  subject_kind_mismatch: 'That Task is about a different kind of subject. Pick one it covers.',
+  task_not_found: 'That Task is gone.',
+  last_credential:
+    'That number is the only way you sign in. Add an email address first, then you can remove it.',
+  credential_required: 'Give an email address or a mobile number — they sign in with one of them.',
+  email_required_for_role:
+    'They have no email address, and a role is reached by email. Add their address first.',
+  pop_up_authors_its_own: 'A Pop-up writes its own list. Add work to a scheduled Shift instead.',
+  setting_unchanged: 'That Setting is already that way — nothing to change.',
+  shift_type_not_found: 'That Shift type is not one this organisation has.',
+  shift_type_retired: 'That Shift type is Retired. Use one still in use, or add a new one.',
+  name_required: 'Give it a name.',
+}
+
+/**
+ * The three refusals about Features carry the Features they are about, so
+ * their sentence is composed rather than looked up: _this organisation does
+ * not use Supplies_ is one sentence per Feature, and _the Board needs horse
+ * records_ names whatever is actually in the way (ADR 0031).
+ */
+function featureSentence(named: string, body: Record<string, unknown>): string | null {
+  const one = (value: unknown): value is Feature =>
+    typeof value === 'string' && (FEATURE_LIST as readonly string[]).includes(value)
+  const many = (value: unknown): readonly Feature[] =>
+    Array.isArray(value) ? value.filter(one) : []
+
+  switch (named) {
+    case 'feature_not_used':
+      return one(body.feature) ? notUsedSentence(body.feature) : null
+    case 'feature_needed': {
+      const by = many(body.by)
+      if (by.length === 0) return null
+      const verb = by.length === 1 ? 'needs' : 'need'
+      return `${capitalise(featureNames(by))} still ${verb} this. Switch that off first.`
+    }
+    case 'feature_needs': {
+      const needs = many(body.needs)
+      return needs.length === 0 ? null : `This needs ${featureNames(needs)}. Switch that on first.`
+    }
+    case 'shift_type_in_use': {
+      // Named rather than counted, so the desk says which Pattern and which
+      // horse to move first (#135).
+      const named = [
+        ...words(body.patterns),
+        ...words(body.horses).map((horse) => `${horse}'s Feed Schedule`),
+      ]
+      return named.length === 0
+        ? null
+        : `Still in use by ${named.join(', ')}. Move those to another Shift type first.`
+    }
+    default:
+      return null
+  }
+}
+
+function words(value: unknown): readonly string[] {
+  return Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : []
+}
+
+function capitalise(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
 /** What a failed call says when the server never answered at all. */
@@ -163,8 +229,11 @@ export function refusalText(error: unknown): string {
   if (!(error instanceof ApiError)) return UNREACHABLE
   if (error.status === 401) return SIGNED_OUT
 
-  const named = (error.body as { error?: unknown } | null)?.error
+  const body = (error.body ?? {}) as Record<string, unknown>
+  const named = body.error
   if (typeof named !== 'string') return UNREACHABLE
+  const composed = featureSentence(named, body)
+  if (composed !== null) return composed
   // A refusal this build has no sentence for is still a refusal, and showing
   // its name beats showing the connection message for something the server
   // plainly answered.

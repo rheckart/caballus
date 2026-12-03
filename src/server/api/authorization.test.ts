@@ -43,6 +43,11 @@ describe('a role confers Domain Scopes, and the mapping is a constant', () => {
     expect(scopesOf(['board_member'])).toEqual([...DOMAIN_SCOPES])
   })
 
+  it('gives an Owner every Domain Scope, as the President has (ADR 0031)', () => {
+    expect(scopesOf(['owner'])).toEqual([...DOMAIN_SCOPES])
+    expect(isRole('owner')).toBe(true)
+  })
+
   it('gives each head exactly its own domain', () => {
     expect(scopesOf(['head_of_horse_welfare'])).toEqual(['horse_care'])
     expect(scopesOf(['head_of_maintenance'])).toEqual(['maintenance'])

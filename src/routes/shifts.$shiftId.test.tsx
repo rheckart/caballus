@@ -17,6 +17,8 @@ import { API_BASE } from '../shared/api-client'
 import { answeredNothing, stubApi } from '../test/api-stub'
 import { renderRoutes } from '../test/route-harness'
 import { ShiftChecklist } from './shifts.$shiftId'
+import { RESCUE_SHAPE } from '../shared/settings'
+import { RESCUE_TYPES } from '../test/shift-types'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -58,6 +60,9 @@ function item(overrides: Record<string, unknown> = {}) {
     overdue: false,
     assignedToVolunteerId: null,
     assignedToVolunteerName: null,
+    taskPosition: null,
+    note: null,
+    addedByName: null,
     ...overrides,
   }
 }
@@ -77,6 +82,8 @@ function checklistBody(overrides: Record<string, unknown> = {}) {
     undispositionedObservationCount: 0,
     shiftNotes: [],
     alerts: [],
+    boss: null,
+    shiftTypes: RESCUE_TYPES,
     ...overrides,
   }
 }
@@ -138,6 +145,37 @@ describe('opening a Shift', () => {
     expect(await screen.findByText('The checklist has not been fixed for today yet.')).toBeTruthy()
   })
 
+  it('puts the pinned Contact at the top with Call and Text handed to the phone (#141)', async () => {
+    stubApi({
+      '/shifts/shift-1': checklistBody({
+        boss: {
+          id: 'boss',
+          name: 'Mike',
+          number: '+14105550100',
+          hours: 'Until 8pm',
+          purpose: 'The Boss',
+          pinned: true,
+        },
+      }),
+    })
+    renderAt('shift-1')
+
+    const call = await screen.findByRole('link', { name: 'Call Mike' })
+    expect(call.getAttribute('href')).toBe('tel:+14105550100')
+    expect(screen.getByRole('link', { name: 'Text Mike' }).getAttribute('href')).toBe(
+      'sms:+14105550100',
+    )
+    expect(screen.getByText('Until 8pm')).toBeTruthy()
+  })
+
+  it('shows no Contact at all when nobody is pinned', async () => {
+    stubApi({ '/shifts/shift-1': checklistBody({ items: [item()] }) })
+    renderAt('shift-1')
+
+    await screen.findByRole('heading', { name: 'Apollo' })
+    expect(screen.queryByRole('link', { name: /^Call / })).toBeNull()
+  })
+
   it('groups Items per horse', async () => {
     stubApi({
       '/shifts/shift-1': checklistBody({
@@ -157,6 +195,30 @@ describe('opening a Shift', () => {
     expect(await screen.findByRole('heading', { name: 'Apollo' })).toBeTruthy()
     expect(screen.getByText(/Feed per the current Feed Schedule\./)).toBeTruthy()
     expect(screen.getByText(/needs Medication Authority/)).toBeTruthy()
+  })
+
+  it("shows a hand-added Item's note beneath the Task's instruction (#137)", async () => {
+    stubApi({
+      '/shifts/shift-1': checklistBody({
+        items: [
+          item({
+            id: 'dar-1',
+            kind: 'task',
+            subjectKind: 'rescue',
+            horseId: null,
+            horseName: null,
+            instructionText: 'Local DAR.',
+            note: '14 Mill Lane',
+            addedByName: 'Mike',
+          }),
+        ],
+      }),
+    })
+    renderAt('shift-1')
+
+    expect(await screen.findByText('14 Mill Lane')).toBeTruthy()
+    expect(screen.getByText(/Local DAR\./)).toBeTruthy()
+    expect(screen.getByText('Added by hand by Mike')).toBeTruthy()
   })
 
   it("puts a horse's standing Alerts above her work, in full (ADR 0024)", async () => {
@@ -424,6 +486,26 @@ describe('closing a Shift (#45)', () => {
     expect(screen.queryByText('Close Shift')).toBeNull()
   })
 
+  it('offers reporting from the Shift, and no signed-in blocker, without Attendance (ADR 0031)', async () => {
+    stubApi({
+      '/shifts/shift-1': checklistBody({ openAttendanceCount: 1 }),
+      '/me': {
+        volunteerId: 'mike',
+        name: 'Mike',
+        email: 'mike@farm.test',
+        mobile: null,
+        smsConsentAt: null,
+        smsStoppedAt: null,
+        domainScopes: [],
+        settings: { ...RESCUE_SHAPE, attendance: false },
+      },
+    })
+    renderAt('shift-1')
+
+    expect(await screen.findByRole('heading', { name: 'Report something' })).toBeTruthy()
+    expect(screen.queryByText(/Somebody still signed in/)).toBeNull()
+  })
+
   it('closes the Shift once nothing blocks it', async () => {
     let closed = false
     stubApiWith(
@@ -544,5 +626,63 @@ describe('changing just this Shift (#70)', () => {
 
     expect(await screen.findByText('Starts at 06:30, 3 people wanted.')).toBeTruthy()
     expect(screen.queryByText('Change this Shift')).toBeNull()
+  })
+})
+
+describe('AddByHand feature gating', () => {
+  it('filters horse tasks out of AddByHand and skips fetching /horses when horse_records is off', async () => {
+    stubApi({
+      '/shifts/shift-1': checklistBody({ materialized: true, closedAt: null }),
+      '/me': {
+        volunteerId: 'mike',
+        name: 'Mike',
+        email: 'mike@farm.test',
+        mobile: null,
+        smsConsentAt: null,
+        smsStoppedAt: null,
+        domainScopes: ['roster'],
+        settings: { ...RESCUE_SHAPE, horse_records: false },
+      },
+      '/tasks': {
+        tasks: [
+          {
+            id: 'hooves',
+            subjectKind: 'horse',
+            priority: 'essential',
+            period: 'day',
+            requiresMedicationAuthority: false,
+            conditionName: null,
+            prepForShiftType: null,
+            toleranceCount: null,
+            closing: false,
+            instructionText: 'Check hooves.',
+            position: 1,
+          },
+          {
+            id: 'sweep',
+            subjectKind: 'rescue',
+            priority: 'essential',
+            period: 'day',
+            requiresMedicationAuthority: false,
+            conditionName: null,
+            prepForShiftType: null,
+            toleranceCount: null,
+            closing: false,
+            instructionText: 'Sweep.',
+            position: 2,
+          },
+        ],
+      },
+      '/spaces': { spaces: [] },
+    })
+    renderAt('shift-1')
+
+    expect(await screen.findByRole('option', { name: 'Sweep.' })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: 'Check hooves.' })).toBeNull()
+
+    const requestedUrls = vi
+      .mocked(fetch)
+      .mock.calls.map(([input]) => (input instanceof Request ? input.url : String(input)))
+    expect(requestedUrls.some((url) => /\/horses(?:\?|$)/.test(url))).toBe(false)
   })
 })

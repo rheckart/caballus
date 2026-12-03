@@ -17,7 +17,6 @@ import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { horses, spaces, taskAssignments, tasks } from '../../db/schema'
-import type { ShiftType } from '../../shared/feed-schedule'
 import {
   isTaskAssignmentStance,
   isTaskPeriod,
@@ -30,7 +29,9 @@ import {
 } from '../../shared/materialization'
 import { isConditionName, type ConditionName } from '../../shared/weather'
 import { dayString, type DayString } from '../../shared/time'
+import { pipelineHere } from '../composition'
 import { recorded, refused, type Recorded } from './outcome'
+import { shiftTypeForNewWork } from '../shifts/types'
 
 export { type Recorded, type Refusal } from './outcome'
 
@@ -41,13 +42,15 @@ export interface TaskRecord {
   readonly period: TaskPeriod
   readonly requiresMedicationAuthority: boolean
   readonly conditionName: ConditionName | null
-  readonly prepForShiftType: ShiftType | null
+  readonly prepForShiftType: string | null
   readonly toleranceCount: number | null
   readonly closing: boolean
   readonly instructionText: string
+  /** Its place in the list the Organisation set (#136). */
+  readonly position: number
 }
 
-/** The whole catalogue, in a stable order for a screen to render. */
+/** The whole catalogue, in the order the Organisation set (#136). */
 export async function taskList(db: OrgScopedDatabase): Promise<readonly TaskRecord[]> {
   const rows = await db
     .select({
@@ -61,10 +64,11 @@ export async function taskList(db: OrgScopedDatabase): Promise<readonly TaskReco
       toleranceCount: tasks.toleranceCount,
       closing: tasks.closing,
       instructionText: tasks.instructionText,
+      position: tasks.position,
       createdAt: tasks.createdAt,
     })
     .from(tasks)
-    .orderBy(tasks.createdAt)
+    .orderBy(tasks.position, tasks.createdAt, tasks.id)
 
   return rows.flatMap((row): TaskRecord[] => {
     if (!isTaskSubjectKind(row.subjectKind) || !isTaskPriority(row.priority)) return []
@@ -78,10 +82,11 @@ export async function taskList(db: OrgScopedDatabase): Promise<readonly TaskReco
         period: row.period,
         requiresMedicationAuthority: row.requiresMedicationAuthority,
         conditionName: row.conditionName as ConditionName | null,
-        prepForShiftType: row.prepForShiftType as ShiftType | null,
+        prepForShiftType: row.prepForShiftType as string | null,
         toleranceCount: row.toleranceCount,
         closing: row.closing,
         instructionText: row.instructionText,
+        position: row.position,
       },
     ]
   })
@@ -92,7 +97,7 @@ export interface NewTaskAssignment {
   readonly horseId: string | null
   readonly spaceId: string | null
   readonly stance: TaskAssignmentStance
-  readonly shiftType: ShiftType | null
+  readonly shiftType: string | null
   readonly instructionText?: string | null
   readonly validFrom: DayString
 }
@@ -118,6 +123,10 @@ export async function publishTaskAssignment(
   if (task === undefined) return refused('task_not_found')
 
   const subjectKind = isTaskSubjectKind(task.subjectKind) ? task.subjectKind : null
+  const pipeline = await pipelineHere(db)
+  if (subjectKind !== null && !pipeline.allowedTaskSubjects.includes(subjectKind)) {
+    return refused('horse_records_not_used')
+  }
   const namesHorse = about.horseId !== null
   const namesSpace = about.spaceId !== null
   const matchesSubject =
@@ -144,6 +153,10 @@ export async function publishTaskAssignment(
   }
 
   if (about.stance === 'assigned' && about.shiftType === null) return refused('shift_type_required')
+  if (about.stance === 'assigned' && about.shiftType !== null) {
+    const named = await shiftTypeForNewWork(db, about.shiftType)
+    if (!named.ok) return refused(named.because)
+  }
 
   const id = uuidv7()
   await db.insert(taskAssignments).values({
@@ -173,7 +186,7 @@ export interface TaskAssignmentRow {
   readonly horseId: string | null
   readonly spaceId: string | null
   readonly stance: TaskAssignmentStance
-  readonly shiftType: ShiftType | null
+  readonly shiftType: string | null
   readonly instructionText: string | null
   readonly validFrom: DayString
 }
@@ -232,7 +245,7 @@ export async function currentTaskAssignments(
     horseId: row.horseId,
     spaceId: row.spaceId,
     stance: row.stance,
-    shiftType: row.shiftType as ShiftType | null,
+    shiftType: row.shiftType as string | null,
     instructionText: row.instructionText,
     validFrom: dayString(row.validFrom),
   }))
@@ -242,6 +255,7 @@ export async function currentTaskAssignments(
 export async function subjectsFor(
   db: OrgScopedDatabase,
   subjectKind: TaskSubjectKind,
+  allowedSubjects?: readonly TaskSubjectKind[],
 ): Promise<
   readonly {
     readonly horseId: string | null
@@ -249,6 +263,9 @@ export async function subjectsFor(
     readonly name: string
   }[]
 > {
+  if (allowedSubjects !== undefined && !allowedSubjects.includes(subjectKind)) {
+    return []
+  }
   switch (subjectKind) {
     case 'horse': {
       const rows = await db

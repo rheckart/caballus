@@ -55,11 +55,16 @@ export async function grantRoleIn(
   }
 
   const [volunteer] = await db
-    .select({ id: volunteers.id })
+    .select({ id: volunteers.id, email: volunteers.email })
     .from(volunteers)
     .where(and(eq(volunteers.id, about.volunteerId), isNull(volunteers.removedAt)))
     .limit(1)
   if (volunteer === undefined) return refused('volunteer_not_found')
+  // A Role needs an address (#134, ADR 0031): Escalations, close notes, the
+  // digest and Reorders reach Scope holders by email, and ADR 0028 keeps texts
+  // to two cases — a report routed to somebody who silently never receives it
+  // is worse than a refusal naming the missing address.
+  if (volunteer.email === null) return refused('email_required_for_role')
 
   await db
     .insert(volunteerRoles)

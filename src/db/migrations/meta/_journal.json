@@ -183,6 +183,62 @@
       "when": 1795204432751,
       "tag": "0025_a_barn_per_rescue",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795314831059,
+      "tag": "0026_an_organisation_chooses_its_features",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795316336291,
+      "tag": "0027_an_observation_without_attendance",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795317014847,
+      "tag": "0028_a_tasks_place_in_the_list",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795317290898,
+      "tag": "0029_the_boss_is_a_pinned_contact",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795317603227,
+      "tag": "0030_an_item_added_by_hand",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795317883168,
+      "tag": "0031_a_worker_with_only_a_mobile",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795319876562,
+      "tag": "0032_each_organisation_names_its_own_shift_types",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796334869696,
+      "tag": "0033_outbox_and_urgent_sms",
+      "breakpoints": true
     }
   ]
 }

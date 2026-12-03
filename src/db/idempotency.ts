@@ -85,6 +85,8 @@ export type Work = (db: OrgScopedDatabase) => Promise<Answered>
 export interface Idempotency {
   /** Runs `work` if this key has not been seen, and answers either way. */
   once(attempt: Attempt, work: Work): Promise<Outcome>
+  /** Updates the stored answer after committed post-commit work finalises it. */
+  updateAnswer(orgId: OrgId, key: string, answered: Answered): Promise<void>
 }
 
 /**
@@ -129,6 +131,15 @@ export function postgresIdempotency(): Idempotency {
         // replay are the same two fields going the same way out.
         return { kind: 'performed', answered }
       })
+    },
+
+    async updateAnswer(orgId: OrgId, key: string, answered: Answered): Promise<void> {
+      await forOrg(orgId).run((db) =>
+        db
+          .update(idempotencyKeys)
+          .set({ status: answered.status, response: answered.body })
+          .where(and(eq(idempotencyKeys.orgId, orgId), eq(idempotencyKeys.key, key))),
+      )
     },
   }
 }

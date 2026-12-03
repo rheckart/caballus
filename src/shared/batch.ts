@@ -29,7 +29,7 @@ export const VOLUNTEER_BATCH_SKIPS = {
     'self_recorded',
     'already_signed',
   ],
-  roles: ['volunteer_not_found', 'already_held', 'self_granted'],
+  roles: ['volunteer_not_found', 'already_held', 'self_granted', 'email_required_for_role'],
   medicationAuthority: ['volunteer_not_found', 'already_held', 'not_held'],
   smsConsent: ['volunteer_not_found', 'already_off'],
 } as const
@@ -52,4 +52,5 @@ export const BATCH_SKIP_WORDS: Record<HorseBatchSkip | VolunteerBatchSkip, strin
   self_granted: 'you cannot grant yourself a Role',
   not_held: 'did not hold it',
   already_off: 'texts were already off',
+  email_required_for_role: 'has no email address, and a Role is reached by email',
 }
