@@ -267,6 +267,11 @@ async function main() {
       )
     }
 
+    const s3DockerEnv = {
+      S4_ACCESS_KEY_ID: accessKeyId,
+      S4_SECRET_ACCESS_KEY: secretAccessKey,
+    }
+
     rcloneTarget = {
       provider,
       region,
@@ -310,28 +315,31 @@ async function main() {
 
     litestreamContainer = `litestream-smoke-app-${randomUUID().slice(0, 8)}`
     const networkArgs = minioNetwork ? ['--network', minioNetwork] : []
-    runDocker([
-      'run',
-      '-d',
-      '--name',
-      litestreamContainer,
-      ...userFlag(),
-      ...networkArgs,
-      '-e',
-      `S4_ACCESS_KEY_ID=${accessKeyId}`,
-      '-e',
-      `S4_SECRET_ACCESS_KEY=${secretAccessKey}`,
-      '-v',
-      `${orgsDir}:/data/orgs`,
-      '-v',
-      `${metaDir}:/data/litestream-meta`,
-      '-v',
-      `${configPath}:/etc/litestream.yml:ro`,
-      LITESTREAM_IMAGE,
-      'replicate',
-      '-config',
-      '/etc/litestream.yml',
-    ])
+    runDocker(
+      [
+        'run',
+        '-d',
+        '--name',
+        litestreamContainer,
+        ...userFlag(),
+        ...networkArgs,
+        '-e',
+        'S4_ACCESS_KEY_ID',
+        '-e',
+        'S4_SECRET_ACCESS_KEY',
+        '-v',
+        `${orgsDir}:/data/orgs`,
+        '-v',
+        `${metaDir}:/data/litestream-meta`,
+        '-v',
+        `${configPath}:/etc/litestream.yml:ro`,
+        LITESTREAM_IMAGE,
+        'replicate',
+        '-config',
+        '/etc/litestream.yml',
+      ],
+      s3DockerEnv,
+    )
 
     // Wait until org-a LTX frames land remotely before capturing T1.
     await waitFor('org-a initial S3 replication', 30_000, () => {
@@ -365,25 +373,28 @@ async function main() {
 
     insertRows(orgADb, [['row-3', 'evening feed']])
     await waitFor('org-a post-T1 LTX upload', 20_000, () => {
-      const ltxList = runDocker([
-        'run',
-        '--rm',
-        ...userFlag(),
-        ...networkArgs,
-        '-e',
-        `S4_ACCESS_KEY_ID=${accessKeyId}`,
-        '-e',
-        `S4_SECRET_ACCESS_KEY=${secretAccessKey}`,
-        '-v',
-        `${drConfigA}:/etc/litestream-dr-a.yml:ro`,
-        LITESTREAM_IMAGE,
-        'ltx',
-        '-config',
-        '/etc/litestream-dr-a.yml',
-        '-level',
-        'all',
-        '/restore/org-a.db',
-      ])
+      const ltxList = runDocker(
+        [
+          'run',
+          '--rm',
+          ...userFlag(),
+          ...networkArgs,
+          '-e',
+          'S4_ACCESS_KEY_ID',
+          '-e',
+          'S4_SECRET_ACCESS_KEY',
+          '-v',
+          `${drConfigA}:/etc/litestream-dr-a.yml:ro`,
+          LITESTREAM_IMAGE,
+          'ltx',
+          '-config',
+          '/etc/litestream-dr-a.yml',
+          '-level',
+          'all',
+          '/restore/org-a.db',
+        ],
+        s3DockerEnv,
+      )
       const lines = ltxList
         .trim()
         .split('\n')
@@ -405,56 +416,62 @@ async function main() {
     litestreamContainer = null
 
     // Restore org-a (latest) with zero local org-a file mounted.
-    runDocker([
-      'run',
-      '--rm',
-      ...userFlag(),
-      ...networkArgs,
-      '-e',
-      `S4_ACCESS_KEY_ID=${accessKeyId}`,
-      '-e',
-      `S4_SECRET_ACCESS_KEY=${secretAccessKey}`,
-      '-v',
-      `${restoreDir}:/restore`,
-      '-v',
-      `${drConfigA}:/etc/litestream-dr-a.yml:ro`,
-      LITESTREAM_IMAGE,
-      'restore',
-      '-config',
-      '/etc/litestream-dr-a.yml',
-      '-o',
-      '/restore/org-a-latest.db',
-      '/restore/org-a.db',
-    ])
+    runDocker(
+      [
+        'run',
+        '--rm',
+        ...userFlag(),
+        ...networkArgs,
+        '-e',
+        'S4_ACCESS_KEY_ID',
+        '-e',
+        'S4_SECRET_ACCESS_KEY',
+        '-v',
+        `${restoreDir}:/restore`,
+        '-v',
+        `${drConfigA}:/etc/litestream-dr-a.yml:ro`,
+        LITESTREAM_IMAGE,
+        'restore',
+        '-config',
+        '/etc/litestream-dr-a.yml',
+        '-o',
+        '/restore/org-a-latest.db',
+        '/restore/org-a.db',
+      ],
+      s3DockerEnv,
+    )
     const idsLatestA = readAndCheckDb(join(restoreDir, 'org-a-latest.db'))
     if (!sameIds(idsLatestA, ['row-1', 'row-2', 'row-3'])) {
       throw new Error(`Unexpected org-a-latest rows: ${JSON.stringify(idsLatestA)}`)
     }
     console.log(`PASS org-a latest restore: ${JSON.stringify(idsLatestA)}`)
 
-    runDocker([
-      'run',
-      '--rm',
-      ...userFlag(),
-      ...networkArgs,
-      '-e',
-      `S4_ACCESS_KEY_ID=${accessKeyId}`,
-      '-e',
-      `S4_SECRET_ACCESS_KEY=${secretAccessKey}`,
-      '-v',
-      `${restoreDir}:/restore`,
-      '-v',
-      `${drConfigA}:/etc/litestream-dr-a.yml:ro`,
-      LITESTREAM_IMAGE,
-      'restore',
-      '-config',
-      '/etc/litestream-dr-a.yml',
-      '-timestamp',
-      timestampT1,
-      '-o',
-      '/restore/org-a-pitr.db',
-      '/restore/org-a.db',
-    ])
+    runDocker(
+      [
+        'run',
+        '--rm',
+        ...userFlag(),
+        ...networkArgs,
+        '-e',
+        'S4_ACCESS_KEY_ID',
+        '-e',
+        'S4_SECRET_ACCESS_KEY',
+        '-v',
+        `${restoreDir}:/restore`,
+        '-v',
+        `${drConfigA}:/etc/litestream-dr-a.yml:ro`,
+        LITESTREAM_IMAGE,
+        'restore',
+        '-config',
+        '/etc/litestream-dr-a.yml',
+        '-timestamp',
+        timestampT1,
+        '-o',
+        '/restore/org-a-pitr.db',
+        '/restore/org-a.db',
+      ],
+      s3DockerEnv,
+    )
     const idsPitrA = readAndCheckDb(join(restoreDir, 'org-a-pitr.db'))
     if (!sameIds(idsPitrA, ['row-1', 'row-2'])) {
       throw new Error(`Unexpected org-a PITR rows at ${timestampT1}: ${JSON.stringify(idsPitrA)}`)
@@ -482,27 +499,30 @@ async function main() {
       ].join('\n'),
       'utf8',
     )
-    runDocker([
-      'run',
-      '--rm',
-      ...userFlag(),
-      ...networkArgs,
-      '-e',
-      `S4_ACCESS_KEY_ID=${accessKeyId}`,
-      '-e',
-      `S4_SECRET_ACCESS_KEY=${secretAccessKey}`,
-      '-v',
-      `${restoreDir}:/restore`,
-      '-v',
-      `${drConfigPath}:/etc/litestream-dr.yml:ro`,
-      LITESTREAM_IMAGE,
-      'restore',
-      '-config',
-      '/etc/litestream-dr.yml',
-      '-o',
-      '/restore/org-b-from-cold.db',
-      '/restore/org-b-from-cold.db',
-    ])
+    runDocker(
+      [
+        'run',
+        '--rm',
+        ...userFlag(),
+        ...networkArgs,
+        '-e',
+        'S4_ACCESS_KEY_ID',
+        '-e',
+        'S4_SECRET_ACCESS_KEY',
+        '-v',
+        `${restoreDir}:/restore`,
+        '-v',
+        `${drConfigPath}:/etc/litestream-dr.yml:ro`,
+        LITESTREAM_IMAGE,
+        'restore',
+        '-config',
+        '/etc/litestream-dr.yml',
+        '-o',
+        '/restore/org-b-from-cold.db',
+        '/restore/org-b-from-cold.db',
+      ],
+      s3DockerEnv,
+    )
     const idsColdB = readAndCheckDb(join(restoreDir, 'org-b-from-cold.db'))
     if (!sameIds(idsColdB, ['org-b-1'])) {
       throw new Error(`Unexpected org-b cold restore rows: ${JSON.stringify(idsColdB)}`)
