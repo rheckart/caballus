@@ -21,7 +21,8 @@ import { ESLint } from 'eslint'
 import { createJiti } from 'jiti'
 
 const jiti = createJiti(import.meta.url)
-const { BANS, EXEMPTIONS } = await jiti.import('../eslint.config.ts')
+const { BANS, CORE_BOUNDARY_IMPORT_MESSAGE, CORE_BOUNDARY_SETTINGS_MESSAGE, EXEMPTIONS } =
+  await jiti.import('../eslint.config.ts')
 
 /** Violations each fixture must produce, by rule. */
 const EXPECTED_VIOLATIONS = {
@@ -36,6 +37,9 @@ const EXPECTED_VIOLATIONS = {
 /** ADR 0025's class-name rule, which is not a `BAN` and carries no exemption. */
 const CLASS_NAMES_RULE = 'better-tailwindcss/no-unknown-classes'
 const EXPECTED_CLASS_NAME_VIOLATIONS = 4
+
+/** ADR 0033's Core-vs-Features boundary guardrail (0 exemptions). */
+const EXPECTED_CORE_BOUNDARY_VIOLATIONS = 3
 
 /** ADR 0016: "Today: two, two, one, zero, one, one." */
 const EXPECTED_EXEMPTIONS = {
@@ -107,10 +111,18 @@ const results = await eslint.lintFiles(['lint-fixtures/**/*.ts', 'lint-fixtures/
 
 const counts = Object.fromEntries(banIds.map((id) => [id, 0]))
 let classNameCount = 0
+let coreBoundaryCount = 0
 for (const result of results) {
   for (const message of result.messages) {
     if (message.ruleId === CLASS_NAMES_RULE) {
       classNameCount += 1
+      continue
+    }
+    if (
+      message.message.includes(CORE_BOUNDARY_IMPORT_MESSAGE) ||
+      message.message.includes(CORE_BOUNDARY_SETTINGS_MESSAGE)
+    ) {
+      coreBoundaryCount += 1
       continue
     }
     const ban = BANS.find((candidate) => message.message.includes(candidate.message))
@@ -126,6 +138,13 @@ if (classNameCount !== EXPECTED_CLASS_NAME_VIOLATIONS) {
   failures.push(
     `${CLASS_NAMES_RULE}: expected ${String(EXPECTED_CLASS_NAME_VIOLATIONS)} violation(s) in ` +
       `lint-fixtures, found ${String(classNameCount)}`,
+  )
+}
+
+if (coreBoundaryCount !== EXPECTED_CORE_BOUNDARY_VIOLATIONS) {
+  failures.push(
+    `coreBoundary: expected ${String(EXPECTED_CORE_BOUNDARY_VIOLATIONS)} violation(s) in ` +
+      `lint-fixtures/core-boundary, found ${String(coreBoundaryCount)}`,
   )
 }
 
@@ -145,9 +164,10 @@ if (failures.length > 0) {
 }
 
 process.stdout.write(
-  `Guardrails armed: ${String(BANS.length + 1)} rules, ${String(EXEMPTIONS.length)} exemptions, ` +
+  `Guardrails armed: ${String(BANS.length + 2)} rules, ${String(EXEMPTIONS.length)} exemptions, ` +
     `${String(
       Object.values(EXPECTED_VIOLATIONS).reduce((a, b) => a + b, 0) +
-        EXPECTED_CLASS_NAME_VIOLATIONS,
+        EXPECTED_CLASS_NAME_VIOLATIONS +
+        EXPECTED_CORE_BOUNDARY_VIOLATIONS,
     )} fixture violations.\n`,
 )

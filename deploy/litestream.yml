@@ -1,0 +1,23 @@
+# Litestream v0.5 dynamic multi-database replication for Caballus (ADR 0033).
+#
+# Runs in a dedicated sidecar container sharing the `/data` Docker volume with
+# `app`, reading MEGA S4 credentials from `backup.env` so the application
+# container never holds keys that can delete backups (ADR 0006).
+#
+# New `<orgId>.db` files added under `/data/orgs` are discovered automatically
+# via `watch: true` without restarting Litestream.
+access-key-id: ${S4_ACCESS_KEY_ID}
+secret-access-key: ${S4_SECRET_ACCESS_KEY}
+
+dbs:
+  - dir: /data/orgs
+    pattern: '*.db'
+    watch: true
+    meta-dir: /data/litestream-meta
+    replica:
+      type: s3
+      region: ca-central-1
+      endpoint: https://s3.ca-central-1.s4.mega.io
+      bucket: caballus-db-backup
+      path: orgs
+      force-path-style: true
