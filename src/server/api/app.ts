@@ -25,6 +25,7 @@ import { eq } from 'drizzle-orm'
 
 import { forOrg, type OrgId, type OrgScopedDatabase } from '../../db/for-org'
 import { orgs, volunteers } from '../../db/schema'
+import { startOutboxRecovery } from '../../core/outbox/recovery'
 import { syncBus } from '../../core/sync/bus'
 import {
   appendSyncEvent,
@@ -226,6 +227,7 @@ import { recordWhiteboardRead, type Refusal as WhiteboardRefusal } from '../whit
 // The server's one entry point, so this is where reporting starts. It is a
 // no-op without a DSN, which is the state of every machine until one is set.
 startObservability()
+startOutboxRecovery()
 
 /**
  * Registers every endpoint against a fresh API.

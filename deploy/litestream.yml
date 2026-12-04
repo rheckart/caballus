@@ -9,6 +9,10 @@
 access-key-id: ${S4_ACCESS_KEY_ID}
 secret-access-key: ${S4_SECRET_ACCESS_KEY}
 
+socket:
+  enabled: true
+  path: /tmp/litestream.sock
+
 dbs:
   - dir: /data/orgs
     pattern: '*.db'

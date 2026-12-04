@@ -14,13 +14,21 @@ and `websecure` (:443), and a `letsencrypt` resolver over the HTTP challenge.
 Caballus adds one stack at `/docker/caballus/`, following the box's own
 convention — Traefik lives at `/docker/traefik/`.
 
-**One container serves every rescue** (ADR 0030). Each rescue is reached at its
-own host — `freedom-hill.caballus.tech` is the existing one, and the bare
-`caballus.tech` only redirects to it — and the application resolves
-which rescue a request is for from the `Host` it arrived at, through `RESCUES`.
-Traefik routes every host in `deploy/rescues.tpl` to the one app service with a
-certificate from Traefik's resolver; one Postgres holds every rescue's rows behind row-level
-security. Adding a rescue is a deploy (_Adding a rescue_).
+**One container serves every Organisation** (ADR 0030, ADR 0033). Each rescue
+or farm is reached at its own host — `freedom-hill.caballus.tech` is the
+existing one, and the bare `caballus.tech` company site redirects legacy rescue
+paths to it — and the application resolves which Organisation a request is for
+from the `Host` it arrived at, through `RESCUES`. Traefik routes every host in
+`deploy/rescues.tpl` to the one `app` service with a certificate from Traefik's
+resolver; **each Organisation owns its own SQLite database file** at
+`/docker/caballus/data/orgs/<orgId>.db`, mounted at `/data` in `app` and in the
+adjacent `litestream` sidecar container replicating continuously to MEGA S4.
+Adding a rescue is a deploy (_Adding a rescue_).
+
+The `postgres` service in `deploy/docker-compose.yml` stays up solely because
+sibling stacks (`pet-meds`, `taskrx`, `envelopes`) share it over internal
+`pg-*` networks, and for rollback safety during the 14-day Litestream soak.
+Caballus's `app` container has no network route to Postgres.
 
 **CI is on GitHub's hosted runners.** ADR 0007 put it on the OMV8 box at
 home, beside Forgejo, and never on the VPS. On 2026-09-12 that box rebooted and
@@ -32,10 +40,11 @@ and CI moved with it. The half of ADR 0007 that matters holds: **the VPS only
 ever pulls.**
 
 `runs-on: ubuntu-latest` is GitHub's own Ubuntu image, so `docker` and `psql`
-are already there and nothing is installed by hand. The one difference that
-bites when reading an older workflow: a job runs on the VM, not in a container
-on the services' network, so the Postgres service is `localhost:5432` rather
-than `postgres:5432`.
+are already there and nothing is installed by hand. During the ADR 0033 Phase 3
+cutover window, `ci.yml` keeps a `postgres:18-alpine` service solely to run the
+live Postgres-to-SQLite export rehearsal (`PG_EXPORT_TEST_URL`), while all
+application and API integration suites run directly against isolated per-org
+SQLite databases.
 
 ## The workflows' secrets
 
@@ -119,8 +128,8 @@ cannot find, and the deploy stops there with `.env` untouched.
 
 | Item            | Fields                                                                                          |
 | --------------- | ----------------------------------------------------------------------------------------------- |
-| `postgres`      | `password` (the owner), `app-password` (the `caballus_app` role)                                |
-| `app`           | `better-auth-secret`                                                                            |
+| `postgres`      | `password` (shared `postgres` service for sibling stacks and Phase 3 `pg-export`)               |
+| `app`           | `better-auth-secret` (HMAC cookie signing key preserved across Phase 3 cutover)                 |
 | `smtp`          | `url`                                                                                           |
 | `openrouter`    | `api-key`                                                                                       |
 | `twilio`        | `account-sid`, `auth-token`, `from-number`, `verify-service-sid`, `verify-change-service-sid`   |
@@ -142,9 +151,10 @@ it is ever missing. _Adding a rescue_, below, is the whole procedure.
 `freedom-hill.caballus.tech` — it was the bare `caballus.tech` until _Moving
 the existing rescue off the bare domain_, below — its `org-id` is the id
 `bootstrap` minted on the box, and its `board-token` is the barn tablet's
-token. Its line in `rescues.tpl` alone carries `"sms": true`, because the
-one Twilio sender is registered for it alone (ADR 0028, #113). How the values
-got there, in the order the three tickets landed:
+token. Its line in `rescues.tpl` carries its own per-Organisation `"sms"` sender
+object (accountSid, authToken, fromNumber — updated from `"sms": true` in
+ADR 0033), because the one Twilio sender is registered for it alone (ADR 0028,
+#113). How the values got there, in the order the three tickets landed:
 
 - **#112** introduced `RESCUES` and briefly read the host and org id from `app`
   (`app/hostname` and `app/org-id`). Their home is now `rescue-freedom-hill`.
@@ -297,10 +307,13 @@ diff <(grep -vE '^\s*(#|$)' .env.previous | sort) <(grep -vE '^\s*(#|$)' .env | 
 ```
 
 `render-env.sh` refuses rather than guesses, and each refusal leaves the working
-`.env` exactly where it was: no `op` installed, no token, a token file that is
-not `chmod 600`, an `op inject` that could not resolve a reference, a required
-variable that rendered empty, or a `DATABASE_URL` that did not come out in the
-shape the box expects. The file it replaced is kept at `.env.previous`.
+`.env` (and `backup.env`) untouched: no `op` installed, no token, a token file
+that is not `chmod 600`, an `op inject` that could not resolve a reference, or
+a required variable that rendered empty (`POSTGRES_PASSWORD`, `RESCUES`,
+`CABALLUS_ROUTER_RULE`, `BETTER_AUTH_SECRET`, `REGISTRY_IMAGE` for `.env`;
+`S4_ACCESS_KEY_ID`, `S4_SECRET_ACCESS_KEY`, `RCLONE_CONFIG_S4_*`, and
+`CABALLUS_BACKUP_BUCKET` for `backup.env`). The previous `.env` is kept at
+`.env.previous`.
 
 ### When 1Password is the broken thing
 
@@ -407,11 +420,13 @@ ssh caballus sudo /docker/caballus/deploy.sh <tag>
 2026-10-26 root accepts only the forced-command CI keys, plus the Hostinger web
 console.)
 
-It pulls, records the image in `.env`, migrates as a one-shot container that
-must succeed, starts the application, and then polls `https://caballus.tech/health`
-from outside — so a green answer proves Traefik, the certificate and the
-database as well as the process. If health never comes, it puts the previous
-image back and says which one failed.
+It pulls, records the image in `.env`, prepares `/docker/caballus/data` (`1000:1000`),
+migrates every `/data/orgs/*.db` as a one-shot container (taking an atomic
+`VACUUM INTO` safety snapshot under `/data/pre-migrate/` first), starts
+`litestream` + `app`, and then polls `https://<first-rescue-host>/health` and
+`/login` from outside — so a green answer proves Traefik, the certificate, the
+SQLite databases and `/login` as well as the process. If health never comes, it
+puts the previous image back and says which one failed.
 
 ## Adding a rescue
 
@@ -443,8 +458,10 @@ failure. Do not find out the answer on the existing rescue's certificate:
 dig +short <slug>.caballus.tech   # the VPS's address, same as caballus.tech
 ```
 
-**2. Create the rescue on the box.** `bootstrap` mints the organisation, makes
-its first President and places its barn, and prints the organisation id:
+**2. Create the rescue on the box.** `bootstrap` creates `/data/orgs/<orgId>.db`,
+applies SQLite migrations, seeds `orgs` and its first officer, places its barn,
+and prints the organisation id. `litestream` (`watch: true`) begins replicating
+the new database to MEGA S4 within seconds with no daemon restart:
 
 ```bash
 ssh caballus
@@ -708,8 +725,11 @@ and there is no public one — inventing it would widen ADR 0010's two axes for
 an operations probe that is not a domain read. Answering ahead of the handler
 also means it still answers when the handler is the broken thing.
 
-It opens a real connection of its own and runs `select 1`, and on the box it
-also reads the two stamps `backup.sh` writes (see _Backups_):
+It runs `scripts/sqlite-health.mjs` (`node:sqlite`, read-only) to verify that
+every provisioned `<CABALLUS_DATA_DIR>/orgs/*.db` answers `SELECT 1` and has
+applied `_migrations` rows (or `:memory:` SQLite answers `SELECT 1` when no org
+DB is provisioned yet), and on the box it also reads the two stamps `backup.sh`
+writes (see _Backups_):
 
 ```json
 {
@@ -722,10 +742,10 @@ also reads the two stamps `backup.sh` writes (see _Backups_):
 }
 ```
 
-It answers **503 when any of the three is bad**: the database, a dump older
-than an hour, or a restore check older than 26 hours. A missing stamp is stale,
-not unknown. It is unauthenticated and says up or down and how old, never why;
-the reason goes to stdout or the journal.
+It answers **503 when any of the three is bad**: SQLite readiness, a replication
+check older than an hour, or a restore check older than 26 hours. A missing stamp
+is stale, not unknown. It is unauthenticated and says up or down and how old,
+never why; the reason goes to stdout or the journal.
 
 **The deploy and the container's healthcheck read `database`, not the status.**
 A backup job that broke overnight is something for the monitor to shout about,
@@ -735,179 +755,284 @@ it — a laptop and CI run no backups for a check to find missing.
 
 ## Backups
 
-> **Installed 2026-09-21, and a restore rehearsed by hand the same evening.**
-> _Installing it_ and _Restoring_ below are the commands as they actually ran,
-> with what they printed. One step is still outstanding: the application image
-> running at the time (`a22753cceb6c`) predates the stamps, so `/health` starts
-> carrying the backup's age at the first deploy of the image that merges #73.
-
-ADR 0006: `pg_dump` every fifteen minutes plus a nightly full, to MEGA S4
-`ca-central-1`, thirty days kept, last night's restored on a schedule, and
-`/health` carrying the age of the last success. `deploy/backup.sh` is all of
-it, run by three systemd timers on the VPS.
+ADR 0006 / ADR 0033: continuous LTX replication to MEGA S4 `ca-central-1` via
+the `litestream` v0.5 sidecar (`deploy/litestream.yml`), verified every fifteen
+minutes, cold-restored and checked nightly (`scripts/verify-sqlite-restore.mjs`),
+and archived monthly for long-term legal retention beyond rolling compaction.
+`/health` carries the age of the last successful `replication-check` and
+`restore-check`. `deploy/backup.sh` is all three verification/archive acts, run
+by three systemd timers on the VPS.
 
 **Pushed from the VPS, not pulled to OMV8.** ADR 0006 is one offsite copy and
 declines a second at home; pulling to the rclone machinery already on OMV8
 would quietly change that trade rather than implement it.
 
-| Timer                                 | When                   | What                                                                |
-| ------------------------------------- | ---------------------- | ------------------------------------------------------------------- |
-| `caballus-backup-frequent.timer`      | every 15 minutes       | `pg_dump` → `frequent/`                                             |
-| `caballus-backup-nightly.timer`       | 02:50 America/New_York | `pg_dump` and roles → `nightly/`, then delete anything over 30 days |
-| `caballus-backup-restore-check.timer` | 03:50 America/New_York | newest nightly → scratch database, tables and rows counted          |
+| Timer                                     | When                   | What                                                                              |
+| ----------------------------------------- | ---------------------- | --------------------------------------------------------------------------------- |
+| `caballus-backup-replication-check.timer` | every 15 minutes       | `litestream sync -wait` + verify remote LTX frames in S4 → stamps `last-backup`   |
+| `caballus-backup-restore-check.timer`     | 03:50 America/New_York | cold `litestream restore` + `verify-sqlite-restore.mjs` → `last-restore-check`    |
+| `caballus-backup-monthly-archive.timer`   | 1st of month at 04:20  | cold `litestream restore` + `gzip` → `s4:caballus-db-backup/monthly-archives/...` |
 
-Each dump is read back with `pg_restore --list` **before** it is uploaded. A
-job that succeeds writes a stamp into `/docker/caballus/backup-state/`, which
-the application mounts read-only; a job that fails writes nothing, and the
-stamp going stale turns `/health` red. That is the whole alerting story, and
-it only reaches a person once Uptime Kuma watches `/health` (below).
-
-The restore check fails when the newest nightly is more than 26 hours old,
-when the restore has more tables than live or none, when any of `orgs`,
-`volunteers`, `horses` or `audit_entries` has rows live and none restored, and
-when any object in the bucket is older than 31 days — which is where the
-thirty-day retention is checked rather than assumed.
+`replication-check` forces the live `litestream` sidecar to sync every
+`/data/orgs/*.db` over its `/tmp/litestream.sock` control socket and proves
+remote LTX segments exist in S4 using an isolated cold container that mounts
+only `backup-work/`. `restore-check` cold-restores every org database into
+`backup-work/`, runs `PRAGMA integrity_check` (`full`), `PRAGMA foreign_key_check`,
+`_migrations` + table bounds checks, and row-count checks on `orgs`, `volunteers`,
+`horses`, and `audit_entries` against the live DB (`scripts/verify-sqlite-restore.mjs`).
+A job that succeeds writes a stamp into `/docker/caballus/backup-state/`, which
+`app` mounts read-only; a job that fails writes nothing, and the stamp going
+stale turns `/health` red.
 
 **The S4 key lives in `backup.env`, never in `.env`.** `.env` is the
-application's environment, and the application has no business holding a key
-that can delete the backups. `render-env.sh` renders `backup.env` from
-`backup.env.tpl` only when the template is on the box, so no deploy fails on a
-vault item that does not exist yet.
+application's environment, and the `app` container has no business holding a key
+that can delete the backups. Only the `litestream` sidecar and `backup.sh` read
+`backup.env`. `render-env.sh` renders `backup.env` from `backup.env.tpl` only
+when the template is on the box, so no deploy fails on a vault item that does
+not exist yet.
 
 ### Installing it
 
-As it ran on 2026-09-21. The box's copies of `docker-compose.yml`,
-`render-env.sh` and `deploy.sh` were diffed against `main` first — identical —
-and kept as `*.pre-73` before being replaced.
-
-```sh
-# 1. In the MEGA S4 console: bucket caballus-db-backup in ca-central-1
-#    (Montreal), and an access key scoped to that bucket alone. The key goes in
-#    the vault as the s4 item; the bucket name is a literal in backup.env.tpl.
-op item create --vault Caballus --category login --title s4 \
-  'access-key-id[text]=…' 'secret-access-key[password]=…'
-# The service account reads the vault, so nothing about it changes.
-
-# 2. From the repository, onto the box. deploy.sh travels too, and before any
-#    image that carries the stamps is deployed: the old one polls /health with
-#    `curl -f`, so the first stale-backup 503 would roll a working image back.
-ssh root@caballus.tech 'cd /docker/caballus && for f in docker-compose.yml render-env.sh deploy.sh; do cp -p $f $f.pre-73; done'
-scp deploy/backup.sh deploy/backup.env.tpl deploy/render-env.sh deploy/deploy.sh \
-  deploy/docker-compose.yml root@caballus.tech:/docker/caballus/
-scp deploy/systemd/* root@caballus.tech:/etc/systemd/system/
-
-# 3. On the box.
-cd /docker/caballus
-chmod 755 backup.sh render-env.sh deploy.sh
-chmod 600 backup.env.tpl
-./render-env.sh              # -> wrote /docker/caballus/.env, then backup.env
-systemctl daemon-reload      # -> four caballus-backup units, timers disabled
-
-# 4. One of each by hand, before any timer, and read what they say.
-systemctl start caballus-backup@frequent.service
-systemctl start caballus-backup@nightly.service
-systemctl start caballus-backup@restore-check.service
-journalctl -u 'caballus-backup@*' -n 80 --no-pager
-# -> nightly/20260921T222041Z.dump is offsite
-# -> pruned everything older than thirty days
-# -> tables: live 45, restored 45
-# -> orgs: live 1, restored 1
-# -> volunteers: live 4, restored 4
-# -> horses: live 10, restored 10
-# -> audit_entries: live 167, restored 167
-# -> 20260921T222041Z.dump restored and counted
-
-# 5. The timers.
-systemctl enable --now caballus-backup-frequent.timer \
-  caballus-backup-nightly.timer caballus-backup-restore-check.timer
-systemctl list-timers 'caballus-*'
-# -> frequent next at 22:30 UTC; nightly 06:50 UTC and restore-check 07:50 UTC,
-#    which are 02:50 and 03:50 in New York
-
-# 6. Outstanding: the application picks up the mount at the next deploy of an
-#    image carrying #73, and then
-curl -s https://caballus.tech/health; echo   # backup and restoreCheck "ok"
-```
-
-Step 6 comes after step 4 on purpose: the compose change is what makes
-`/health` look for stamps, so bringing it up before a backup has run is a 503
-for no reason.
-
-**Two things went wrong on the way, and both are worth knowing.**
-
-The first upload failed with `NoSuchBucket: The specified bucket does not
-exist` — the template named a bucket that had been planned rather than the one
-that was made. The key authenticated, which is what the error proves: a bad key
-is `AccessDenied`, not `NoSuchBucket`. Checking the name with `rclone lsd s4:`
-does **not** work and should not be made to: the key is scoped to one bucket,
-so `ListBuckets` answers `AccessDenied: Request not allowed by policy`, which is
-the key being as narrow as it should be. Read the name off the console.
-
-The first successful run took **8 minutes 44 seconds** — started 22:00:37,
-finished 22:09:21 — with nothing in the journal between. Every run since has
-taken one to two seconds: the dump is about 200 KB, `pg_dump` 0.3 s, the
-upload 1.6 s. It did not reproduce under `bash -x` or under systemd, and the
-likeliest cause is S4 itself on the first write to a new bucket. It is recorded
-because the fifteen-minute cadence has room for it — `flock -w 900` stops two
-runs overlapping, and a dump that is late is `/health` going red rather than a
-silent gap — and because a second one is a real signal rather than a mystery.
+The box's original Postgres backup setup ran on 2026-09-21 (kept in git history);
+under ADR 0033 Phase 3, `deploy/litestream.yml`, `deploy/backup.sh`,
+`deploy/backup.env.tpl`, and `deploy/systemd/` install onto `/docker/caballus/`
+and `/etc/systemd/system/` as detailed in _ADR 0033 Phase 3: Postgres → SQLite + Litestream Cutover Runbook_ below.
 
 ### Restoring
 
-**Rehearsed by hand on 2026-09-21, against the real bucket, in fifteen
-seconds** — from listing S4 to every table counted against live. ADR 0006's
-one-hour RTO holds with room to spare for a restore on a box that still exists.
-The rehearsal restores into a scratch database beside production rather than
-over it; a real restore after losing the box is the same steps against a fresh
-stack built from _First boot_, with the same `.env` rendered from 1Password —
-the `BETTER_AUTH_SECRET` above all, so nobody is signed out.
-
-The commands as they ran, as root in `/docker/caballus`. `RCLONE_CONFIG=/dev/null`
-is not optional: without it rclone looks for a config file on every call and
-says so.
+Litestream v0.5 supports both restoring to the latest transaction and
+point-in-time recovery (`-timestamp` / `-txid`) from MEGA S4 without any local
+SQLite file on disk. Run as root in `/docker/caballus` with `backup.env`:
 
 ```sh
 cd /docker/caballus
-R="docker run --rm --env-file backup.env -e RCLONE_CONFIG=/dev/null -v $PWD/backup-work:/work rclone/rclone:1.74.0"
-P="docker compose exec -T postgres psql -U caballus -v ON_ERROR_STOP=1 -At"
 
-# Which dumps there are, newest last.
-$R lsf --files-only s4:caballus-db-backup/frequent | sort | tail -n 3
-# -> 20260921T220037Z.dump
-# -> 20260921T221924Z.dump
-# -> 20260921T221949Z.dump
+# List LTX segments available in MEGA S4 for one org (<orgId>.db):
+cat > /tmp/dr-${ORG_ID}.yml <<EOF
+access-key-id: \${S4_ACCESS_KEY_ID}
+secret-access-key: \${S4_SECRET_ACCESS_KEY}
+dbs:
+  - path: /restore/${ORG_ID}.db
+    replica:
+      type: s3
+      region: ca-central-1
+      endpoint: https://s3.ca-central-1.s4.mega.io
+      bucket: caballus-db-backup
+      path: orgs/${ORG_ID}.db
+      force-path-style: true
+EOF
 
-# Fetch the newest.
-DUMP=$($R lsf --files-only s4:caballus-db-backup/frequent | sort | tail -n 1)
-$R copyto s4:caballus-db-backup/frequent/$DUMP /work/$DUMP
+docker run --rm --env-file backup.env \
+  -v /tmp/dr-${ORG_ID}.yml:/etc/litestream-dr.yml:ro \
+  litestream/litestream:0.5 ltx -config /etc/litestream-dr.yml -level all /restore/${ORG_ID}.db
 
-# Into a database of its own.
-$P -d postgres -c "create database caballus_rehearsal"
-docker compose exec -T postgres pg_restore -U caballus -d caballus_rehearsal \
-  --no-owner --no-privileges --exit-on-error < backup-work/$DUMP
+# Cold-restore latest state (or add -timestamp 2026-12-03T18:00:00Z for PITR)
+# into a scratch directory beside live data, owned by 1000:1000:
+mkdir -p /docker/caballus/restore-work && chown 1000:1000 /docker/caballus/restore-work
+docker run --rm --user 1000:1000 --env-file backup.env \
+  -v /docker/caballus/restore-work:/restore \
+  -v /tmp/dr-${ORG_ID}.yml:/etc/litestream-dr.yml:ro \
+  litestream/litestream:0.5 restore -config /etc/litestream-dr.yml -integrity-check full \
+  -o /restore/${ORG_ID}.db /restore/${ORG_ID}.db
 
-# Every table, against live.
-for t in $($P -d caballus -c "select table_name from information_schema.tables where table_schema = 'public' order by 1"); do
-  printf "%-32s live=%-6s restored=%s\n" $t \
-    $($P -d caballus -c "select count(*) from $t") \
-    $($P -d caballus_rehearsal -c "select count(*) from $t")
-done
-# -> 45 tables, every one equal: audit_entries 167, feed_schedule_lines 51,
-#    horse_space_assignments 35, standing_rules 34, spaces 26, products 21,
-#    horses 10, volunteers 4, orgs 1 … and the empty ones empty on both sides.
-
-# And clean up.
-$P -d postgres -c "drop database caballus_rehearsal"
-rm -f backup-work/$DUMP
+# Verify against live before cutting over:
+docker compose run --rm -T --no-deps --entrypoint node \
+  -v /docker/caballus/restore-work:/work:ro app \
+  /app/scripts/verify-sqlite-restore.mjs /data/orgs/${ORG_ID}.db /work/${ORG_ID}.db
 ```
 
-For a real restore over production, the application is stopped first
-(`docker compose stop app`), the dump is restored into `caballus` **with**
-ownership — `pg_restore --clean --if-exists` as the owner — the nightly's
-`globals.sql` is applied first on a fresh cluster so `caballus_app` exists, and
-`scripts/provision-database.sql` sets its password again from `.env`. That path
-has **not** been rehearsed: it overwrites production, and the scratch-database
-rehearsal is the part that proves the dumps are good.
+To replace a live `<orgId>.db` in production from a verified restored file:
+
+```sh
+docker compose stop app litestream
+rm -f /docker/caballus/data/orgs/${ORG_ID}.db-wal /docker/caballus/data/orgs/${ORG_ID}.db-shm
+cp -p /docker/caballus/restore-work/${ORG_ID}.db /docker/caballus/data/orgs/${ORG_ID}.db
+chown 1000:1000 /docker/caballus/data/orgs/${ORG_ID}.db
+docker compose up -d litestream app
+rm -rf /docker/caballus/restore-work /tmp/dr-${ORG_ID}.yml
+```
+
+_(Historical note: the 2026-09-21 Postgres `pg_dump` / `pg_restore` rehearsal verified 45 tables across `orgs`, `volunteers`, `horses`, `audit_entries` before ADR 0033 moved persistence to per-org SQLite + Litestream.)_
+
+## ADR 0033 Phase 3: Postgres → SQLite + Litestream Cutover Runbook
+
+Execute this cutover once on the VPS during a quiet window (not during morning or
+evening barn feed shifts). Sibling stacks (`pet-meds`, `taskrx`, `envelopes`) stay
+connected to the shared `postgres` container throughout.
+
+### 1. Pre-flight checks
+
+```sh
+ssh caballus
+cd /docker/caballus
+sudo docker compose ps
+grep '^CABALLUS_IMAGE=' .env
+# Confirm 1Password vault item `Caballus/s4` (`access-key-id`, `secret-access-key`),
+# `Caballus/app/better-auth-secret`, and `Caballus/postgres/password` exist.
+```
+
+### 2. Freeze writes and take a final Postgres snapshot
+
+```sh
+sudo docker compose stop app
+# Take one final Postgres safety dump before migrating:
+NOW=$(date -u +%Y%m%dT%H%M%SZ)
+sudo docker compose exec -T postgres pg_dump -U caballus -d caballus --format=custom \
+  > "/docker/caballus/pre-phase3-${NOW}.dump"
+sudo chmod 600 "/docker/caballus/pre-phase3-${NOW}.dump"
+```
+
+### 3. Install updated stack files, Litestream config, and systemd units
+
+From a local workstation on the Phase 3 commit:
+
+```sh
+scp deploy/docker-compose.yml deploy/litestream.yml deploy/.env.tpl \
+  deploy/backup.env.tpl deploy/rescues.tpl deploy/render-env.sh \
+  deploy/deploy.sh deploy/backup.sh caballus:/tmp/
+scp deploy/systemd/caballus-backup@.service \
+  deploy/systemd/caballus-backup-replication-check.timer \
+  deploy/systemd/caballus-backup-restore-check.timer \
+  deploy/systemd/caballus-backup-monthly-archive.timer caballus:/tmp/
+```
+
+On the VPS:
+
+```sh
+sudo install -m 755 /tmp/render-env.sh /tmp/deploy.sh /tmp/backup.sh /docker/caballus/
+sudo install -m 644 /tmp/docker-compose.yml /tmp/litestream.yml /tmp/rescues.tpl /docker/caballus/
+sudo install -m 600 /tmp/.env.tpl /tmp/backup.env.tpl /docker/caballus/
+sudo install -m 644 /tmp/caballus-backup@.service \
+  /tmp/caballus-backup-replication-check.timer \
+  /tmp/caballus-backup-restore-check.timer \
+  /tmp/caballus-backup-monthly-archive.timer /etc/systemd/system/
+sudo rm -f /tmp/render-env.sh /tmp/deploy.sh /tmp/backup.sh /tmp/docker-compose.yml \
+  /tmp/litestream.yml /tmp/rescues.tpl /tmp/.env.tpl /tmp/backup.env.tpl \
+  /tmp/caballus-backup*.service /tmp/caballus-backup*.timer
+```
+
+### 4. Render `.env` and `backup.env` and prepare `/docker/caballus/data`
+
+```sh
+cd /docker/caballus
+sudo ./render-env.sh
+# Verify BETTER_AUTH_SECRET is unchanged from .env.previous so live cookies stay valid:
+diff <(grep '^BETTER_AUTH_SECRET=' .env.previous) <(grep '^BETTER_AUTH_SECRET=' .env)
+# Verify backup.env rendered S4 credentials:
+sudo grep -E '^(S4_ACCESS_KEY_ID|CABALLUS_BACKUP_BUCKET)=' backup.env | sed 's/=.*/=<set>/'
+
+sudo install -d -o 1000 -g 1000 -m 750 /docker/caballus/data \
+  /docker/caballus/data/orgs /docker/caballus/data/litestream-meta
+```
+
+### 5. Pull Phase 3 image and run the lossless Postgres → SQLite export
+
+Run `db:export-pg` through the one-shot `pg-export` service (`--profile migration`)
+connecting as the owner role `caballus` (never `caballus_app`, so RLS does not
+hide rows):
+
+```sh
+TAG="<12-char-phase-3-commit>"
+REGISTRY_IMAGE=$(grep -E '^REGISTRY_IMAGE=' .env | cut -d= -f2-)
+IMAGE="${REGISTRY_IMAGE:-ghcr.io/rheckart/caballus}:${TAG}"
+sudo docker pull "$IMAGE"
+sudo sed -i "s|^CABALLUS_IMAGE=.*|CABALLUS_IMAGE=$IMAGE|" .env
+
+PG_PW=$(sudo grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)
+sudo docker compose --profile migration run --rm -T pg-export \
+  npm run db:export-pg -- --all --database-url "postgres://caballus:${PG_PW}@postgres:5432/caballus"
+```
+
+Confirm the JSON report prints `"ok": true`, `"integrityCheck": "ok"`,
+`"foreignKeyViolations": 0`, and matching `pgCount`/`sqliteCount` + `pgSha256`/`sqliteSha256`
+across every exported table for every Organisation, and confirm file ownership:
+
+```sh
+sudo chown -R 1000:1000 /docker/caballus/data
+ls -la /docker/caballus/data/orgs
+```
+
+### 6. Start `litestream` and `app`, and switch systemd timers
+
+```sh
+sudo docker compose up -d litestream app
+
+sudo systemctl disable --now caballus-backup-frequent.timer caballus-backup-nightly.timer || true
+sudo rm -f /etc/systemd/system/caballus-backup-frequent.timer \
+  /etc/systemd/system/caballus-backup-nightly.timer
+sudo systemctl daemon-reload
+sudo systemctl enable --now \
+  caballus-backup-replication-check.timer \
+  caballus-backup-restore-check.timer \
+  caballus-backup-monthly-archive.timer
+```
+
+### 7. Verify replication, restore check, `/health`, and live cookies
+
+```sh
+sudo systemctl start caballus-backup@replication-check.service
+sudo systemctl start caballus-backup@restore-check.service
+sudo journalctl -u 'caballus-backup@*' -n 80 --no-pager
+
+HOST=$(sudo grep -E '^RESCUES=' .env | cut -d= -f2- | python3 -c 'import json,sys; print(next(iter(json.loads(sys.stdin.read().strip().strip(chr(39))))))')
+curl -sS "https://${HOST}/health"; echo
+# Expect 200: {"status":"ok","database":"ok","backup":"ok","backupAgeMinutes":0,"restoreCheck":"ok","restoreCheckAgeHours":0}
+curl -sS -o /dev/null -w '%{http_code}\n' "https://${HOST}/login"
+# Expect 200
+```
+
+Also verify in a browser that an already signed-in volunteer session resolves
+`/api/v1/me` without re-signing in.
+
+### 8. Rollback during the 14-day soak
+
+Because `postgres` remains running and unmodified, rolling back within the soak
+window restores the pre-Phase-3 image against the Postgres snapshot from before cutover:
+
+```sh
+cd /docker/caballus
+sudo docker compose stop app litestream
+sudo cp -p .env.previous .env
+sudo sed -i 's|^CABALLUS_IMAGE=.*|CABALLUS_IMAGE=<pre-phase-3-image>|' .env
+# Restore pre-Phase-3 deploy/docker-compose.yml and deploy/deploy.sh if needed, then:
+sudo docker compose up -d app
+```
+
+## Post-14-Day Soak Retirement Checklist
+
+Complete these steps only after **14 consecutive days** of green
+`caballus-backup@restore-check.service` runs and `/health` remaining `200`:
+
+1. **Verify 14 green nightly restore checks:**
+   ```sh
+   journalctl -u 'caballus-backup@restore-check.service' --since '14 days ago' --no-pager
+   ```
+2. **Archive the `option-a-dotnet-a2ui` branch (from workstation):**
+   ```sh
+   git tag -a archive/option-a-dotnet-a2ui option-a-dotnet-a2ui \
+     -m "Archive ADR 0032 .NET/A2UI prototype after 14 days green SQLite + Litestream production"
+   git push origin archive/option-a-dotnet-a2ui
+   git branch -d option-a-dotnet-a2ui
+   git push origin --delete option-a-dotnet-a2ui || true
+   ```
+3. **Retire Caballus from the VPS Postgres cluster:**
+   Confirm whether sibling stacks (`pet-meds`, `taskrx`, `envelopes`) have moved
+   to their own `/docker/postgres` stack or still share `deploy/docker-compose.yml`'s
+   `postgres` service (`pg-petmeds`, `pg-taskrx`, `pg-envelopes` networks).
+   Leave those sibling networks and the `postgres` service untouched if sibling
+   stacks still rely on them, or relocate Postgres into its own stack first.
+   Once verified, drop Caballus's database and role from Postgres (keeping an
+   archived copy of `pre-phase3-*.dump` offsite if needed):
+   ```sh
+   sudo docker compose exec -T postgres psql -U caballus -d postgres \
+     -c "DROP DATABASE IF EXISTS caballus;" \
+     -c "DROP ROLE IF EXISTS caballus_app;"
+   ```
+4. **Follow-up repository cleanup PR:**
+   Remove `pg-export` from `deploy/docker-compose.yml`, remove `src/db/export-pg-to-sqlite*`,
+   `src/db/migrations/`, `scripts/provision-database.sql`, the `postgres` npm
+   dependency, and the temporary `postgres` service / `PG_EXPORT_TEST_URL` from
+   `.github/workflows/ci.yml` and root `docker-compose.yml`.
 
 ## Texting: what has to exist before a message can leave
 

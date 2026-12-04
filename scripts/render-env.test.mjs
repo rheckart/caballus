@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SCRIPT = join(ROOT, 'deploy/render-env.sh')
 const TEMPLATE = join(ROOT, 'deploy/.env.tpl')
+const BACKUP_TEMPLATE = join(ROOT, 'deploy/backup.env.tpl')
 
 const RESCUE_LIST = join(ROOT, 'deploy/rescues.tpl')
 
@@ -71,7 +72,6 @@ writeFileSync(outFile, out)
 function vaultFor(overrides = {}) {
   return {
     'Caballus/postgres/password': 'owner-password',
-    'Caballus/postgres/app-password': 'app-password',
     'Caballus/app/better-auth-secret': 'secret',
     'Caballus/rescue-freedom-hill/hostname': 'freedom-hill.caballus.tech',
     'Caballus/rescue-freedom-hill/org-id': ORG,
@@ -85,6 +85,8 @@ function vaultFor(overrides = {}) {
     'Caballus/twilio/verify-service-sid': 'VA1',
     'Caballus/twilio/verify-change-service-sid': 'VA2',
     'Caballus/openrouter/api-key': 'key',
+    'Caballus/s4/access-key-id': 's4-access-key',
+    'Caballus/s4/secret-access-key': 's4-secret-key',
     ...overrides,
   }
 }
@@ -301,6 +303,82 @@ describe('render-env.sh', () => {
     for (const gone of ['APP_URL', 'BOARD_TOKEN', 'BARN_LATITUDE', 'BARN_LONGITUDE']) {
       expect(line(env, gone)).toBeUndefined()
     }
+  })
+
+  it('renders none of the Postgres connection URLs retired in ADR 0033 Phase 3', async () => {
+    expect(render(vaultFor()).status).toBe(0)
+    const env = await rendered()
+    for (const gone of ['DATABASE_URL', 'ADMIN_DATABASE_URL']) {
+      expect(line(env, gone)).toBeUndefined()
+    }
+  })
+
+  it('renders backup.env with Litestream and rclone S4 credentials when backup.env.tpl is present', async () => {
+    await copyFile(BACKUP_TEMPLATE, join(stack, 'backup.env.tpl'))
+    const run = render(vaultFor())
+    expect(run.stderr).toBe('')
+    expect(run.status).toBe(0)
+
+    const backupEnv = await readFile(join(stack, 'backup.env'), 'utf8')
+    expect(line(backupEnv, 'S4_ACCESS_KEY_ID')).toBe('s4-access-key')
+    expect(line(backupEnv, 'S4_SECRET_ACCESS_KEY')).toBe('s4-secret-key')
+    expect(line(backupEnv, 'RCLONE_CONFIG_S4_ACCESS_KEY_ID')).toBe('s4-access-key')
+    expect(line(backupEnv, 'RCLONE_CONFIG_S4_SECRET_ACCESS_KEY')).toBe('s4-secret-key')
+    expect(line(backupEnv, 'CABALLUS_BACKUP_BUCKET')).toBe('caballus-db-backup')
+  })
+
+  it('refuses empty S4 credentials and leaves the prior backup.env untouched', async () => {
+    await copyFile(BACKUP_TEMPLATE, join(stack, 'backup.env.tpl'))
+    await writeFile(join(stack, 'backup.env'), 'WORKING_BACKUP=yes\n')
+
+    const run = render(vaultFor({ 'Caballus/s4/access-key-id': '' }))
+    expect(run.status).not.toBe(0)
+    expect(run.stderr).toMatch(/S4_ACCESS_KEY_ID rendered empty/)
+    expect(await readFile(join(stack, 'backup.env'), 'utf8')).toBe('WORKING_BACKUP=yes\n')
+  })
+
+  it('isolates app from backup.env and Postgres while configuring Litestream sidecar and sibling networks', async () => {
+    const compose = await readFile(join(ROOT, 'deploy/docker-compose.yml'), 'utf8')
+    const litestream = await readFile(join(ROOT, 'deploy/litestream.yml'), 'utf8')
+
+    function serviceBlock(name) {
+      const match = new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  [a-z-]+:|^networks:)`, 'm').exec(
+        compose,
+      )
+      return (match?.[1] ?? '')
+        .split('\n')
+        .filter((line) => !line.trimStart().startsWith('#'))
+        .join('\n')
+    }
+
+    const appBlock = serviceBlock('app')
+    const litestreamBlock = serviceBlock('litestream')
+    const postgresBlock = serviceBlock('postgres')
+
+    expect(appBlock).toContain('env_file: .env')
+    expect(appBlock).not.toContain('backup.env')
+    expect(appBlock).not.toContain('depends_on')
+    expect(appBlock).not.toContain('pg-caballus')
+    expect(appBlock).toContain('CABALLUS_DATA_DIR: /data')
+    expect(appBlock).toContain('./data:/data')
+
+    expect(litestreamBlock).toContain('env_file: backup.env')
+    expect(litestreamBlock).not.toContain('env_file: .env')
+    expect(litestreamBlock).toContain("user: '1000:1000'")
+    expect(litestreamBlock).toContain('./data:/data')
+    expect(litestreamBlock).toContain('./litestream.yml:/etc/litestream.yml:ro')
+    expect(litestreamBlock).toContain('/tmp/litestream.sock')
+
+    expect(postgresBlock).toContain('pg-petmeds')
+    expect(postgresBlock).toContain('pg-taskrx')
+    expect(postgresBlock).toContain('pg-envelopes')
+
+    expect(litestream).toContain('enabled: true')
+    expect(litestream).toContain('path: /tmp/litestream.sock')
+    expect(litestream).toContain('dir: /data/orgs')
+    expect(litestream).toContain("pattern: '*.db'")
+    expect(litestream).toContain('watch: true')
+    expect(litestream).toContain('force-path-style: true')
   })
 
   it.each([

@@ -1,10 +1,6 @@
 # The gate and the artefact.
 #
-# ADR 0007 put CI on the OMV8 box at home and never on the VPS: a dependency
-# install, a Docker build and a Postgres-backed suite are real contention, and
-# evening shift is exactly when code gets pushed. The repository moved to GitHub
-# after Forgejo's database lost ten days of records (2026-09-12), so CI now runs
-# on GitHub's hosted runners — which keeps the half of ADR 0007 that matters:
+# ADR 0007 / ADR 0033 put CI on GitHub's hosted runners and never on the VPS:
 # the VPS still only ever pulls.
 #
 # Two jobs, and the second is not the deploy. `publish` puts an image in the
@@ -26,20 +22,15 @@ jobs:
     runs-on: ubuntu-latest
 
     services:
-      # ADR 0007 pins Postgres 18 everywhere, having been burned once by a
-      # compose file that said 17 while the running container was 18. The
-      # database is tested rather than mocked: RLS policies, the idempotency
-      # index and versioned reads are database behaviour and a fake proves
-      # nothing about any of them.
+      # Kept during the ADR 0033 Phase 3 cutover window solely for the live
+      # Postgres -> SQLite export rehearsal (`PG_EXPORT_TEST_URL`). Application
+      # and integration tests run against isolated per-Organisation SQLite DBs.
       postgres:
         image: postgres:18-alpine
         env:
           POSTGRES_USER: caballus
           POSTGRES_PASSWORD: caballus
           POSTGRES_DB: caballus
-        # A hosted runner runs the job on the VM itself, not in a container on
-        # the service's network, so the database is reached through a published
-        # port on localhost rather than by the service's name.
         ports:
           - 5432:5432
         options: >-
@@ -49,15 +40,10 @@ jobs:
           --health-retries 10
 
     env:
-      # The application role, which the policies apply to, and the owner, which
-      # migrations and the test seeding use. Two roles, deliberately, because
-      # an application connecting as the owner passes every test here and leaks
-      # in production (ADR 0007).
-      DATABASE_URL: postgres://caballus_app:caballus@localhost:5432/caballus
-      ADMIN_DATABASE_URL: postgres://caballus:caballus@localhost:5432/caballus
-      # Not a secret and not pretending to be one: this database is thrown away
-      # at the end of the job. A real one would be a secret that every fork of
-      # the log can read.
+      # Live PG -> SQLite export rehearsal in `src/db/export-pg-to-sqlite.test.ts`.
+      PG_EXPORT_TEST_URL: postgres://caballus:caballus@localhost:5432/caballus
+      # Not a secret and not pretending to be one: this ephemeral test run is
+      # discarded at the end of the job.
       BETTER_AUTH_SECRET: ci-only-this-database-is-discarded
 
     steps:
@@ -70,18 +56,9 @@ jobs:
 
       - run: npm ci
 
-      - name: The application role
-        # `scripts/provision-database.sql` uses `\gexec` and `:'variable'`,
-        # which are psql's and not the wire protocol's, so it needs psql rather
-        # than any Postgres client. GitHub's Ubuntu image ships one.
-        run: psql "$ADMIN_DATABASE_URL" -v app_password="caballus" -f scripts/provision-database.sql
-
-      - name: Migrate
-        run: npm run db:migrate
-
       - name: Verify
-        # typecheck, lint, the ADR 0016 fixtures, control bytes, tests and the
-        # migration check. One command, no partial green (ADR 0007).
+        # typecheck, lint, the ADR 0016 fixtures, control bytes, tests (including
+        # per-org SQLite suites & PG export rehearsal) and the migration check.
         run: npm run verify
 
   publish:

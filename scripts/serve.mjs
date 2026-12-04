@@ -25,6 +25,7 @@
  */
 import { readFile, stat } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
+import { setTimeout as setShutdownTimer } from 'node:timers'
 import { fileURLToPath } from 'node:url'
 
 import { serve } from '@hono/node-server'
@@ -91,9 +92,10 @@ async function staticFile(pathname) {
 }
 
 /**
- * Probes SQLite readiness under `DATA_DIR`: verifies every provisioned
- * `<DATA_DIR>/orgs/*.db` answers `SELECT 1` and has `_migrations` applied, or
- * `:memory:` SQLite answers when no org database is provisioned yet.
+ * Probes SQLite readiness under `CABALLUS_DATA_DIR` (or `DATA_DIR`): verifies
+ * every provisioned `<dataDir>/orgs/*.db` answers `SELECT 1` and has
+ * `_migrations` applied, or `:memory:` SQLite answers when no org database is
+ * provisioned yet.
  */
 async function databaseAnswers() {
   try {
@@ -111,8 +113,9 @@ async function databaseAnswers() {
 
 /**
  * The backup half, when this process is told where `deploy/backup.sh` writes
- * its stamps — which the production compose file does, and a laptop and CI do
- * not, because neither runs backups for a check to find missing.
+ * its Litestream replication and restore-verification stamps — which the
+ * production compose file does, and a laptop and CI do not, because neither
+ * runs backups for a check to find missing.
  */
 async function backupsIfWatched() {
   const dir = process.env.BACKUP_STATE_DIR
@@ -121,11 +124,12 @@ async function backupsIfWatched() {
 }
 
 /**
- * ADR 0006 asks this to prove the application *and* its data path *and* that
- * last night's dump happened. A stale backup or restore check is a 503 like a
- * dead database, because that is what the monitor sees; the deploy and the
- * container's own healthcheck read `database` out of the body instead, so a
- * broken backup does not roll back a working image.
+ * ADR 0006 / ADR 0033: proves the application, its SQLite org databases, and
+ * that Litestream replication and last night's restore verification succeeded.
+ * A stale backup or restore check is a 503 like a dead database, because that
+ * is what the monitor sees; the deploy and the container's own healthcheck read
+ * `database` out of the body instead, so a broken backup does not roll back a
+ * working image.
  */
 async function health() {
   const database = await databaseAnswers()
@@ -139,7 +143,7 @@ async function health() {
   })
 }
 
-serve(
+const server = serve(
   {
     // Every argument is forwarded, not just the request: what the adapter
     // hands a fetch handler beyond it is the adapter's business, and dropping
@@ -167,3 +171,19 @@ serve(
     )
   },
 )
+
+let shuttingDown = false
+function shutdown(signal) {
+  if (shuttingDown) return
+  shuttingDown = true
+  process.stdout.write(`${JSON.stringify({ level: 'info', event: 'shutting_down', signal })}\n`)
+  setShutdownTimer(() => {
+    process.exit(0)
+  }, 5000).unref()
+  server.close(() => {
+    process.exit(0)
+  })
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGINT', () => shutdown('SIGINT'))

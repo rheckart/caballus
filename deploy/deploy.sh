@@ -70,14 +70,16 @@ docker pull "$IMAGE"
 say "recording the image this stack runs"
 sed -i "s|^CABALLUS_IMAGE=.*|CABALLUS_IMAGE=$IMAGE|" .env
 
-say "database up"
-docker compose up -d postgres
+say "preparing SQLite data directory"
+install -d -o 1000 -g 1000 -m 750 "$STACK/data" "$STACK/data/orgs" "$STACK/data/litestream-meta"
 
 say "migrating"
 # `run` rather than `exec`: the migration is a container of its own, using the
-# new image, and it must succeed before anything takes traffic. It connects as
-# the owner through ADMIN_DATABASE_URL; the application never does (ADR 0007).
-if ! docker compose run --rm -T app npm run db:migrate; then
+# new image, and it must succeed before anything takes traffic. Each existing
+# org DB gets an atomic `VACUUM INTO` safety snapshot before pending SQLite
+# migrations apply inside `BEGIN IMMEDIATE` (ADR 0007, ADR 0033).
+MIGRATE_STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+if ! docker compose run --rm -T app npm run db:migrate -- --backup-dir "/data/pre-migrate/${MIGRATE_STAMP}-${TAG}"; then
   say "migration failed — nothing has been swapped, the old container is still serving"
   sed -i "s|^CABALLUS_IMAGE=.*|CABALLUS_IMAGE=$PREVIOUS|" .env
   say "note: the tag is put back, the secrets are not. This deploy re-rendered .env;"
@@ -85,8 +87,20 @@ if ! docker compose run --rm -T app npm run db:migrate; then
   exit 1
 fi
 
+if [ -d "$STACK/data/pre-migrate" ]; then
+  mapfile -t old_snapshots < <({ ls -1dt "$STACK/data/pre-migrate"/*/ 2>/dev/null || true; } | tail -n +11)
+  if [ "${#old_snapshots[@]}" -gt 0 ]; then
+    rm -rf "${old_snapshots[@]}"
+  fi
+fi
+
 say "starting the application"
-docker compose up -d app
+if [ -r "$STACK/backup.env" ] && [ -r "$STACK/litestream.yml" ]; then
+  docker compose up -d litestream app
+else
+  say "warning: backup.env or litestream.yml missing — starting app without litestream sidecar"
+  docker compose up -d app
+fi
 
 say "waiting for health"
 # Polled from outside rather than from the container, so a green answer proves

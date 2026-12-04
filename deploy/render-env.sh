@@ -187,15 +187,10 @@ say "assembled RESCUES and the router rule from $(grep -c '^{' "$RESCUES_TEMPLAT
 # What the application cannot start without, and what a silently-empty vault
 # field would otherwise turn into a container that boots and then refuses every
 # request. Checked here, where the old file is still in place.
-for required in POSTGRES_PASSWORD DATABASE_URL ADMIN_DATABASE_URL RESCUES CABALLUS_ROUTER_RULE BETTER_AUTH_SECRET REGISTRY_IMAGE; do
+for required in POSTGRES_PASSWORD RESCUES CABALLUS_ROUTER_RULE BETTER_AUTH_SECRET REGISTRY_IMAGE; do
   value=$(sed -nE "s/^${required}=(.*)\$/\1/p" "$NEXT" | tail -n 1)
   [ -n "$value" ] || die "$required rendered empty — .env is untouched"
 done
-
-# A password that arrived with a stray newline is a connection refused with no
-# hint as to why, so the shape of the two URLs is checked rather than trusted.
-grep -qE '^DATABASE_URL=postgres://caballus_app:[^@[:space:]]+@postgres:5432/caballus$' "$NEXT" \
-  || die "DATABASE_URL did not render into the shape the box expects — .env is untouched"
 
 if [ -r "$TARGET" ]; then
   cp -p "$TARGET" "$STACK/.env.previous"
@@ -223,7 +218,7 @@ if [ -r "$BACKUP_TEMPLATE" ]; then
   if grep -q '{{' "$BACKUP_NEXT"; then
     die "backup.env still contains a template reference — backup.env is untouched"
   fi
-  for required in RCLONE_CONFIG_S4_ACCESS_KEY_ID RCLONE_CONFIG_S4_SECRET_ACCESS_KEY CABALLUS_BACKUP_BUCKET; do
+  for required in S4_ACCESS_KEY_ID S4_SECRET_ACCESS_KEY RCLONE_CONFIG_S4_ACCESS_KEY_ID RCLONE_CONFIG_S4_SECRET_ACCESS_KEY CABALLUS_BACKUP_BUCKET; do
     value=$(sed -nE "s/^${required}=(.*)\$/\1/p" "$BACKUP_NEXT" | tail -n 1)
     [ -n "$value" ] || die "$required rendered empty — backup.env is untouched"
   done

@@ -19,9 +19,11 @@ import { dayString } from '../../shared/time'
 import { createTestDataDir, type TestDataDir } from '../../test/org-db'
 import { servingRescue } from '../../test/rescue'
 import { drainEmailBatch, drainPendingEmailOutbox, enqueueEmailBatch } from './email'
+import { recoverPendingOutboxes } from './recovery'
 import { drainPendingSmsOutbox, drainSmsBatch, enqueueSmsBatch } from './sms'
 
 const OUTBOX_BARN = '00000000-0000-0000-0000-0000000000da'
+const UNPROVISIONED_BARN = '00000000-0000-0000-0000-0000000000db'
 const TIME_ZONE = 'America/New_York'
 
 describe('transactional SMS & email outbox (SQLite)', () => {
@@ -229,5 +231,57 @@ describe('transactional SMS & email outbox (SQLite)', () => {
     expect(replay.status).toBe(200)
     expect(await replay.json()).toEqual({ recipients: 1, sent: 1, unreachable: 0 })
     expect(texted).toHaveLength(1)
+  })
+
+  it('recovers pending SMS and email batches across orgs while skipping unprovisioned orgs', async () => {
+    const orgId = OUTBOX_BARN as OrgId
+    const vAlreadySent = await seedVolunteer('+14105550101')
+    const vPending = await seedVolunteer('+14105550102')
+
+    await forOrg(orgId).run((db) =>
+      enqueueSmsBatch(db, orgId, [
+        { kind: 'shift_short', volunteerId: vAlreadySent, recipient: '+14105550101', body: 'old' },
+        { kind: 'shift_short', volunteerId: vPending, recipient: '+14105550102', body: 'new' },
+      ]),
+    )
+    await forOrg(orgId).run((db) =>
+      db
+        .update(outboxSms)
+        .set({ status: 'sent', sentAt: sqliteNow, attempts: 1 })
+        .where(eq(outboxSms.volunteerId, vAlreadySent)),
+    )
+
+    await forOrg(orgId).run((db) =>
+      enqueueEmailBatch(db, orgId, [
+        { kind: 'staffing_digest', recipient: 'done@test.invalid', subject: 'S', body: 'B' },
+        { kind: 'staffing_digest', recipient: 'todo@test.invalid', subject: 'S', body: 'B' },
+      ]),
+    )
+    await forOrg(orgId).run((db) =>
+      db
+        .update(outboxEmail)
+        .set({ status: 'sent', sentAt: sqliteNow, attempts: 1 })
+        .where(eq(outboxEmail.recipient, 'done@test.invalid')),
+    )
+
+    const report = await recoverPendingOutboxes([
+      UNPROVISIONED_BARN as OrgId,
+      orgId,
+      orgId, // duplicate should be deduplicated
+    ])
+
+    expect(report).toEqual({
+      orgsChecked: 1,
+      orgsSkipped: 1,
+      smsBatches: 1,
+      smsSent: 1,
+      smsFailed: 0,
+      smsUnsubscribed: 0,
+      emailBatches: 1,
+      emailSent: 1,
+      emailFailed: 0,
+    })
+    expect(texted.map((m) => m.to)).toEqual(['+14105550102'])
+    expect(emailed.map((m) => m.to)).toEqual(['todo@test.invalid'])
   })
 })

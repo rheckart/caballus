@@ -19,13 +19,12 @@
 # reference with no vault, item or field, and the render fails on it. That is
 # why the sentence above says "reference" instead of showing one.
 
-# --- Postgres -------------------------------------------------------------
-# The owner, which migrations connect as, and the non-superuser the application
-# connects as so that the row-level security policies of ADR 0007 apply to it.
-# The host is the compose service, not localhost: nothing publishes a port.
+# --- Shared Postgres (sibling stacks & Phase 3 cutover) -------------------
+# Caballus's `app` container uses per-org SQLite (`CABALLUS_DATA_DIR=/data`),
+# while `deploy/docker-compose.yml` still runs the shared `postgres` service
+# for sibling stacks (`pet-meds`, `taskrx`, `envelopes`) and for the one-shot
+# `pg-export` cutover container during Phase 3.
 POSTGRES_PASSWORD={{ op://Caballus/postgres/password }}
-DATABASE_URL=postgres://caballus_app:{{ op://Caballus/postgres/app-password }}@postgres:5432/caballus
-ADMIN_DATABASE_URL=postgres://caballus:{{ op://Caballus/postgres/password }}@postgres:5432/caballus
 
 # --- The rescues (ADR 0030) -----------------------------------------------
 # Not here. `RESCUES` and Traefik's router rule are assembled by
@@ -35,9 +34,8 @@ ADMIN_DATABASE_URL=postgres://caballus:{{ op://Caballus/postgres/password }}@pos
 # coordinates are on each rescue's `orgs` row (#113).
 
 # --- Identity -------------------------------------------------------------
-# ADR 0006: this key must survive a restore. Rotating it signs out every
-# volunteer at once, and ADR 0004 made sessions effectively permanent so that
-# never happens.
+# ADR 0006 / ADR 0033: HMAC cookie signing secret kept identical across cutover
+# so existing live session cookies stay valid.
 BETTER_AUTH_SECRET={{ op://Caballus/app/better-auth-secret }}
 
 # --- Outgoing mail (ADR 0009) ---------------------------------------------
@@ -48,10 +46,10 @@ EMAIL_FROM=Caballus <caballus@heckart.me>
 
 # --- Texting (ADR 0028, ADR 0029) -----------------------------------------
 # Two Twilio products behind one account, and the separation is load-bearing.
-# `TWILIO_FROM_NUMBER` is the 10DLC messaging campaign, which carries the Urgent
-# Send and nothing else. The two Verify Services carry sign-in codes, outside
-# A2P registration entirely — which is what keeps a STOP on the notifications,
-# or a tripped kill switch, from locking the roster out of the application.
+# Per-Organisation Urgent Send credentials live inside each rescue's entry in
+# `rescues.tpl` (ADR 0033). The Verify Services carry sign-in codes, outside
+# A2P registration entirely — which is what keeps a STOP on notifications, or
+# a tripped kill switch, from locking the roster out of the application.
 #
 # Two Verify Services rather than one: sign-in and `/me/mobile`. A code issued
 # against one cannot be checked against the other at the vendor, which is

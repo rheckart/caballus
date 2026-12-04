@@ -1,14 +1,15 @@
-# Postgres for development and for the integration tests. ADR 0007 pins
-# Postgres 18 everywhere and notes that the previous compose file said 17 while
-# the running container was 18 — the exact drift the pin exists to prevent.
+# Development services for Caballus (ADR 0009, ADR 0033).
 #
-# And Mailpit, which is where a development box's outgoing mail goes. ADR 0009
-# makes an emailed code the only credential there is, so a machine that cannot
-# send is a machine nobody can sign in on — and the alternative to a local SMTP
-# server is printing the code to stdout, which is a credential in a log.
+# By default, `docker compose up -d` starts Mailpit only — local development and
+# vitest suites run against per-Organisation SQLite databases (`CABALLUS_DATA_DIR`).
+#
+# Postgres 18 stays available under the `pg-export` profile for rehearsing the
+# Phase 3 `npm run db:export-pg` migration (`docker compose --profile pg-export up -d postgres`).
 services:
   postgres:
     image: postgres:18-alpine
+    profiles:
+      - pg-export
     environment:
       POSTGRES_USER: caballus
       POSTGRES_PASSWORD: caballus

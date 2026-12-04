@@ -1,13 +1,12 @@
-# The single container of ADR 0007, built on the Node 24 LTS that ADR pins by
-# digest rather than by tag — a tag moves, and a base image that moved under a
-# deploy is the one variable nobody thinks to check at 6am.
+# The single container of ADR 0007 / ADR 0033, built on the Node 24 LTS that
+# ADR pins by digest rather than by tag — a tag moves, and a base image that
+# moved under a deploy is the one variable nobody thinks to check at 6am.
 #
-# The runtime stage keeps `src/` and `drizzle.config.ts`, because two acts on
-# this image are not the server: the migration step (`drizzle-kit`, reading
-# `src/db/migrations` and `schema.ts`) and the one-time bootstrap (`jiti`,
-# reading TypeScript straight out of `src/`). Both tools are `dependencies` for
-# exactly that reason — running a migration is a production act here, and
-# calling them development-only would be a lie the deploy depends on.
+# The runtime stage keeps `src/` and `drizzle.config.ts`, because operational
+# CLIs on this image run outside the HTTP server: SQLite per-org `db:migrate`
+# (`src/db/migrate.cli.ts` via `jiti`), `bootstrap` (`jiti`), and the Phase 3
+# one-shot `db:export-pg`. Both `drizzle-kit` and `jiti` remain `dependencies`
+# for that reason.
 #
 # It installs those production dependencies **fresh** rather than copying the
 # build stage's `node_modules`, and that is not tidiness. The full tree is
@@ -52,6 +51,9 @@ COPY --from=build /app/scripts ./scripts
 COPY tsconfig.json drizzle.config.ts ./
 
 EXPOSE 3000
+
+RUN mkdir -p /data/orgs /data/litestream-meta && chown -R node:node /data
+ENV CABALLUS_DATA_DIR=/data
 
 # The same probe the deploy script polls from outside, read the same way — the
 # `database` field rather than the status, which is also a 503 when backups are

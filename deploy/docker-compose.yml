@@ -1,5 +1,8 @@
-# Caballus on the VPS of ADR 0006: the application and its Postgres, behind the
-# Traefik that already runs on this box.
+# Caballus on the VPS of ADR 0006 / ADR 0033: the application with per-org
+# SQLite, its Litestream v0.5 replication sidecar, and the shared Postgres
+# cluster kept for sibling stacks (`pet-meds`, `taskrx`, `envelopes`) and for
+# rollback safety during the 14-day Litestream soak — behind the Traefik that
+# already runs on this box.
 #
 # `/docker/<stack>/` is this machine's own convention — Traefik lives at
 # /docker/traefik — and following it is worth more than the tidiness of /opt.
@@ -7,10 +10,9 @@ name: caballus
 
 services:
   postgres:
-    # ADR 0007 pins Postgres 18 everywhere. No port is published: the only
-    # thing that needs to reach this database is the container next to it, and
-    # a published port on a box with a public address is a database on the
-    # internet.
+    # Kept during ADR 0033 Phase 3 solely for sibling stacks (`pg-petmeds`,
+    # `pg-taskrx`, `pg-envelopes`) and rollback safety during the 14-day soak;
+    # Caballus's own `app` container has no network route to Postgres.
     image: postgres:18-alpine
     restart: unless-stopped
     # Hardening (2026-10-26 audit): no privilege escalation, only the
@@ -51,6 +53,34 @@ services:
       timeout: 5s
       retries: 10
 
+  litestream:
+    # Dedicated Litestream v0.5 sidecar sharing `/data` with `app` and holding
+    # `backup.env` alone (`app` never holds S4 backup credentials, ADR 0006).
+    # Runs as 1000:1000 to match `node` inside `app` so SQLite WAL/SHM files
+    # never acquire root ownership.
+    image: litestream/litestream:0.5@sha256:d079dc4d93507f3ac8c7b6a34ede85433056002eacc463f401dc5624e7fff25c
+    restart: unless-stopped
+    user: '1000:1000'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    pids_limit: 128
+    env_file: backup.env
+    command: ['replicate', '-config', '/etc/litestream.yml']
+    volumes:
+      - ./data:/data
+      - ./litestream.yml:/etc/litestream.yml:ro
+    networks:
+      - default
+    healthcheck:
+      test: ['CMD', 'litestream', 'info', '-socket', '/tmp/litestream.sock']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
   app:
     # Named by commit rather than by `latest`, and rewritten by deploy.sh, so
     # this file is also the record of what is actually running.
@@ -64,21 +94,19 @@ services:
       - ALL
     mem_limit: 768m
     pids_limit: 256
-    depends_on:
-      postgres:
-        condition: service_healthy
     env_file: .env
     environment:
+      CABALLUS_DATA_DIR: /data
       # Where deploy/backup.sh writes its stamps, which `/health` reads. Set
       # here as a literal rather than in the template, because it is this
       # file's mount that makes it true.
       BACKUP_STATE_DIR: /backup-state
     networks:
       # default: Traefik reaches the app here, and the app reaches Twilio,
-      # OpenRouter and SMTP. pg-caballus: the database.
+      # OpenRouter and SMTP. No pg-caballus network: runtime is SQLite-only.
       - default
-      - pg-caballus
     volumes:
+      - ./data:/data
       - ./backup-state:/backup-state:ro
     labels:
       # Traefik on this box runs with host networking and the Docker provider,
@@ -99,6 +127,26 @@ services:
       - traefik.http.routers.caballus.entrypoints=websecure
       - traefik.http.routers.caballus.tls.certresolver=letsencrypt
       - traefik.http.services.caballus.loadbalancer.server.port=3000
+
+  pg-export:
+    # One-shot cutover helper only (`docker compose --profile migration run`),
+    # keeping Postgres access completely off the live `app` container.
+    image: ${CABALLUS_IMAGE}
+    profiles:
+      - migration
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 128
+    env_file: .env
+    environment:
+      CABALLUS_DATA_DIR: /data
+    volumes:
+      - ./data:/data
+    networks:
+      - pg-caballus
 
 networks:
   default:
