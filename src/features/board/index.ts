@@ -21,4 +21,31 @@ export const boardFeature: FeatureModule = {
         </div>`,
     },
   ],
+  setupSteps: [
+    {
+      id: 'board_tablet',
+      stage: 'basics',
+      title: 'Enrol barn Board tablet',
+      description:
+        'Confirm your RESCUES boardToken configuration and open the read-only feed Board on the barn tablet.',
+      owner: 'board',
+      requiredScopes: ['roster'],
+      dependsOn: [],
+      skippable: true,
+      requiredForReadiness: false,
+      mode: 'deep_link',
+      to: '/board',
+      order: 200,
+      enabledWhen: (s) => s.board && s.horse_records,
+      evaluate: (snapshot) => ({
+        completed: snapshot.boardTokenConfigured,
+        blockedReason: snapshot.boardTokenConfigured
+          ? null
+          : 'Configure boardToken in RESCUES for this Organisation before enrolling a barn tablet',
+        summary: snapshot.boardTokenConfigured
+          ? 'Board token configured in RESCUES'
+          : 'Waiting for boardToken in RESCUES',
+      }),
+    },
+  ],
 }

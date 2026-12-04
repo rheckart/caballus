@@ -23,6 +23,12 @@ export const CORE_NAV_DESTINATIONS: readonly CoreNavDestination[] = [
   { to: '/escalations', label: 'Escalations', group: 'general', scopes: [] },
   { to: '/history', label: 'History', group: 'general', scopes: [] },
 
+  {
+    to: '/setup',
+    label: 'Organisation Setup',
+    group: 'admin',
+    scopes: ['grants', 'roster', 'horse_care'],
+  },
   { to: '/admin/volunteers', label: 'Volunteers', group: 'admin', scopes: ['roster'] },
   { to: '/admin/spaces', label: 'Spaces', group: 'admin', scopes: ['horse_care'] },
   { to: '/admin/shift-patterns', label: 'Shift patterns', group: 'admin', scopes: ['roster'] },
@@ -49,6 +55,7 @@ export const DESTINATION_ORDER: readonly string[] = [
   '/attendance',
   '/escalations',
   '/history',
+  '/setup',
   '/admin/volunteers',
   '/admin/horses',
   '/admin/spaces',

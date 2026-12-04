@@ -98,11 +98,25 @@ export const complianceFeature: FeatureModule = {
   setupSteps: [
     {
       id: 'release_version',
-      title: 'Publish a release version',
-      description: 'Record the current liability release text workers sign.',
+      stage: 'basics',
+      title: 'Publish first Release Version',
+      description: 'Publish the current Release text Workers sign before being rostered.',
+      owner: 'compliance',
+      requiredScopes: ['roster'],
+      dependsOn: [],
+      skippable: false,
+      requiredForReadiness: false,
+      mode: 'deep_link',
       to: '/admin/release-versions',
-      order: 30,
+      order: 150,
       enabledWhen: (s) => s.release_required,
+      evaluate: (snapshot) => ({
+        completed: snapshot.releaseVersionCount >= 1,
+        summary:
+          snapshot.releaseVersionCount >= 1
+            ? `${snapshot.releaseVersionCount} Release Version${snapshot.releaseVersionCount === 1 ? '' : 's'} published`
+            : 'No Release Version published yet',
+      }),
     },
   ],
 }

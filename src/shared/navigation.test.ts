@@ -15,7 +15,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { ACCOUNT_DESTINATION, DESTINATIONS, navigationFor } from './navigation'
+import { ACCOUNT_DESTINATION, DESTINATIONS, SETUP_DESTINATION, navigationFor } from './navigation'
 import { DOMAIN_SCOPES } from './domain-scopes'
 import { FARM_SHAPE, RESCUE_SHAPE } from './settings'
 
@@ -114,6 +114,17 @@ describe('what a person is offered', () => {
       '/admin/whiteboard-read',
       '/admin/audit',
     ])
+  })
+
+  it('declares SETUP_DESTINATION for setup-capable Officers only (ADR 0026, ADR 0034)', () => {
+    expect(SETUP_DESTINATION).toEqual({
+      to: '/setup',
+      label: 'Organisation Setup',
+      group: 'admin',
+      feature: null,
+      scopes: ['grants', 'roster', 'horse_care'],
+    })
+    expect(SETUP_DESTINATION.label).not.toMatch(/orientation|onboarding/i)
   })
 
   it('offers a two-Scope Destination to a holder of either', () => {

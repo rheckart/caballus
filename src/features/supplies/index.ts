@@ -21,11 +21,47 @@ export const suppliesFeature: FeatureModule = {
   mobileTabs: [{ to: '/supplies', label: 'Supplies' }],
   setupSteps: [
     {
-      id: 'supplies',
-      title: 'Add products for supplies tracking',
-      description: 'Set reorder thresholds and days-of-supply items.',
+      id: 'products',
+      stage: 'basics',
+      title: 'Catalogue Products',
+      description: 'Add the feeds, supplements, medications, and topicals your Organisation uses.',
+      owner: 'supplies',
+      requiredScopes: ['horse_care', 'supplies'],
+      dependsOn: [],
+      skippable: false,
+      requiredForReadiness: false,
+      mode: 'deep_link',
       to: '/admin/products',
-      order: 50,
+      order: 160,
+      evaluate: (snapshot) => ({
+        completed: snapshot.activeProductCount >= 1,
+        summary:
+          snapshot.activeProductCount >= 1
+            ? `${snapshot.activeProductCount} active Product${snapshot.activeProductCount === 1 ? '' : 's'}`
+            : 'No Products catalogued yet',
+      }),
+    },
+    {
+      id: 'starting_supplies',
+      stage: 'basics',
+      title: 'Record starting Days-of-Supply readings',
+      description:
+        'Record initial Days of Supply counts so low-stock warnings and Reorders work from day one.',
+      owner: 'supplies',
+      requiredScopes: ['supplies'],
+      dependsOn: [{ stepId: 'products', reason: 'Catalogue a Product first' }],
+      skippable: true,
+      requiredForReadiness: false,
+      mode: 'deep_link',
+      to: '/supplies',
+      order: 190,
+      evaluate: (snapshot) => ({
+        completed: snapshot.suppliesReadingCount >= 1,
+        summary:
+          snapshot.suppliesReadingCount >= 1
+            ? `${snapshot.suppliesReadingCount} reading${snapshot.suppliesReadingCount === 1 ? '' : 's'} recorded`
+            : 'No Days-of-Supply readings yet',
+      }),
     },
   ],
 }

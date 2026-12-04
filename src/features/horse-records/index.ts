@@ -58,14 +58,67 @@ export const horseRecordsFeature: FeatureModule = {
           Includes horse grid panel
         </span>`,
     },
+    {
+      slot: 'setup_wizard_steps',
+      order: 10,
+      render: () =>
+        html`<div class="text-sm text-muted-foreground" data-feature="horse_records">
+          Whiteboard Read includes the horse feed grid panel alongside hay, contacts, and standing
+          rules.
+        </div>`,
+    },
   ],
   setupSteps: [
     {
-      id: 'horses',
-      title: 'Add horses',
-      description: 'Create horse profiles and initial space assignments.',
+      id: 'products',
+      stage: 'basics',
+      title: 'Catalogue Products',
+      description: 'Add the feeds, supplements, medications, and topicals your Organisation uses.',
+      owner: 'horse_records',
+      requiredScopes: ['horse_care', 'supplies'],
+      dependsOn: [],
+      skippable: false,
+      requiredForReadiness: false,
+      mode: 'deep_link',
+      to: '/admin/products',
+      order: 160,
+      evaluate: (snapshot) => ({
+        completed: snapshot.activeProductCount >= 1,
+        summary:
+          snapshot.activeProductCount >= 1
+            ? `${snapshot.activeProductCount} active Product${snapshot.activeProductCount === 1 ? '' : 's'}`
+            : 'No Products catalogued yet',
+      }),
+    },
+    {
+      id: 'horses_and_feed',
+      stage: 'basics',
+      title: 'Add Horses & Feed Schedules',
+      description: 'Create horse profiles, assign Spaces, and publish initial Feed Schedules.',
+      owner: 'horse_records',
+      requiredScopes: ['horse_care'],
+      dependsOn: [
+        { stepId: 'spaces', reason: 'Add at least one Space first' },
+        { stepId: 'products', reason: 'Catalogue a Product first' },
+      ],
+      skippable: true,
+      requiredForReadiness: false,
+      mode: 'deep_link',
       to: '/admin/horses',
-      order: 20,
+      order: 170,
+      evaluate: (snapshot) => {
+        const completed =
+          snapshot.activeHorseCount >= 1 && snapshot.horsesWithFeedScheduleCount >= 1
+        let summary: string
+        if (snapshot.activeHorseCount === 0) {
+          summary = 'No horses added yet'
+        } else if (snapshot.horsesWithFeedScheduleCount === 0) {
+          summary = `${snapshot.activeHorseCount} horse${snapshot.activeHorseCount === 1 ? '' : 's'}, no Feed Schedules yet`
+        } else {
+          summary = `${snapshot.activeHorseCount} horse${snapshot.activeHorseCount === 1 ? '' : 's'} · ${snapshot.horsesWithFeedScheduleCount} with Feed Schedules`
+        }
+        return { completed, summary }
+      },
     },
   ],
 }

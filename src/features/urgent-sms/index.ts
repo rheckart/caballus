@@ -26,4 +26,34 @@ export const urgentSmsFeature: FeatureModule = {
       `,
     },
   ],
+  setupSteps: [
+    {
+      id: 'urgent_sms_readiness',
+      stage: 'basics',
+      title: 'Check Urgent SMS sender & consent readiness',
+      description:
+        'Check whether your per-Organisation Twilio sender is live in RESCUES and Workers hold SMS Consent.',
+      owner: 'urgent_sms',
+      requiredScopes: ['grants'],
+      dependsOn: [],
+      skippable: true,
+      requiredForReadiness: false,
+      mode: 'deep_link',
+      to: '/admin/settings',
+      order: 210,
+      evaluate: (snapshot) => {
+        const completed = snapshot.smsSenderConfigured && snapshot.reachableWorkerCount >= 1
+        let summary: string
+        if (!snapshot.smsSenderConfigured) {
+          summary =
+            'Per-Organisation Twilio sender pending 10DLC approval or not configured in RESCUES'
+        } else if (snapshot.reachableWorkerCount === 0) {
+          summary = 'Twilio sender live in RESCUES · 0 reachable Workers with SMS Consent yet'
+        } else {
+          summary = `Twilio sender live in RESCUES · ${snapshot.reachableWorkerCount} of ${snapshot.activeWorkerCount} Workers reachable`
+        }
+        return { completed, summary }
+      },
+    },
+  ],
 }
