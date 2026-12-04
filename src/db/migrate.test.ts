@@ -1,7 +1,7 @@
 /**
  * Out-of-band SQLite schema migration runner tests (ADR 0007, ADR 0033).
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -32,6 +32,7 @@ describe('sqlite migrations', () => {
 
     const first = migrateOrgDatabase(dbPath)
     expect(first.applied).toContain('0000_initial_sqlite_schema.sql')
+    expect(first.applied).toContain('0001_guided_organisation_setup.sql')
     expect(first.backupTaken).toBe(false)
 
     const second = migrateOrgDatabase(dbPath)
@@ -128,5 +129,88 @@ describe('sqlite migrations', () => {
     expect(results).toHaveLength(2)
     expect(results.every((r) => r.applied.length === 1 && r.backupTaken)).toBe(true)
     expect(existsSync(defaultSqliteMigrationsDir())).toBe(true)
+  })
+
+  it('upgrades an existing 0000 org database with ADR 0034 setup columns and FK intact', () => {
+    const dir = tempDir()
+    const stagedMigrations = join(dir, 'migrations')
+    mkdirSync(stagedMigrations, { recursive: true })
+    const realMigrationsDir = defaultSqliteMigrationsDir()
+    copyFileSync(
+      join(realMigrationsDir, '0000_initial_sqlite_schema.sql'),
+      join(stagedMigrations, '0000_initial_sqlite_schema.sql'),
+    )
+
+    const dbPath = join(dir, 'orgs', '00000000-0000-0000-0000-000000000099.db')
+    const initial = migrateOrgDatabase(dbPath, { migrationsDir: stagedMigrations })
+    expect(initial.applied).toEqual(['0000_initial_sqlite_schema.sql'])
+
+    const beforeUpgrade = new DatabaseSync(dbPath)
+    try {
+      beforeUpgrade.exec('PRAGMA foreign_keys = ON;')
+      beforeUpgrade
+        .prepare(
+          "INSERT INTO orgs (id, name, time_zone) VALUES (?, 'Existing Barn', 'America/New_York')",
+        )
+        .run('00000000-0000-0000-0000-000000000099')
+      beforeUpgrade
+        .prepare(
+          "INSERT INTO volunteers (id, name, email) VALUES (?, 'Alice', 'alice@example.org')",
+        )
+        .run('00000000-0000-0000-0000-0000000000aa')
+    } finally {
+      beforeUpgrade.close()
+    }
+
+    const upgraded = migrateOrgDatabase(dbPath, {
+      backupPath: join(dir, 'backups', 'before-0001.db'),
+    })
+    expect(upgraded.applied).toEqual(['0001_guided_organisation_setup.sql'])
+    expect(upgraded.backupTaken).toBe(true)
+
+    const afterUpgrade = new DatabaseSync(dbPath)
+    try {
+      afterUpgrade.exec('PRAGMA foreign_keys = ON;')
+      const org = afterUpgrade
+        .prepare(
+          'SELECT id, name, setup_dismissed_at, setup_dismissed_by, setup_skipped_steps FROM orgs',
+        )
+        .get() as Record<string, unknown>
+      expect(org).toEqual({
+        id: '00000000-0000-0000-0000-000000000099',
+        name: 'Existing Barn',
+        setup_dismissed_at: null,
+        setup_dismissed_by: null,
+        setup_skipped_steps: '[]',
+      })
+
+      expect(() =>
+        afterUpgrade
+          .prepare('UPDATE orgs SET setup_dismissed_by = ? WHERE id = ?')
+          .run('00000000-0000-0000-0000-0000000000ff', '00000000-0000-0000-0000-000000000099'),
+      ).toThrow(/FOREIGN KEY constraint failed/)
+
+      afterUpgrade
+        .prepare(
+          'UPDATE orgs SET setup_dismissed_at = ?, setup_dismissed_by = ?, setup_skipped_steps = ? WHERE id = ?',
+        )
+        .run(
+          1789214400000,
+          '00000000-0000-0000-0000-0000000000aa',
+          '["contacts"]',
+          '00000000-0000-0000-0000-000000000099',
+        )
+
+      const updated = afterUpgrade
+        .prepare('SELECT setup_dismissed_at, setup_dismissed_by, setup_skipped_steps FROM orgs')
+        .get() as Record<string, unknown>
+      expect(updated).toEqual({
+        setup_dismissed_at: 1789214400000,
+        setup_dismissed_by: '00000000-0000-0000-0000-0000000000aa',
+        setup_skipped_steps: '["contacts"]',
+      })
+    } finally {
+      afterUpgrade.close()
+    }
   })
 })

@@ -1,13 +1,15 @@
 /**
  * Physical per-Organisation SQLite isolation and fail-closed handles (ADR 0007, ADR 0033).
  */
-import { asc } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { timestampOf } from '../server/time'
+import { now } from '../shared/time'
 import { createTestDataDir, type TestDataDir } from '../test/org-db'
 import { servingRescue } from '../test/rescue'
 import { forOrg, OrgDatabaseNotProvisionedError, type OrgId } from './for-org'
-import { orgs, shiftTypes } from './schema'
+import { orgs, shiftTypes, volunteers } from './schema'
 
 const FRONT_BARN = '00000000-0000-0000-0000-0000000000a1'
 const OTHER_RESCUE = '00000000-0000-0000-0000-0000000000b2'
@@ -104,5 +106,56 @@ describe('forOrg', () => {
         forOrg(orgId(FRONT_BARN)).run((db) => db.select({ id: orgs.id }).from(orgs)),
       ),
     ).rejects.toThrow(/Re-entrant org database lock/)
+  })
+
+  it('defaults and round-trips ADR 0034 setup columns on orgs via Drizzle', async () => {
+    const scope = forOrg(orgId(OTHER_RESCUE))
+    const [initial] = await scope.run((db) =>
+      db
+        .select({
+          setupDismissedAt: orgs.setupDismissedAt,
+          setupDismissedBy: orgs.setupDismissedBy,
+          setupSkippedSteps: orgs.setupSkippedSteps,
+        })
+        .from(orgs)
+        .where(eq(orgs.id, OTHER_RESCUE)),
+    )
+    expect(initial).toEqual({
+      setupDismissedAt: null,
+      setupDismissedBy: null,
+      setupSkippedSteps: [],
+    })
+
+    const actorId = '00000000-0000-0000-0000-0000000000d4'
+    const dismissedAt = timestampOf(now())
+    await scope.run(async (db) => {
+      await db.insert(volunteers).values({
+        id: actorId,
+        name: 'Grace Owner',
+        email: 'grace@other-rescue.test',
+      })
+      await db
+        .update(orgs)
+        .set({
+          setupDismissedAt: dismissedAt,
+          setupDismissedBy: actorId,
+          setupSkippedSteps: ['contacts', 'spaces'],
+        })
+        .where(eq(orgs.id, OTHER_RESCUE))
+    })
+
+    const [updated] = await scope.run((db) =>
+      db
+        .select({
+          setupDismissedAt: orgs.setupDismissedAt,
+          setupDismissedBy: orgs.setupDismissedBy,
+          setupSkippedSteps: orgs.setupSkippedSteps,
+        })
+        .from(orgs)
+        .where(eq(orgs.id, OTHER_RESCUE)),
+    )
+    expect(updated?.setupDismissedAt?.getTime()).toBe(dismissedAt.getTime())
+    expect(updated?.setupDismissedBy).toBe(actorId)
+    expect(updated?.setupSkippedSteps).toEqual(['contacts', 'spaces'])
   })
 })

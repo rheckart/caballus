@@ -55,6 +55,17 @@ export const orgs = sqliteTable(
     usesAttendance: integer('uses_attendance', { mode: 'boolean' }).notNull().default(true),
     usesHorseRecords: integer('uses_horse_records', { mode: 'boolean' }).notNull().default(true),
     usesUrgentSms: integer('uses_urgent_sms', { mode: 'boolean' }).notNull().default(true),
+    /**
+     * Guided Organisation Setup persistence (ADR 0034). Step completion is
+     * derived from live domain tables; only post-readiness card dismissal and
+     * skipped optional step IDs live on `orgs`.
+     */
+    setupDismissedAt: integer('setup_dismissed_at', { mode: 'timestamp_ms' }),
+    setupDismissedBy: text('setup_dismissed_by').references((): AnySQLiteColumn => volunteers.id),
+    setupSkippedSteps: text('setup_skipped_steps', { mode: 'json' })
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'`),
     createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull().default(sqliteNow),
   },
   (table) => [

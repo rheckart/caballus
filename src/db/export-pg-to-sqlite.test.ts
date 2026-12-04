@@ -67,8 +67,36 @@ describe('export value normalization and canonical hashing', () => {
     expect(normalizeExportValue(fakeDate, 'INTEGER')).toBe(1789214400123)
     expect(normalizeExportValue(fakeDate, 'TEXT')).toBe('2026-09-12')
 
+    expect(normalizeExportValue([], 'TEXT')).toBe('[]')
+    expect(normalizeExportValue(['contacts', 'spaces'], 'TEXT')).toBe('["contacts","spaces"]')
+    expect(normalizeExportValue({ key: 'value' }, 'TEXT')).toBe('{"key":"value"}')
+
     expect(() => normalizeExportValue('not-a-number', 'REAL')).toThrow()
     expect(() => normalizeExportValue(Number.NaN, 'INTEGER')).toThrow()
+    expect(() => normalizeExportValue(new Set(['a']), 'TEXT')).toThrow()
+  })
+
+  it('produces identical hashes for Postgres jsonb/timestamp and SQLite text/int orgs setup columns', () => {
+    const cols = ['id', 'setup_dismissed_at', 'setup_dismissed_by', 'setup_skipped_steps'] as const
+    const fakeDismissedAt = {
+      getTime: () => 1789214400123,
+      toISOString: () => '2026-09-12T12:00:00.123Z',
+    }
+    const fromPg = {
+      id: normalizeExportValue(ORG_A, 'TEXT'),
+      setup_dismissed_at: normalizeExportValue(fakeDismissedAt, 'INTEGER'),
+      setup_dismissed_by: normalizeExportValue(VOL_ALICE, 'TEXT'),
+      setup_skipped_steps: normalizeExportValue(['contacts', 'spaces'], 'TEXT'),
+    }
+    const fromSqlite = {
+      id: normalizeExportValue(ORG_A, 'TEXT'),
+      setup_dismissed_at: normalizeExportValue(1789214400123, 'INTEGER'),
+      setup_dismissed_by: normalizeExportValue(VOL_ALICE, 'TEXT'),
+      setup_skipped_steps: normalizeExportValue('["contacts","spaces"]', 'TEXT'),
+    }
+
+    expect(fromPg).toEqual(fromSqlite)
+    expect(canonicalTableHash(cols, [fromPg])).toBe(canonicalTableHash(cols, [fromSqlite]))
   })
 
   it('produces order-independent table hashes sensitive to data and column order', () => {
@@ -156,6 +184,15 @@ describe.skipIf(!pgAdminUrl)('live Postgres 18 -> per-org SQLite rehearsal', () 
            ($1, $3, 'Alice Barn', 'alice@rescue-a.test', '+15555550101', $5, $1, '1990-05-14', $5),
            ($2, $4, 'Bob Beta', 'bob@rescue-b.test', '+15555550202', $5, $2, '1988-03-20', $5)`,
         [VOL_ALICE, VOL_BOB, ORG_A, ORG_B, fixedNowIso],
+      )
+
+      await sql.unsafe(
+        `UPDATE "orgs"
+         SET "setup_dismissed_at" = $2,
+             "setup_dismissed_by" = $3,
+             "setup_skipped_steps" = '["contacts","spaces"]'::jsonb
+         WHERE "id" = $1`,
+        [ORG_A, fixedNowIso, VOL_ALICE],
       )
 
       await sql.unsafe(
@@ -325,8 +362,21 @@ describe.skipIf(!pgAdminUrl)('live Postgres 18 -> per-org SQLite rehearsal', () 
 
     const sqlite = new DatabaseSync(report.dbPath, { readOnly: true })
     try {
-      const orgRows = sqlite.prepare('SELECT id, barn_latitude, barn_longitude FROM orgs').all()
-      expect(orgRows).toEqual([{ id: ORG_A, barn_latitude: 39.4143, barn_longitude: -77.4105 }])
+      const orgRows = sqlite
+        .prepare(
+          'SELECT id, barn_latitude, barn_longitude, setup_dismissed_at, setup_dismissed_by, setup_skipped_steps FROM orgs',
+        )
+        .all()
+      expect(orgRows).toEqual([
+        {
+          id: ORG_A,
+          barn_latitude: 39.4143,
+          barn_longitude: -77.4105,
+          setup_dismissed_at: 1789214400000,
+          setup_dismissed_by: VOL_ALICE,
+          setup_skipped_steps: '["contacts","spaces"]',
+        },
+      ])
 
       const volunteerRows = sqlite
         .prepare('SELECT id, email, date_of_birth, sms_consent_recorded_by FROM volunteers')
