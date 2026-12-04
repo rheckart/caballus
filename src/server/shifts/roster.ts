@@ -55,14 +55,13 @@ export interface NewPopUp {
  */
 export async function createPopUp(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   about: NewPopUp,
 ): Promise<Recorded<{ id: string }>> {
   const id = uuidv7()
   await db.insert(shifts).values({
     id,
-    orgId,
     patternId: null,
     day: about.day,
     // A Pop-up names no Shift Type: it is the kind every Organisation has (#135).
@@ -339,7 +338,6 @@ async function place(
     .insert(shiftRoster)
     .values({
       id,
-      orgId,
       shiftId: about.shiftId,
       volunteerId: about.volunteerId,
       position: about.position,
@@ -350,7 +348,7 @@ async function place(
     // loser is told *you are already on this* rather than handed a 500 — which
     // a phone reads as *try again* on a write that already worked.
     .onConflictDoNothing({
-      target: [shiftRoster.orgId, shiftRoster.shiftId, shiftRoster.volunteerId],
+      target: [shiftRoster.shiftId, shiftRoster.volunteerId],
     })
     .returning({ id: shiftRoster.id })
   if (inserted.length === 0) return refused('already_rostered')

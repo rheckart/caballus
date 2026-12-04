@@ -78,7 +78,7 @@ export interface AuditEntry {
  */
 export async function audit(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string | null,
   entries: readonly AuditEntry[],
 ): Promise<void> {
@@ -87,7 +87,6 @@ export async function audit(
   await db.insert(auditEntries).values(
     entries.map((entry) => ({
       id: uuidv7(),
-      orgId,
       actorVolunteerId,
       entity: entry.entity,
       entityId: entry.entityId,

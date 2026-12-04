@@ -435,9 +435,7 @@ async function commentCountsFor(
   const rows = await db
     .select({
       escalationId: escalationComments.escalationId,
-      // `::int` because Postgres counts in `bigint`, which the driver hands
-      // back as a string — a number the phone would render as `"3"`.
-      count: sql<number>`count(*)::int`,
+      count: sql<number>`count(*)`,
     })
     .from(escalationComments)
     .where(inArray(escalationComments.escalationId, [...escalationIds]))

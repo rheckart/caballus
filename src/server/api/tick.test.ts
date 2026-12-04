@@ -7,30 +7,36 @@
  *
  * Skipped, loudly, on a machine with no database — see `shifts.test.ts`.
  */
-import postgres from 'postgres'
+import { eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { closeDb, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, OrgDatabaseNotProvisionedError, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import {
+  itemOutcomes,
+  items,
+  orgs,
+  releaseSignatures,
+  releaseVersions,
+  shifts,
+  volunteers,
+} from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { shiftChecklist, shiftList } from '../../shared/api-contract'
 import type { DomainScope } from '../../shared/domain-scopes'
 import type { DayString } from '../../shared/time'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { today, weekdayOf } from '../time'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const FIELD_BARN = '00000000-0000-0000-0000-0000000000c1'
 const TIME_ZONE = 'America/New_York'
 
-describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('Ticking an Item, through the API', () => {
+  let dataDir: TestDataDir
 
   function orgId(): OrgId {
     return servingRescue(FIELD_BARN)
@@ -38,7 +44,7 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -81,50 +87,22 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
   }
 
   beforeAll(async () => {
-    orgId()
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
-    `
-    await seedRescueShiftTypes(owner, FIELD_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Field Barn Horse Rescue',
+      timeZone: TIME_ZONE,
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
-    await wipe({ keepOrg: true })
-    await owner`update orgs set uses_medication_authority = true where id = ${FIELD_BARN}`
+    versionId = null
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
-
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from item_outcomes where org_id = ${FIELD_BARN}`
-    await owner`delete from items where org_id = ${FIELD_BARN}`
-    await owner`delete from task_assignments where org_id = ${FIELD_BARN}`
-    await owner`delete from tasks where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_lines where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from products where org_id = ${FIELD_BARN}`
-    await owner`delete from medication_authority where org_id = ${FIELD_BARN}`
-    await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_roster where org_id = ${FIELD_BARN}`
-    await owner`delete from shifts where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_pattern_roster where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_patterns where org_id = ${FIELD_BARN}`
-    await owner`delete from horses where org_id = ${FIELD_BARN}`
-    await owner`delete from release_signatures where org_id = ${FIELD_BARN}`
-    await owner`delete from release_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
-      await owner`delete from orgs where id = ${FIELD_BARN}`
-    }
-  }
 
   function day(): DayString {
     return today(TIME_ZONE)
@@ -133,38 +111,48 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
   let versionId: string | null = null
 
   async function releaseVersion(): Promise<string> {
-    if (versionId !== null) {
-      const rows = await owner`
-        select id from release_versions where id = ${versionId} and org_id = ${FIELD_BARN}
-      `
-      if (rows.length > 0) return versionId
-    }
-    const [row] = await owner`
-      insert into release_versions (id, org_id, label, valid_from, obsoletes_prior, published_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, 'The 2026 text', '2020-01-01', false, null)
-      returning id
-    `
-    versionId = String(row?.id)
-    return versionId
+    return forOrg(orgId()).run(async (db) => {
+      if (versionId !== null) {
+        const rows = await db
+          .select({ id: releaseVersions.id })
+          .from(releaseVersions)
+          .where(eq(releaseVersions.id, versionId))
+        if (rows.length > 0) return versionId
+      }
+      const id = uuidv7()
+      await db.insert(releaseVersions).values({
+        id,
+        label: 'The 2026 text',
+        validFrom: '2020-01-01',
+        obsoletesPrior: false,
+        publishedBy: null,
+      })
+      versionId = id
+      return id
+    })
   }
 
   /** Fully rosterable — the gates #34 stands at both doors this file uses. */
   async function volunteer(name: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email, date_of_birth, oriented_on)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${name},
-              ${`${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`},
-              '1980-05-04', ${day()})
-      returning id
-    `
-    const volunteerId = String(row?.id)
+    const volunteerId = uuidv7()
     const releaseVersionId = await releaseVersion()
-    await owner`
-      insert into release_signatures
-        (id, org_id, volunteer_id, release_version_id, signed_on, by_parent, recorded_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${volunteerId}, ${releaseVersionId}, ${day()}, false,
-              ${volunteerId})
-    `
+    await forOrg(orgId()).run(async (db) => {
+      await db.insert(volunteers).values({
+        id: volunteerId,
+        name,
+        email: `${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`,
+        dateOfBirth: '1980-05-04',
+        orientedOn: day(),
+      })
+      await db.insert(releaseSignatures).values({
+        id: uuidv7(),
+        volunteerId,
+        releaseVersionId,
+        signedOn: day(),
+        byParent: false,
+        recordedBy: volunteerId,
+      })
+    })
     return volunteerId
   }
 
@@ -240,19 +228,26 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
     await materialize()
     // Signing in by text is `src/server/api/me.test.ts`'s; this is the rest of
     // the acceptance — the same Worker, with no address at all, on a Shift.
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email, mobile, date_of_birth, oriented_on)
-      values (gen_random_uuid(), ${FIELD_BARN}, 'Mike Farmhand', null, '+14105550177',
-              '1980-05-04', ${day()})
-      returning id
-    `
-    const mike = String(row?.id)
-    await owner`
-      insert into release_signatures
-        (id, org_id, volunteer_id, release_version_id, signed_on, by_parent, recorded_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${mike}, ${await releaseVersion()}, ${day()},
-              false, ${mike})
-    `
+    const mike = uuidv7()
+    const releaseVersionId = await releaseVersion()
+    await forOrg(orgId()).run(async (db) => {
+      await db.insert(volunteers).values({
+        id: mike,
+        name: 'Mike Farmhand',
+        email: null,
+        mobile: '+14105550177',
+        dateOfBirth: '1980-05-04',
+        orientedOn: day(),
+      })
+      await db.insert(releaseSignatures).values({
+        id: uuidv7(),
+        volunteerId: mike,
+        releaseVersionId,
+        signedOn: day(),
+        byParent: false,
+        recordedBy: mike,
+      })
+    })
     await rosterOnto(shiftId, mike)
 
     const ticked = await post(apiAs(mike, []), '/items/done', {
@@ -299,10 +294,10 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
     expect(replayed.status).toBe(201)
     expect(replayed.body.itemOutcomeId).toBe(first.body.itemOutcomeId)
 
-    const counted = await owner`
-      select count(*)::int as count from item_outcomes where item_id = ${itemId}
-    `
-    expect(counted[0]?.count).toBe(1)
+    const counted = await forOrg(orgId()).run((db) =>
+      db.select({ id: itemOutcomes.id }).from(itemOutcomes).where(eq(itemOutcomes.itemId, itemId)),
+    )
+    expect(counted).toHaveLength(1)
 
     // A second real tap — its own key — appends rather than being blocked:
     // ADR 0013 gives ticking no authorship axis to police re-ticking with.
@@ -381,7 +376,9 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
       validFrom: '2020-01-01',
       lines: [{ productId: bute, amount: '1 g', route: 'oral_syringe' }],
     })
-    await owner`update orgs set uses_medication_authority = false where id = ${FIELD_BARN}`
+    await forOrg(orgId()).run((db) =>
+      db.update(orgs).set({ usesMedicationAuthority: false }).where(eq(orgs.id, FIELD_BARN)),
+    )
     await materialize()
 
     // The dose is still its own Item, still asking for the qualification where
@@ -443,18 +440,11 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
   })
 
   describe('the tenancy guarantee', () => {
-    it('has row-level security and a policy on item_outcomes', async () => {
-      const rows = await owner`
-        select c.relname as table, c.relrowsecurity as enabled, count(p.polname) as policies
-        from pg_class c
-        left join pg_policy p on p.polrelid = c.oid
-        where c.relname = 'item_outcomes'
-        group by c.relname, c.relrowsecurity
-      `
-
-      expect(rows).toHaveLength(1)
-      expect(rows[0]?.enabled).toBe(true)
-      expect(Number(rows[0]?.policies)).toBe(1)
+    it('fails closed when another organisation database is not provisioned', async () => {
+      const unprovisioned = '00000000-0000-0000-0000-0000000000c9' as OrgId
+      await expect(
+        forOrg(unprovisioned).run((db) => db.select().from(itemOutcomes)),
+      ).rejects.toBeInstanceOf(OrgDatabaseNotProvisionedError)
     })
 
     it('sees no claim from another organisation', async () => {
@@ -463,30 +453,55 @@ describe.skipIf(!reachable)('Ticking an Item, through the API', () => {
       await materialize()
       const itemId = await sweepItemId(shiftId)
 
-      const elsewhere = '00000000-0000-0000-0000-0000000000c2'
-      await owner`delete from item_outcomes where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
-      await owner`
-        insert into orgs (id, name, time_zone)
-        values (${elsewhere}, 'Somebody Else', 'America/Chicago')
-      `
-      await seedRescueShiftTypes(owner, elsewhere)
-      await owner`
-        insert into item_outcomes (id, org_id, item_id, shift_id, outcome, claimed_by)
-        select gen_random_uuid(), ${elsewhere}, ${itemId}, ${shiftId}, 'done', id
-        from volunteers where org_id = ${FIELD_BARN} limit 1
-      `
+      const elsewhere = '00000000-0000-0000-0000-0000000000c2' as OrgId
+      await dataDir.provisionOrg(elsewhere, {
+        name: 'Somebody Else',
+        timeZone: 'America/Chicago',
+        seedShiftTypes: true,
+      })
+      try {
+        const otherVolunteer = uuidv7()
+        await forOrg(elsewhere).run(async (db) => {
+          await db.insert(volunteers).values({
+            id: otherVolunteer,
+            name: 'Other Person',
+            email: `other-${newIdempotencyKey()}@barn.test`,
+          })
+          await db.insert(shifts).values({
+            id: shiftId,
+            day: day(),
+            shiftType: 'feed_am',
+            startTime: '06:30',
+            targetHeadcount: 3,
+            staffingMode: 'standing_roster',
+          })
+          await db.insert(items).values({
+            id: itemId,
+            day: day(),
+            shiftId,
+            kind: 'task',
+            subjectKind: 'general',
+            priority: 'routine',
+            instructionText: 'Sweep',
+            materializationKey: `elsewhere:${itemId}`,
+          })
+          await db.insert(itemOutcomes).values({
+            id: uuidv7(),
+            itemId,
+            shiftId,
+            outcome: 'done',
+            claimedBy: otherVolunteer,
+          })
+        })
 
-      const checklist = shiftChecklist.parse(
-        (await get(await coordinator(), `/shifts/${shiftId}`)).body,
-      )
-      const item = checklist.items.find((each) => each.id === itemId)
-      expect(item?.done).toBe(false)
-
-      await owner`delete from item_outcomes where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
+        const checklist = shiftChecklist.parse(
+          (await get(await coordinator(), `/shifts/${shiftId}`)).body,
+        )
+        const item = checklist.items.find((each) => each.id === itemId)
+        expect(item?.done).toBe(false)
+      } finally {
+        await dataDir.wipeOrg(elsewhere)
+      }
     })
   })
 })

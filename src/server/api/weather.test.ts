@@ -18,25 +18,23 @@
  * Skipped, loudly, on a machine with no database: `docker compose up -d`,
  * then `psql -f scripts/provision-database.sql` and `npm run db:migrate`.
  */
-import postgres from 'postgres'
+import { eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { closeDb, forOrg, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, OrgDatabaseNotProvisionedError, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { orgs, thresholdVersions, volunteers } from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { board, thresholds, weather } from '../../shared/api-contract'
 import type { DomainScope } from '../../shared/domain-scopes'
 import { instant, type DayString, type Instant } from '../../shared/time'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { dayBounds, isoOf, today } from '../time'
 import { barnCoordinates } from '../weather/providers'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const FIELD_BARN = '00000000-0000-0000-0000-0000000000eb'
 const TIME_ZONE = 'America/New_York'
@@ -48,8 +46,8 @@ const LONGITUDE = '-77.4105'
 
 const HOUR = 3_600_000
 
-describe.skipIf(!reachable)('weather, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('weather, through the API', () => {
+  let dataDir: TestDataDir
 
   function orgId(): OrgId {
     return servingRescue(FIELD_BARN)
@@ -57,7 +55,7 @@ describe.skipIf(!reachable)('weather, through the API', () => {
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -100,59 +98,32 @@ describe.skipIf(!reachable)('weather, through the API', () => {
   }
 
   beforeAll(async () => {
-    orgId()
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
-    `
-    await seedRescueShiftTypes(owner, FIELD_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Field Barn Horse Rescue',
+      timeZone: TIME_ZONE,
+      barn: { latitude: Number(LATITUDE), longitude: Number(LONGITUDE) },
+      seedShiftTypes: true,
+    })
   })
 
-  beforeEach(async () => {
-    // On the rescue's own row since #113 (ADR 0030), where `bootstrap --barn`
-    // puts it.
-    await owner`
-      update orgs set barn_latitude = ${LATITUDE}, barn_longitude = ${LONGITUDE}
-      where id = ${FIELD_BARN}
-    `
+  beforeEach(() => {
+    orgId()
   })
 
   afterEach(async () => {
     vi.restoreAllMocks()
-    await wipe({ keepOrg: true })
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
 
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
-    await owner`delete from weather_condition_resolutions where org_id = ${FIELD_BARN}`
-    await owner`delete from weather_reading_hours where org_id = ${FIELD_BARN}`
-    await owner`delete from weather_readings where org_id = ${FIELD_BARN}`
-    await owner`delete from threshold_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from horse_space_assignments where org_id = ${FIELD_BARN}`
-    await owner`delete from horses where org_id = ${FIELD_BARN}`
-    await owner`delete from spaces where org_id = ${FIELD_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
-      await owner`delete from orgs where id = ${FIELD_BARN}`
-    }
-  }
-
   async function seedVolunteer(name: string, email: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${name}, ${email})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) => db.insert(volunteers).values({ id, name, email }))
+    return id
   }
 
   /** Whoever sets the numbers: every write here is behind `horse_care`. */
@@ -368,13 +339,15 @@ describe.skipIf(!reachable)('weather, through the API', () => {
         expect.objectContaining({ kind: 'sheet', value: 45, isNew: true }),
       ])
 
-      const [rows] = await owner`
-        select count(*)::int as n from threshold_versions
-        where org_id = ${FIELD_BARN} and kind = 'sheet'
-      `
+      const rows = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: thresholdVersions.id })
+          .from(thresholdVersions)
+          .where(eq(thresholdVersions.kind, 'sheet')),
+      )
       // Both versions are still there: *what was her sheet number in January*
       // stays answerable (ADR 0003).
-      expect(rows?.n).toBe(2)
+      expect(rows).toHaveLength(2)
     })
 
     it('refuses a per-horse row for a number that is one answer for the barn', async () => {
@@ -420,8 +393,12 @@ describe.skipIf(!reachable)('weather, through the API', () => {
 
     it('refuses a per-horse number while horse records are off, and keeps the barn default (ADR 0031)', async () => {
       const api = await holder()
-      await owner`update orgs set uses_board = false, uses_medication_authority = false,
-        uses_horse_records = false where id = ${FIELD_BARN}`
+      await forOrg(orgId()).run((db) =>
+        db
+          .update(orgs)
+          .set({ usesBoard: false, usesMedicationAuthority: false, usesHorseRecords: false })
+          .where(eq(orgs.id, FIELD_BARN)),
+      )
       try {
         const refused = await post(api, '/thresholds', {
           horseId: '11111111-1111-4111-8111-111111111111',
@@ -433,8 +410,12 @@ describe.skipIf(!reachable)('weather, through the API', () => {
         expect(refused.status).toBe(403)
         expect(refused.body.error).toBe('feature_not_used')
       } finally {
-        await owner`update orgs set uses_board = true, uses_medication_authority = true,
-          uses_horse_records = true where id = ${FIELD_BARN}`
+        await forOrg(orgId()).run((db) =>
+          db
+            .update(orgs)
+            .set({ usesBoard: true, usesMedicationAuthority: true, usesHorseRecords: true })
+            .where(eq(orgs.id, FIELD_BARN)),
+        )
       }
     })
 
@@ -553,12 +534,12 @@ describe.skipIf(!reachable)('weather, through the API', () => {
 
     it('asks the providers about this rescue’s barn and no other (#113)', async () => {
       // Another rescue on the same deployment, with its barn somewhere else.
-      await owner`
-        insert into orgs (id, name, time_zone, barn_latitude, barn_longitude)
-        values (${OTHER_BARN}, 'Other Barn', ${TIME_ZONE}, 44.5, -123.25)
-        on conflict (id) do update set barn_latitude = 44.5, barn_longitude = -123.25
-      `
-      await seedRescueShiftTypes(owner, OTHER_BARN)
+      await dataDir.provisionOrg(OTHER_BARN as OrgId, {
+        name: 'Other Barn',
+        timeZone: TIME_ZONE,
+        barn: { latitude: 44.5, longitude: -123.25 },
+        seedShiftTypes: true,
+      })
       try {
         expect(await forOrg(orgId()).run((db) => barnCoordinates(db))).toEqual({
           latitude: Number(LATITUDE),
@@ -580,15 +561,17 @@ describe.skipIf(!reachable)('weather, through the API', () => {
         expect(openMeteo).toContain(`latitude=${LATITUDE}`)
         expect(openMeteo).not.toContain('44.5')
       } finally {
-        await owner`delete from shift_types where org_id = ${OTHER_BARN}`
-        await owner`delete from orgs where id = ${OTHER_BARN}`
+        await dataDir.wipeOrg(OTHER_BARN as OrgId)
       }
     })
 
     it('refuses when nobody told this deployment where the barn is', async () => {
-      await owner`
-        update orgs set barn_latitude = null, barn_longitude = null where id = ${FIELD_BARN}
-      `
+      await forOrg(orgId()).run((db) =>
+        db
+          .update(orgs)
+          .set({ barnLatitude: null, barnLongitude: null })
+          .where(eq(orgs.id, FIELD_BARN)),
+      )
 
       const api = await holder()
       const refused = await post(api, '/weather/readings')
@@ -700,63 +683,40 @@ describe.skipIf(!reachable)('weather, through the API', () => {
   })
 
   describe('the tenancy guarantee', () => {
-    it('has row-level security and a policy on every table this ticket added', async () => {
-      // ADR 0007's one structural guarantee, asserted against the catalogue
-      // rather than against behaviour, the same as horses.test.ts.
-      const added = [
-        'threshold_versions',
-        'weather_readings',
-        'weather_reading_hours',
-        'weather_condition_resolutions',
-      ]
-
-      const rows = await owner`
-        select c.relname as table, c.relrowsecurity as enabled, count(p.polname) as policies
-        from pg_class c
-        left join pg_policy p on p.polrelid = c.oid
-        where c.relname in ${owner(added)}
-        group by c.relname, c.relrowsecurity
-      `
-
-      expect(rows.map((row) => String(row.table)).sort()).toEqual([...added].sort())
-      expect(
-        Object.fromEntries(
-          rows.map((row) => [
-            String(row.table),
-            { enabled: row.enabled, policies: Number(row.policies) },
-          ]),
-        ),
-      ).toEqual(Object.fromEntries(added.map((table) => [table, { enabled: true, policies: 1 }])))
+    it('fails closed when another organisation database is not provisioned', async () => {
+      const unprovisioned = '00000000-0000-0000-0000-0000000000f1' as OrgId
+      await expect(
+        forOrg(unprovisioned).run((db) => db.select().from(thresholdVersions)),
+      ).rejects.toBeInstanceOf(OrgDatabaseNotProvisionedError)
     })
 
     it('sees no Threshold of another organisation', async () => {
-      // An id no other test file owns. `...e7` was `products.test.ts`'s own
-      // organisation, and the two files run in parallel against one Postgres:
-      // the `delete from orgs` below was tearing that suite's rescue out from
-      // under it whenever the timing lined up.
-      const elsewhere = '00000000-0000-0000-0000-0000000000f0'
-      await owner`delete from threshold_versions where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
-      await owner`
-        insert into orgs (id, name, time_zone)
-        values (${elsewhere}, 'Somebody Else', 'America/Chicago')
-      `
-      await seedRescueShiftTypes(owner, elsewhere)
-      await owner`
-        insert into threshold_versions
-          (id, org_id, horse_id, kind, stance, value_f, metric, provider, valid_from)
-        values (gen_random_uuid(), ${elsewhere}, null, 'sheet', 'overridden', 99, 'air_temp',
-                'open_meteo', ${day()})
-      `
+      const elsewhere = '00000000-0000-0000-0000-0000000000f0' as OrgId
+      await dataDir.provisionOrg(elsewhere, {
+        name: 'Somebody Else',
+        timeZone: 'America/Chicago',
+        seedShiftTypes: true,
+      })
+      try {
+        await forOrg(elsewhere).run((db) =>
+          db.insert(thresholdVersions).values({
+            id: uuidv7(),
+            horseId: null,
+            kind: 'sheet',
+            stance: 'overridden',
+            valueF: 99,
+            metric: 'air_temp',
+            provider: 'open_meteo',
+            validFrom: day(),
+          }),
+        )
 
-      const api = await holder()
-      const listed = thresholds.parse((await get(api, '/thresholds')).body)
-      expect(listed.defaults.map((record) => record.value)).not.toContain(99)
-
-      await owner`delete from threshold_versions where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
+        const api = await holder()
+        const listed = thresholds.parse((await get(api, '/thresholds')).body)
+        expect(listed.defaults.map((record) => record.value)).not.toContain(99)
+      } finally {
+        await dataDir.wipeOrg(elsewhere)
+      }
     })
   })
 })

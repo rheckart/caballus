@@ -3,32 +3,34 @@
  *
  * Skipped, loudly, on a machine with no database.
  */
-import postgres from 'postgres'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { closeDb } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { itemOutcomes, items, shiftRoster, shifts, volunteers } from '../../db/schema'
+import { sqliteNow } from '../../db/sqlite-time'
 import { API_BASE } from '../../shared/api-client'
 import { history } from '../../shared/api-contract'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { addDays, today } from '../time'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const HISTORY_FARM = '00000000-0000-0000-0000-000000000140'
 const ZONE = 'America/New_York'
 
-describe.skipIf(!reachable)('History, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('History, through the API', () => {
+  let dataDir: TestDataDir
+
+  function orgId(): OrgId {
+    return HISTORY_FARM as OrgId
+  }
 
   function apiAs(volunteerId: string) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: [] },
@@ -44,73 +46,81 @@ describe.skipIf(!reachable)('History, through the API', () => {
   }
 
   beforeAll(async () => {
+    dataDir = createTestDataDir()
     servingRescue(HISTORY_FARM)
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone) values (${HISTORY_FARM}, 'History Farm', ${ZONE})
-    `
-    await seedRescueShiftTypes(owner, HISTORY_FARM)
+    await dataDir.provisionOrg(orgId(), {
+      name: 'History Farm',
+      timeZone: ZONE,
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
-    await wipe({ keepOrg: true })
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
 
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from item_outcomes where org_id = ${HISTORY_FARM}`
-    await owner`delete from items where org_id = ${HISTORY_FARM}`
-    await owner`delete from shift_roster where org_id = ${HISTORY_FARM}`
-    await owner`delete from shifts where org_id = ${HISTORY_FARM}`
-    await owner`delete from volunteers where org_id = ${HISTORY_FARM}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${HISTORY_FARM}`
-      await owner`delete from orgs where id = ${HISTORY_FARM}`
-    }
-  }
-
   async function worker(name: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email)
-      values (gen_random_uuid(), ${HISTORY_FARM}, ${name}, ${`${name.toLowerCase()}@farm.test`})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(volunteers).values({
+        id,
+        name,
+        email: `${name.toLowerCase()}@farm.test`,
+      }),
+    )
+    return id
   }
 
   async function shift(day: string, closedBy: string | null = null): Promise<string> {
-    const [row] = await owner`
-      insert into shifts (id, org_id, day, shift_type, start_time, target_headcount, staffing_mode,
-        closed_at, closed_by)
-      values (gen_random_uuid(), ${HISTORY_FARM}, ${day}, 'feed_am', '07:00', 1, 'standing_roster',
-        case when ${closedBy}::uuid is null then null else now() end, ${closedBy})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(shifts).values({
+        id,
+        day,
+        shiftType: 'feed_am',
+        startTime: '07:00',
+        targetHeadcount: 1,
+        staffingMode: 'standing_roster',
+        closedAt: closedBy === null ? null : sqliteNow,
+        closedBy,
+      }),
+    )
+    return id
   }
 
   async function rostered(shiftId: string, volunteerId: string, endedKind: string | null = null) {
-    await owner`
-      insert into shift_roster (id, org_id, shift_id, volunteer_id, position, origin, ended_at, ended_kind)
-      values (gen_random_uuid(), ${HISTORY_FARM}, ${shiftId}, ${volunteerId}, 'volunteer',
-        'assigned', case when ${endedKind}::text is null then null else now() end, ${endedKind})
-    `
+    await forOrg(orgId()).run((db) =>
+      db.insert(shiftRoster).values({
+        id: uuidv7(),
+        shiftId,
+        volunteerId,
+        position: 'volunteer',
+        origin: 'assigned',
+        endedAt: endedKind === null ? null : sqliteNow,
+        endedKind,
+      }),
+    )
   }
 
   async function item(shiftId: string, day: string, instruction: string): Promise<string> {
-    const [row] = await owner`
-      insert into items (id, org_id, day, shift_id, kind, subject_kind, priority, instruction_text,
-        materialization_key)
-      values (gen_random_uuid(), ${HISTORY_FARM}, ${day}, ${shiftId}, 'task', 'rescue', 'essential',
-        ${instruction}, ${`test:${instruction}:${shiftId}`})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(items).values({
+        id,
+        day,
+        shiftId,
+        kind: 'task',
+        subjectKind: 'rescue',
+        priority: 'essential',
+        instructionText: instruction,
+        materializationKey: `test:${instruction}:${shiftId}`,
+      }),
+    )
+    return id
   }
 
   async function outcome(
@@ -120,11 +130,17 @@ describe.skipIf(!reachable)('History, through the API', () => {
     what: string,
     late = false,
   ): Promise<void> {
-    await owner`
-      insert into item_outcomes (id, org_id, item_id, shift_id, outcome, claimed_by, late, reason)
-      values (gen_random_uuid(), ${HISTORY_FARM}, ${itemId}, ${shiftId}, ${what}, ${by}, ${late},
-        ${what === 'done' ? null : 'It rained.'})
-    `
+    await forOrg(orgId()).run((db) =>
+      db.insert(itemOutcomes).values({
+        id: uuidv7(),
+        itemId,
+        shiftId,
+        outcome: what,
+        claimedBy: by,
+        late,
+        reason: what === 'done' ? null : 'It rained.',
+      }),
+    )
   }
 
   it("shows last week's Shifts with each Item's outcome and who recorded it", async () => {

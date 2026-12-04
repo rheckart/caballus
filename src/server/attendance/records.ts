@@ -59,7 +59,7 @@ export interface NewAttendance {
  */
 export async function signIn(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   about: NewAttendance,
 ): Promise<Recorded<{ id: string }>> {
@@ -104,7 +104,6 @@ export async function signIn(
   const id = uuidv7()
   await db.insert(attendance).values({
     id,
-    orgId,
     volunteerId: about.volunteerId,
     shiftId,
     category,

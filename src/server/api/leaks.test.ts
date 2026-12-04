@@ -2,33 +2,37 @@
  * Real-Postgres API verification that all six subtractive leaks from ADR 0032
  * and the `urgent_sms` opt-in gate are structurally closed in ADR 0033.
  */
-import postgres from 'postgres'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { closeDb } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
-import { buildApi } from './app'
-import { anonymousContext } from '../request-context'
-import { forgetTextsForTest, setSmsTransport } from '../sms'
-import { today } from '../time'
+import { forOrg, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { announcements, horses, shifts, volunteers } from '../../db/schema'
+import { sqliteNow } from '../../db/sqlite-time'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { DOMAIN_SCOPES, type DomainScope } from '../../shared/domain-scopes'
+import { FARM_SHAPE } from '../../shared/settings'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
 import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
+import { applyShape } from '../organisation/settings'
+import { anonymousContext } from '../request-context'
+import { setSmsTransport } from '../sms'
+import { today } from '../time'
+import { buildApi } from './app'
 
 const LEAKS_BARN = '00000000-0000-0000-0000-0000000000db'
 const TIME_ZONE = 'America/New_York'
 
-describe.skipIf(!reachable)('ADR 0033 leak closure & GET /shell (Postgres)', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('ADR 0033 leak closure & GET /shell (SQLite)', () => {
+  let dataDir: TestDataDir
+
+  function orgId(): OrgId {
+    return LEAKS_BARN as OrgId
+  }
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[] = DOMAIN_SCOPES) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -65,96 +69,61 @@ describe.skipIf(!reachable)('ADR 0033 leak closure & GET /shell (Postgres)', () 
   }
 
   beforeAll(async () => {
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${LEAKS_BARN}, 'Leak Check Farm', ${TIME_ZONE})
-    `
-    await seedRescueShiftTypes(owner, LEAKS_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Leak Check Farm',
+      timeZone: TIME_ZONE,
+      seedShiftTypes: true,
+    })
   })
 
   beforeEach(() => {
     servingRescue(LEAKS_BARN, { sms: true })
-    forgetTextsForTest()
     setSmsTransport(() => Promise.resolve())
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
   })
 
   afterEach(async () => {
     setSmsTransport(null)
-    forgetTextsForTest()
     vi.restoreAllMocks()
-    await wipe({ keepOrg: true })
-    await owner`
-      update orgs set
-        orientation_required = true, release_required = true, consent_required = true,
-        uses_medication_authority = true, uses_leads = true, uses_weather = true,
-        uses_supplies = true, uses_board = true, uses_attendance = true,
-        uses_horse_records = true, uses_urgent_sms = true
-      where id = ${LEAKS_BARN}
-    `
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
 
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from outbox_sms where org_id = ${LEAKS_BARN}`
-    await owner`delete from outbox_email where org_id = ${LEAKS_BARN}`
-    await owner`delete from item_outcomes where org_id = ${LEAKS_BARN}`
-    await owner`delete from items where org_id = ${LEAKS_BARN}`
-    await owner`delete from task_assignments where org_id = ${LEAKS_BARN}`
-    await owner`delete from tasks where org_id = ${LEAKS_BARN}`
-    await owner`delete from threshold_versions where org_id = ${LEAKS_BARN}`
-    await owner`delete from shifts where org_id = ${LEAKS_BARN}`
-    await owner`delete from announcements where org_id = ${LEAKS_BARN}`
-    await owner`delete from horses where org_id = ${LEAKS_BARN}`
-    await owner`delete from audit_entries where org_id = ${LEAKS_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${LEAKS_BARN}`
-    await owner`delete from volunteers where org_id = ${LEAKS_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${LEAKS_BARN}`
-      await owner`delete from orgs where id = ${LEAKS_BARN}`
-    }
-  }
-
   async function seedActor(): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email)
-      values (gen_random_uuid(), ${LEAKS_BARN}, 'Mike', ${`mike-${newIdempotencyKey()}@farm.test`})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(volunteers).values({
+        id,
+        name: 'Mike',
+        email: `mike-${newIdempotencyKey()}@farm.test`,
+      }),
+    )
+    return id
   }
 
   async function seedHorse(): Promise<string> {
-    const [row] = await owner`
-      insert into horses (id, org_id, name)
-      values (gen_random_uuid(), ${LEAKS_BARN}, 'Dawson')
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) => db.insert(horses).values({ id, name: 'Dawson' }))
+    return id
   }
 
-  async function setFarmShape(overrides: Record<string, boolean> = {}) {
-    await owner`
-      update orgs set
-        orientation_required = ${overrides.orientation_required ?? false},
-        release_required = ${overrides.release_required ?? false},
-        consent_required = ${overrides.consent_required ?? false},
-        uses_medication_authority = ${overrides.uses_medication_authority ?? false},
-        uses_leads = ${overrides.uses_leads ?? false},
-        uses_weather = ${overrides.uses_weather ?? false},
-        uses_supplies = ${overrides.uses_supplies ?? false},
-        uses_board = ${overrides.uses_board ?? false},
-        uses_attendance = ${overrides.uses_attendance ?? false},
-        uses_horse_records = ${overrides.uses_horse_records ?? false},
-        uses_urgent_sms = ${overrides.uses_urgent_sms ?? false}
-      where id = ${LEAKS_BARN}
-    `
+  async function setFarmShape(
+    overrides: Partial<{
+      uses_supplies: boolean
+      uses_weather: boolean
+      uses_urgent_sms: boolean
+    }> = {},
+  ) {
+    await applyShape(orgId(), {
+      ...FARM_SHAPE,
+      ...(overrides.uses_supplies !== undefined ? { supplies: overrides.uses_supplies } : {}),
+      ...(overrides.uses_weather !== undefined ? { weather: overrides.uses_weather } : {}),
+      ...(overrides.uses_urgent_sms !== undefined ? { urgent_sms: overrides.uses_urgent_sms } : {}),
+    })
   }
 
   it('serves GET /shell with capabilities matching FARM_SHAPE and Leak 6 (/admin/products)', async () => {
@@ -242,12 +211,17 @@ describe.skipIf(!reachable)('ADR 0033 leak closure & GET /shell (Postgres)', () 
     expect(createdTask.status).toBe(201)
     const horseTaskId = String(createdTask.body.taskId)
 
-    const [shiftRow] = await owner`
-      insert into shifts (id, org_id, day, shift_type, start_time, target_headcount, staffing_mode)
-      values (gen_random_uuid(), ${LEAKS_BARN}, ${today(TIME_ZONE)}, 'feed_am', '07:00', 1, 'standing_roster')
-      returning id
-    `
-    const shiftId = String(shiftRow?.id)
+    const shiftId = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(shifts).values({
+        id: shiftId,
+        day: today(TIME_ZONE),
+        shiftType: 'feed_am',
+        startTime: '07:00',
+        targetHeadcount: 1,
+        staffingMode: 'standing_roster',
+      }),
+    )
 
     // Switch horse_records OFF.
     await setFarmShape({ uses_weather: true })
@@ -306,16 +280,25 @@ describe.skipIf(!reachable)('ADR 0033 leak closure & GET /shell (Postgres)', () 
 
   it('closes urgent_sms feature gate: GET /reach texts=false and Urgent SMS mutations refuse 403', async () => {
     const mike = await seedActor()
-    const [shift] = await owner`
-      insert into shifts (id, org_id, day, shift_type, start_time, target_headcount, staffing_mode, short_declared_at)
-      values (gen_random_uuid(), ${LEAKS_BARN}, ${today(TIME_ZONE)}, 'feed_am', '07:00', 1, 'standing_roster', now())
-      returning id
-    `
-    const [ann] = await owner`
-      insert into announcements (id, org_id, text, expires_on, authored_by)
-      values (gen_random_uuid(), ${LEAKS_BARN}, 'Urgent', ${today(TIME_ZONE)}, ${mike})
-      returning id
-    `
+    const shiftId = uuidv7()
+    const annId = uuidv7()
+    await forOrg(orgId()).run(async (db) => {
+      await db.insert(shifts).values({
+        id: shiftId,
+        day: today(TIME_ZONE),
+        shiftType: 'feed_am',
+        startTime: '07:00',
+        targetHeadcount: 1,
+        staffingMode: 'standing_roster',
+        shortDeclaredAt: sqliteNow,
+      })
+      await db.insert(announcements).values({
+        id: annId,
+        text: 'Urgent',
+        expiresOn: today(TIME_ZONE),
+        authoredBy: mike,
+      })
+    })
     await setFarmShape({ uses_urgent_sms: false })
     const api = apiAs(mike)
 
@@ -323,11 +306,11 @@ describe.skipIf(!reachable)('ADR 0033 leak closure & GET /shell (Postgres)', () 
     expect(reach.status).toBe(200)
     expect(reach.body.texts).toBe(false)
 
-    const shortText = await post(api, '/shifts/short/text', { shiftId: String(shift?.id) })
+    const shortText = await post(api, '/shifts/short/text', { shiftId })
     expect(shortText.status).toBe(403)
     expect(shortText.body).toMatchObject({ error: 'feature_not_used', feature: 'urgent_sms' })
 
-    const annText = await post(api, '/announcements/text', { announcementId: String(ann?.id) })
+    const annText = await post(api, '/announcements/text', { announcementId: annId })
     expect(annText.status).toBe(403)
     expect(annText.body).toMatchObject({ error: 'feature_not_used', feature: 'urgent_sms' })
   })

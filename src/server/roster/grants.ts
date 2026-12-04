@@ -20,10 +20,11 @@
  * nobody able to confer a role is an organisation whose only way back is the
  * bootstrap command, and that is a state a form should not be able to reach.
  */
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { medicationAuthority, volunteerRoles, volunteers } from '../../db/schema'
+import { sqliteNow } from '../../db/sqlite-time'
 import { ROLE_SCOPES, type Role } from '../api/authorization'
 import { audit } from './audit'
 import { done, refused, type Recorded } from './outcome'
@@ -69,14 +70,13 @@ export async function grantRoleIn(
   await db
     .insert(volunteerRoles)
     .values({
-      orgId,
       volunteerId: about.volunteerId,
       role: about.role,
       grantedBy: actorVolunteerId,
     })
     .onConflictDoUpdate({
-      target: [volunteerRoles.orgId, volunteerRoles.volunteerId, volunteerRoles.role],
-      set: { grantedBy: actorVolunteerId, grantedAt: sql`now()` },
+      target: [volunteerRoles.volunteerId, volunteerRoles.role],
+      set: { grantedBy: actorVolunteerId, grantedAt: sqliteNow },
     })
 
   await audit(db, orgId, actorVolunteerId, [
@@ -212,12 +212,12 @@ export async function grantMedicationAuthority(
 
   await db
     .insert(medicationAuthority)
-    .values({ orgId, volunteerId: about.volunteerId, grantedBy: actorVolunteerId })
+    .values({ volunteerId: about.volunteerId, grantedBy: actorVolunteerId })
     .onConflictDoUpdate({
-      target: [medicationAuthority.orgId, medicationAuthority.volunteerId],
+      target: [medicationAuthority.volunteerId],
       set: {
         grantedBy: actorVolunteerId,
-        grantedAt: sql`now()`,
+        grantedAt: sqliteNow,
         // A re-grant after a revocation is the point of the upsert: the row is
         // kept so that the revocation stays readable, and clearing these two is
         // what makes the qualification current again.
@@ -255,7 +255,7 @@ export async function revokeMedicationAuthority(
 
   await db
     .update(medicationAuthority)
-    .set({ revokedAt: sql`now()`, revokedBy: actorVolunteerId })
+    .set({ revokedAt: sqliteNow, revokedBy: actorVolunteerId })
     .where(eq(medicationAuthority.volunteerId, about.volunteerId))
 
   await audit(db, orgId, actorVolunteerId, [

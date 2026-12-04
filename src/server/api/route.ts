@@ -38,7 +38,7 @@ import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
-import { postgresIdempotency, type Idempotency, type Outcome } from '../../db/idempotency'
+import { sqliteIdempotency, type Idempotency, type Outcome } from '../../db/idempotency'
 import {
   API_BASE,
   API_VERSION,
@@ -47,12 +47,17 @@ import {
 } from '../../shared/api-client'
 import {
   contract,
+  type BatchEndpoint,
+  type BatchPath,
   type Contract,
   type ReadPath,
   type Received,
+  type ReceivedBatch,
   type RoutePath,
   type Sends,
+  type SendsBatch,
   type SendsWrite,
+  type StreamPath,
   type WritePath,
 } from '../../shared/api-contract'
 import { log, report } from '../observability'
@@ -136,6 +141,13 @@ export type MutationHandler<TInput, TAnswer> = (
   ctx: MutationContext,
 ) => ApiResponse<TAnswer> | Promise<ApiResponse<TAnswer>>
 
+export type BatchHandler<TInput, TAnswer> = (
+  input: TInput,
+  ctx: HandlerContext,
+) => ApiResponse<TAnswer> | Promise<ApiResponse<TAnswer>>
+
+export type StreamHandler = (ctx: HandlerContext) => Response | Promise<Response>
+
 /**
  * Minted on the phone before the first attempt, and the same on every retry
  * (ADR 0005). It is not an entity id, even where the two would coincide.
@@ -194,6 +206,16 @@ export interface Api<C extends Contract> {
     auth: MutationAuthorization<C, P>,
     handler: MutationHandler<Received<C, P>, SendsWrite<C, P>>,
   ): Api<C>
+
+  /** Registers an offline-sync batch dispatcher whose inner mutations hold per-item idempotency. */
+  batch<P extends BatchPath<C>>(
+    path: P,
+    auth: PersonAuthorization,
+    handler: BatchHandler<ReceivedBatch<C, P>, SendsBatch<C, P>>,
+  ): Api<C>
+
+  /** Registers a Server-Sent Events stream with session or kiosk authorization. */
+  stream<P extends StreamPath<C>>(path: P, auth: ReadAuthorization, handler: StreamHandler): Api<C>
 
   /**
    * Every path the contract declares has a handler, or this throws.
@@ -478,7 +500,7 @@ export function createApi<C extends Contract>(
 
 export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = {}): Api<C> {
   const contextOf = options.context ?? requestContext
-  const idempotency = options.idempotency ?? postgresIdempotency()
+  const idempotency = options.idempotency ?? sqliteIdempotency()
   const overTheShift = options.shiftAuthority ?? holdsShiftAuthority
   const settingsOf = options.settings ?? organisationSettings
   // Sound because of the overloads above: without a contract argument the only
@@ -617,7 +639,7 @@ export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = 
     auth: Authorization,
     handler: Handler<Sends<C, P>>,
   ): Api<C> {
-    served.add(path)
+    served.add(`read:${path}`)
     return register(method, path, auth, handler as Handler<unknown>)
   }
 
@@ -626,7 +648,7 @@ export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = 
     auth: PersonAuthorization,
     handler: MutationHandler<Received<C, P>, SendsWrite<C, P>>,
   ): Api<C> {
-    served.add(path)
+    served.add(`write:${path}`)
     // The payload the contract declares, plus the key ADR 0005 puts on every
     // write. Built here rather than passed in, so there is one statement of
     // what this endpoint accepts and the phone is parsed against the same one
@@ -753,10 +775,52 @@ export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = 
     })
   }
 
+  function batch<P extends BatchPath<C>>(
+    path: P,
+    auth: PersonAuthorization,
+    handler: BatchHandler<ReceivedBatch<C, P>, SendsBatch<C, P>>,
+  ): Api<C> {
+    served.add(`batch:${path}`)
+    const batchDef = against.batches?.[path] as BatchEndpoint | undefined
+    if (batchDef === undefined) {
+      throw new Error(`No batch endpoint is declared at ${path}. Add it to the API contract.`)
+    }
+
+    return register('POST', path, auth, async (ctx) => {
+      const body: unknown = await ctx.request.json().catch(() => undefined)
+      const parsed = batchDef.accepts.safeParse(body)
+      if (!parsed.success) {
+        return json({ error: 'invalid_request', issues: parsed.error.issues }, 400)
+      }
+
+      const belongs = batchDef.feature
+      if (belongs !== null && !isInUse(belongs, await settingsOf(ctx.context.orgId))) {
+        const feature = featureNamed(belongs)
+        return json({ error: 'feature_not_used', feature, message: notUsedSentence(feature) }, 403)
+      }
+
+      return handler(parsed.data as ReceivedBatch<C, P>, ctx)
+    })
+  }
+
+  function stream<P extends StreamPath<C>>(
+    path: P,
+    auth: ReadAuthorization,
+    handler: StreamHandler,
+  ): Api<C> {
+    served.add(`stream:${path}`)
+    return register('GET', path, auth, handler as Handler<unknown>)
+  }
+
   /** Every declared path has a handler, or the application does not start. */
   function sealed(): Api<C> {
-    const declared = [...Object.keys(against.reads), ...Object.keys(against.writes)]
-    const unserved = declared.filter((path) => !served.has(path))
+    const declared = [
+      ...Object.keys(against.reads).map((p) => `read:${p}`),
+      ...Object.keys(against.writes).map((p) => `write:${p}`),
+      ...Object.keys(against.batches ?? {}).map((p) => `batch:${p}`),
+      ...Object.keys(against.streams ?? {}).map((p) => `stream:${p}`),
+    ]
+    const unserved = declared.filter((key) => !served.has(key))
     if (unserved.length > 0) {
       throw new Error(
         `The contract declares ${unserved.join(', ')}, and nothing serves ${
@@ -770,6 +834,8 @@ export function createApi<C extends Contract>(options: Partial<ApiOptions<C>> = 
   const api: Api<C> = {
     route,
     mutation,
+    batch,
+    stream,
     sealed,
     fetch(request) {
       return app.fetch(request)

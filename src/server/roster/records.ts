@@ -12,7 +12,7 @@
  * release somebody tried to record about themselves — and a 500 would tell the
  * Coordinator nothing about which. The handler turns the name into a status.
  */
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
@@ -23,6 +23,7 @@ import {
   volunteerRoles,
   volunteers,
 } from '../../db/schema'
+import { sqliteNow } from '../../db/sqlite-time'
 import { normaliseMobile } from '../../shared/mobile'
 import { rosterability } from '../../shared/rostering'
 import { RESCUE_SHAPE } from '../../shared/settings'
@@ -140,13 +141,12 @@ export async function createVolunteerIn(
     .insert(volunteers)
     .values({
       id,
-      orgId,
       name,
       email,
       mobile,
       // The timestamp is the record a carrier could be shown, and the actor is
       // whoever showed them the opt-in language (ADR 0028).
-      smsConsentAt: details.smsConsent === true ? sql`now()` : null,
+      smsConsentAt: details.smsConsent === true ? sqliteNow : null,
       smsConsentRecordedBy: details.smsConsent === true ? actorVolunteerId : null,
     })
     .returning({ id: volunteers.id })
@@ -244,7 +244,7 @@ export async function recordSmsConsent(
   await db
     .update(volunteers)
     .set({
-      smsConsentAt: about.consented ? sql`now()` : null,
+      smsConsentAt: about.consented ? sqliteNow : null,
       smsConsentRecordedBy: about.consented ? actorVolunteerId : null,
     })
     .where(eq(volunteers.id, about.volunteerId))
@@ -359,7 +359,7 @@ export async function recordDateOfBirth(
       dateOfBirth: about.dateOfBirth,
       dateOfBirthProvenance: about.provenance,
       dateOfBirthRecordedBy: actorVolunteerId,
-      dateOfBirthRecordedAt: sql`now()`,
+      dateOfBirthRecordedAt: sqliteNow,
     })
     .where(eq(volunteers.id, about.volunteerId))
 
@@ -415,7 +415,7 @@ export async function recordOrientation(
     .set({
       orientedOn: about.orientedOn,
       orientationRecordedBy: actorVolunteerId,
-      orientationRecordedAt: sql`now()`,
+      orientationRecordedAt: sqliteNow,
     })
     .where(eq(volunteers.id, about.volunteerId))
 
@@ -464,19 +464,18 @@ export async function recordConsent(
   await db
     .insert(volunteerConsents)
     .values({
-      orgId,
       volunteerId: about.volunteerId,
       consentedOn: about.consentedOn,
       parentName: about.parentName.trim(),
       recordedBy: actorVolunteerId,
     })
     .onConflictDoUpdate({
-      target: [volunteerConsents.orgId, volunteerConsents.volunteerId],
+      target: [volunteerConsents.volunteerId],
       set: {
         consentedOn: about.consentedOn,
         parentName: about.parentName.trim(),
         recordedBy: actorVolunteerId,
-        recordedAt: sql`now()`,
+        recordedAt: sqliteNow,
       },
     })
 
@@ -541,7 +540,7 @@ export async function removeVolunteerIn(
 
   await db
     .update(volunteers)
-    .set({ removedAt: sql`now()` })
+    .set({ removedAt: sqliteNow })
     .where(eq(volunteers.id, about.volunteerId))
   await db.delete(volunteerRoles).where(eq(volunteerRoles.volunteerId, about.volunteerId))
 
@@ -557,7 +556,7 @@ export async function removeVolunteerIn(
   await db
     .update(shiftRoster)
     .set({
-      endedAt: sql`now()`,
+      endedAt: sqliteNow,
       endedKind: 'removed',
       endedReason: about.reason ?? null,
       endedBy: actorVolunteerId,

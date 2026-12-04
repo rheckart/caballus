@@ -44,6 +44,7 @@ import type { ProductKind } from '../shared/products'
 import { ApiError, client } from '../shared/api-client'
 import { KIOSK_TOKEN_HEADER } from '../shared/board'
 import { BOARD_NOT_LINKED, refusalText } from '../shared/refusals'
+import { browserSyncStore } from '../shared/sync-store.browser'
 import type { Answers, contract } from '../shared/api-contract'
 import { elapsed, now, type Instant } from '../shared/time'
 import { liveShiftTypes, type ShiftTypeName } from '../shared/shifts'
@@ -202,6 +203,14 @@ function Board() {
     setGrid(answered)
     setFreshAt(now())
     setProblem(null)
+    void browserSyncStore
+      .saveSnapshot({
+        key: 'board',
+        cursor: 0,
+        savedAt: now(),
+        data: answered,
+      })
+      .catch(() => {})
   }, [token])
 
   useEffect(enrol, [])
@@ -221,6 +230,14 @@ function Board() {
         setProblem(
           error instanceof ApiError && error.status === 401 ? BOARD_NOT_LINKED : refusalText(error),
         )
+        if (!(error instanceof ApiError)) {
+          void browserSyncStore
+            .loadSnapshot<BoardGrid>('board')
+            .then((cached) => {
+              if (current && cached !== null) setGrid((prev) => prev ?? cached.data)
+            })
+            .catch(() => {})
+        }
       })
       if (current) setPolls((count) => count + 1)
     }
@@ -232,6 +249,25 @@ function Board() {
       clearInterval(timer)
     }
   }, [load])
+
+  const hasGrid = grid !== null
+  useEffect(() => {
+    if (!hasGrid) return
+    const controller = new AbortController()
+    void client
+      .stream('/sync/events', {
+        query: { topic: 'board' },
+        headers: token === null ? undefined : { [KIOSK_TOKEN_HEADER]: token },
+        signal: controller.signal,
+        onEvent: () => {
+          void load().catch(() => {})
+        },
+      })
+      .catch(() => {})
+    return () => {
+      controller.abort()
+    }
+  }, [hasGrid, token, load])
 
   const age = freshAt === null ? null : elapsed(freshAt, now())
   // A poll that failed is staleness whatever the clock says: the grid stopped

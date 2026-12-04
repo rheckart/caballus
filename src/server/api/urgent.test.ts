@@ -16,38 +16,40 @@
  * Skipped, loudly, on a machine with no database: `docker compose up -d`,
  * then `psql -f scripts/provision-database.sql` and `npm run db:migrate`.
  */
-import postgres from 'postgres'
+import { and, eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { closeDb, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { announcements, auditEntries, shiftRoster, shifts, volunteers } from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { contract } from '../../shared/api-contract'
 import type { DomainScope } from '../../shared/domain-scopes'
-import { today } from '../time'
-import type { DayString } from '../../shared/time'
+import { now, type DayString } from '../../shared/time'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue, servingRescues } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { DAILY_CAP, forgetTextsForTest, setSmsTransport, type OutgoingText } from '../sms'
+import { timestampOf, today } from '../time'
 import { buildApi } from './app'
-import { servingRescue, servingRescues } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const SHOUT_BARN = '00000000-0000-0000-0000-0000000000fc'
 const TIME_ZONE = 'America/New_York'
 
-describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('the Urgent Send, through the API', () => {
+  let dataDir: TestDataDir
 
   /** Every text the run sent, in order. Nothing here reaches a carrier. */
   let texted: OutgoingText[] = []
 
+  function orgId(): OrgId {
+    return SHOUT_BARN as OrgId
+  }
+
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -85,12 +87,12 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
   }
 
   beforeAll(async () => {
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${SHOUT_BARN}, 'Shout Barn Horse Rescue', ${TIME_ZONE})
-    `
-    await seedRescueShiftTypes(owner, SHOUT_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Shout Barn Horse Rescue',
+      timeZone: TIME_ZONE,
+      seedShiftTypes: true,
+    })
   })
 
   beforeEach(() => {
@@ -110,28 +112,12 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
     setSmsTransport(null)
     forgetTextsForTest()
     vi.restoreAllMocks()
-    await wipe({ keepOrg: true })
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
-
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from outbox_sms where org_id = ${SHOUT_BARN}`
-    await owner`delete from audit_entries where org_id = ${SHOUT_BARN}`
-    await owner`delete from shift_roster where org_id = ${SHOUT_BARN}`
-    await owner`delete from shifts where org_id = ${SHOUT_BARN}`
-    await owner`delete from announcements where org_id = ${SHOUT_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${SHOUT_BARN}`
-    await owner`delete from volunteers where org_id = ${SHOUT_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${SHOUT_BARN}`
-      await owner`delete from orgs where id = ${SHOUT_BARN}`
-    }
-  }
 
   function day(): DayString {
     return today(TIME_ZONE)
@@ -155,16 +141,20 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
       oriented?: boolean
     } = {},
   ): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email, mobile, oriented_on,
-                              sms_consent_at, sms_stopped_at)
-      values (gen_random_uuid(), ${SHOUT_BARN}, ${name},
-              ${`${name.toLowerCase().replace(/\W/g, '')}-${newIdempotencyKey()}@shout.test`},
-              ${mobile}, ${oriented ? day() : null},
-              ${consented ? owner`now()` : null}, ${stopped ? owner`now()` : null})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    const stamped = timestampOf(now())
+    await forOrg(orgId()).run((db) =>
+      db.insert(volunteers).values({
+        id,
+        name,
+        email: `${name.toLowerCase().replace(/\W/g, '')}-${newIdempotencyKey()}@shout.test`,
+        mobile,
+        orientedOn: oriented ? day() : null,
+        smsConsentAt: consented ? stamped : null,
+        smsStoppedAt: stopped ? stamped : null,
+      }),
+    )
+    return id
   }
 
   /** Somebody who can actually be texted: a number, consent, and no STOP. */
@@ -174,23 +164,33 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
 
   /** A Shift today, already declared Short by `by`. */
   async function shortShift(by: string): Promise<string> {
-    const [row] = await owner`
-      insert into shifts (id, org_id, day, shift_type, start_time, target_headcount,
-                          staffing_mode, short_declared_at, short_declared_by)
-      values (gen_random_uuid(), ${SHOUT_BARN}, ${day()}, 'feed_pm', '16:00', 3,
-              'standing_roster', now(), ${by})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(shifts).values({
+        id,
+        day: day(),
+        shiftType: 'feed_pm',
+        startTime: '16:00',
+        targetHeadcount: 3,
+        staffingMode: 'standing_roster',
+        shortDeclaredAt: timestampOf(now()),
+        shortDeclaredBy: by,
+      }),
+    )
+    return id
   }
 
   async function announcement(by: string, text = 'The hay comes Thursday.'): Promise<string> {
-    const [row] = await owner`
-      insert into announcements (id, org_id, text, expires_on, authored_by)
-      values (gen_random_uuid(), ${SHOUT_BARN}, ${text}, ${day()}, ${by})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(announcements).values({
+        id,
+        text,
+        expiresOn: day(),
+        authoredBy: by,
+      }),
+    )
+    return id
   }
 
   describe('who it reaches, answered before anybody presses send', () => {
@@ -235,10 +235,15 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
         oriented: false,
       })
       const shiftId = await shortShift(officer)
-      await owner`
-        insert into shift_roster (id, org_id, shift_id, volunteer_id, position, origin)
-        values (gen_random_uuid(), ${SHOUT_BARN}, ${shiftId}, ${rostered}, 'volunteer', 'standing_roster')
-      `
+      await forOrg(orgId()).run((db) =>
+        db.insert(shiftRoster).values({
+          id: uuidv7(),
+          shiftId,
+          volunteerId: rostered,
+          position: 'volunteer',
+          origin: 'standing_roster',
+        }),
+      )
 
       const report = await get(apiAs(officer, ['roster']), '/reach')
 
@@ -294,12 +299,17 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
 
     it('refuses a Shift nobody has called short', async () => {
       const officer = await reachablePerson('Kate Ellery', '+14105550101')
-      const [row] = await owner`
-        insert into shifts (id, org_id, day, shift_type, start_time, target_headcount, staffing_mode)
-        values (gen_random_uuid(), ${SHOUT_BARN}, ${day()}, 'feed_am', '06:30', 3, 'standing_roster')
-        returning id
-      `
-      const shiftId = String(row?.id)
+      const shiftId = uuidv7()
+      await forOrg(orgId()).run((db) =>
+        db.insert(shifts).values({
+          id: shiftId,
+          day: day(),
+          shiftType: 'feed_am',
+          startTime: '06:30',
+          targetHeadcount: 3,
+          staffingMode: 'standing_roster',
+        }),
+      )
 
       const refused = await post(apiAs(officer, ['roster']), '/shifts/short/text', { shiftId })
 
@@ -330,15 +340,22 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
 
       // Cleared and declared again: a second genuine shortage on the same Shift
       // is a second thing worth saying, and no column had to be reset for it.
-      await owner`
-        update shifts set short_cleared_at = now(), short_cleared_by = ${officer}
-        where id = ${shiftId}
-      `
-      await owner`
-        update shifts set short_declared_at = now(), short_declared_by = ${officer},
-                          short_cleared_at = null, short_cleared_by = null
-        where id = ${shiftId}
-      `
+      const clearedAt = timestampOf(now())
+      await forOrg(orgId()).run(async (db) => {
+        await db
+          .update(shifts)
+          .set({ shortClearedAt: clearedAt, shortClearedBy: officer })
+          .where(eq(shifts.id, shiftId))
+        await db
+          .update(shifts)
+          .set({
+            shortDeclaredAt: timestampOf(now()),
+            shortDeclaredBy: officer,
+            shortClearedAt: null,
+            shortClearedBy: null,
+          })
+          .where(eq(shifts.id, shiftId))
+      })
       texted = []
 
       const again = await post(api, '/shifts/short/text', { shiftId })
@@ -362,10 +379,15 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
       const officer = await reachablePerson('Kate Ellery', '+14105550101')
       const shiftId = await shortShift(officer)
       const lead = await reachablePerson('Lead Volunteer', '+14105550109')
-      await owner`
-        insert into shift_roster (id, org_id, shift_id, volunteer_id, position, origin)
-        values (gen_random_uuid(), ${SHOUT_BARN}, ${shiftId}, ${lead}, 'lead', 'standing_roster')
-      `
+      await forOrg(orgId()).run((db) =>
+        db.insert(shiftRoster).values({
+          id: uuidv7(),
+          shiftId,
+          volunteerId: lead,
+          position: 'lead',
+          origin: 'standing_roster',
+        }),
+      )
 
       const sent = await post(apiAs(lead, []), '/shifts/short/text', { shiftId })
 
@@ -531,10 +553,15 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
       const sent = await post(apiAs(officer, ['roster']), '/shifts/short/text', { shiftId })
 
       expect(sent.body).toMatchObject({ recipients: 2, sent: 1 })
-      const [row] = await owner`select sms_stopped_at from volunteers where id = ${gone}`
+      const [row] = await forOrg(orgId()).run((db) =>
+        db
+          .select({ smsStoppedAt: volunteers.smsStoppedAt })
+          .from(volunteers)
+          .where(eq(volunteers.id, gone)),
+      )
       // Twilio is the system of record for an opt-out and legally has to be;
       // this is the rescue's copy, so *this reaches 47 of 60* is right next time.
-      expect(row?.sms_stopped_at).not.toBeNull()
+      expect(row?.smsStoppedAt).not.toBeNull()
     })
 
     it('carries the send back on the read, so no screen offers one twice', async () => {
@@ -577,15 +604,21 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
       const api = apiAs(officer, ['roster'])
       await post(api, '/shifts/short/text', { shiftId })
 
-      await owner`
-        update shifts set short_cleared_at = now(), short_cleared_by = ${officer}
-        where id = ${shiftId}
-      `
-      await owner`
-        update shifts set short_declared_at = now(), short_declared_by = ${officer},
-                          short_cleared_at = null, short_cleared_by = null
-        where id = ${shiftId}
-      `
+      await forOrg(orgId()).run(async (db) => {
+        await db
+          .update(shifts)
+          .set({ shortClearedAt: timestampOf(now()), shortClearedBy: officer })
+          .where(eq(shifts.id, shiftId))
+        await db
+          .update(shifts)
+          .set({
+            shortDeclaredAt: timestampOf(now()),
+            shortDeclaredBy: officer,
+            shortClearedAt: null,
+            shortClearedBy: null,
+          })
+          .where(eq(shifts.id, shiftId))
+      })
 
       // A send older than the declaration belongs to a shortage somebody
       // already cleared, so nothing had to be reset for this to read as unsent.
@@ -647,8 +680,13 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
       const cleared = await post(apiAs(mine, []), '/me/sms-stop-clearance')
 
       expect(cleared.status).toBe(204)
-      const [row] = await owner`select sms_stopped_at from volunteers where id = ${mine}`
-      expect(row?.sms_stopped_at).toBeNull()
+      const [row] = await forOrg(orgId()).run((db) =>
+        db
+          .select({ smsStoppedAt: volunteers.smsStoppedAt })
+          .from(volunteers)
+          .where(eq(volunteers.id, mine)),
+      )
+      expect(row?.smsStoppedAt).toBeNull()
       expect(Object.keys(contract.writes['/me/sms-stop-clearance'].accepts.shape)).toEqual([])
     })
 
@@ -661,11 +699,17 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
 
       // Two facts, two columns. This is not a second consent, and clearing one
       // must never quietly answer the other's question.
-      const [row] = await owner`
-        select sms_consent_at, sms_stopped_at from volunteers where id = ${never}
-      `
-      expect(row?.sms_consent_at).toBeNull()
-      expect(row?.sms_stopped_at).toBeNull()
+      const [row] = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            smsConsentAt: volunteers.smsConsentAt,
+            smsStoppedAt: volunteers.smsStoppedAt,
+          })
+          .from(volunteers)
+          .where(eq(volunteers.id, never)),
+      )
+      expect(row?.smsConsentAt).toBeNull()
+      expect(row?.smsStoppedAt).toBeNull()
       expect((await get(api, '/reach')).body.everyone).toEqual({ reachable: 1, total: 2 })
     })
 
@@ -692,8 +736,13 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
       // Clearing is our copy alone. Twilio is the system of record and legally
       // has to be, so somebody who never actually texted START comes straight
       // back out on the next send.
-      const [row] = await owner`select sms_stopped_at from volunteers where id = ${back}`
-      expect(row?.sms_stopped_at).not.toBeNull()
+      const [row] = await forOrg(orgId()).run((db) =>
+        db
+          .select({ smsStoppedAt: volunteers.smsStoppedAt })
+          .from(volunteers)
+          .where(eq(volunteers.id, back)),
+      )
+      expect(row?.smsStoppedAt).not.toBeNull()
     })
 
     it('is quiet about a Volunteer who has no STOP recorded, rather than writing noise', async () => {
@@ -707,10 +756,12 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
       expect(cleared.status).toBe(204)
       // An entry saying a STOP went from absent to absent is noise in the one
       // record that has to stay readable.
-      const entries = await owner`
-        select 1 from audit_entries
-        where org_id = ${SHOUT_BARN} and entity_id = ${fine} and field = 'sms_stopped'
-      `
+      const entries = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: auditEntries.id })
+          .from(auditEntries)
+          .where(and(eq(auditEntries.entityId, fine), eq(auditEntries.field, 'sms_stopped'))),
+      )
       expect(entries.length).toBe(0)
     })
 
@@ -727,12 +778,19 @@ describe.skipIf(!reachable)('the Urgent Send, through the API', () => {
       })
 
       // Never a grant: nobody asks why the texts came back on (ADR 0027).
-      const [entry] = await owner`
-        select actor_volunteer_id, field, "before", "after", reason
-        from audit_entries
-        where org_id = ${SHOUT_BARN} and entity_id = ${back} and field = 'sms_stopped'
-      `
-      expect(entry?.actor_volunteer_id).toBe(officer)
+      const [entry] = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            actorVolunteerId: auditEntries.actorVolunteerId,
+            field: auditEntries.field,
+            before: auditEntries.before,
+            after: auditEntries.after,
+            reason: auditEntries.reason,
+          })
+          .from(auditEntries)
+          .where(and(eq(auditEntries.entityId, back), eq(auditEntries.field, 'sms_stopped'))),
+      )
+      expect(entry?.actorVolunteerId).toBe(officer)
       expect(entry?.before).toBe('recorded')
       expect(entry?.after).toBe('cleared')
       expect(entry?.reason).toBeNull()

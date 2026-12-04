@@ -7,26 +7,37 @@
  * Skipped, loudly, on a machine with no database: `docker compose up -d`,
  * then `psql -f scripts/provision-database.sql` and `npm run db:migrate`.
  */
-import postgres from 'postgres'
+import { and, eq, isNotNull, like } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { closeDb, forOrg, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, OrgDatabaseNotProvisionedError, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import {
+  alerts,
+  attendance,
+  auditEntries,
+  escalations,
+  horseSpaceAssignments,
+  horses,
+  idempotencyKeys,
+  observations,
+  spaces,
+  volunteers,
+} from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import type { DomainScope } from '../../shared/domain-scopes'
-import { anonymousContext } from '../request-context'
-import { buildApi } from './app'
+import { now } from '../../shared/time'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
 import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
+import { anonymousContext } from '../request-context'
+import { timestampOf } from '../time'
+import { buildApi } from './app'
 
 const FIELD_BARN = '00000000-0000-0000-0000-0000000000e5'
 
-describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('horses and Spaces, through the API', () => {
+  let dataDir: TestDataDir
 
   function orgId(): OrgId {
     return servingRescue(FIELD_BARN)
@@ -34,7 +45,7 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -76,54 +87,27 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
   }
 
   beforeAll(async () => {
-    servingRescue(FIELD_BARN)
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FIELD_BARN}, 'Field Barn Horse Rescue', 'America/New_York')
-    `
-    await seedRescueShiftTypes(owner, FIELD_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Field Barn Horse Rescue',
+      timeZone: 'America/New_York',
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
     vi.restoreAllMocks()
-    await wipe({ keepOrg: true })
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
 
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
-    await owner`delete from escalation_comments where org_id = ${FIELD_BARN}`
-    await owner`delete from escalations where org_id = ${FIELD_BARN}`
-    await owner`delete from observations where org_id = ${FIELD_BARN}`
-    await owner`delete from attendance where org_id = ${FIELD_BARN}`
-    await owner`delete from horse_measurements where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_lines where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from alerts where org_id = ${FIELD_BARN}`
-    await owner`delete from horse_space_assignments where org_id = ${FIELD_BARN}`
-    await owner`delete from horses where org_id = ${FIELD_BARN}`
-    await owner`delete from spaces where org_id = ${FIELD_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
-      await owner`delete from orgs where id = ${FIELD_BARN}`
-    }
-  }
-
   async function seedVolunteer(name: string, email: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${name}, ${email})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) => db.insert(volunteers).values({ id, name, email }))
+    return id
   }
 
   /** A horse_care holder — every write in this domain needs the scope. */
@@ -167,9 +151,12 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
         )
       }
 
-      const audited = await owner`
-        select after from audit_entries
-        where entity = 'space' and after like 'Run A %'`
+      const audited = await forOrg(orgId()).run((db) =>
+        db
+          .select({ after: auditEntries.after })
+          .from(auditEntries)
+          .where(and(eq(auditEntries.entity, 'space'), like(auditEntries.after, 'Run A %'))),
+      )
       expect(audited.map((row) => row.after).sort()).toEqual(['Run A 1', 'Run A 2', 'Run A 3'])
     })
 
@@ -189,7 +176,9 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
 
       // Counted in the table rather than in the answer: what must not happen
       // is two rows, and the read could hide that behind a dedupe of its own.
-      const rows = await owner`select name from spaces where name = 'Run B 1'`
+      const rows = await forOrg(orgId()).run((db) =>
+        db.select({ name: spaces.name }).from(spaces).where(eq(spaces.name, 'Run B 1')),
+      )
       expect(rows).toHaveLength(1)
     })
 
@@ -238,10 +227,23 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
       })
       expect(edited.status).toBe(204)
 
-      const audited = await owner`
-        select field, before, after, reason from audit_entries
-        where entity = 'space' and entity_id = ${spaceId as string} and field = 'name'
-      `
+      const audited = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            field: auditEntries.field,
+            before: auditEntries.before,
+            after: auditEntries.after,
+            reason: auditEntries.reason,
+          })
+          .from(auditEntries)
+          .where(
+            and(
+              eq(auditEntries.entity, 'space'),
+              eq(auditEntries.entityId, spaceId as string),
+              eq(auditEntries.field, 'name'),
+            ),
+          ),
+      )
       expect(audited).toHaveLength(1)
       expect(audited[0]).toMatchObject({ before: '2 & 3', after: '2', reason: 'split for Blue' })
     })
@@ -290,10 +292,23 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
       const row = (listed.body.spaces as Record<string, unknown>[]).find((s) => s.id === spaceId)
       expect(row?.retiredOn).toBe('2020-06-01')
 
-      const audited = await owner`
-        select field, before, after, reason from audit_entries
-        where entity = 'space' and entity_id = ${spaceId} and field = 'retired_on'
-      `
+      const audited = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            field: auditEntries.field,
+            before: auditEntries.before,
+            after: auditEntries.after,
+            reason: auditEntries.reason,
+          })
+          .from(auditEntries)
+          .where(
+            and(
+              eq(auditEntries.entity, 'space'),
+              eq(auditEntries.entityId, spaceId),
+              eq(auditEntries.field, 'retired_on'),
+            ),
+          ),
+      )
       expect(audited).toHaveLength(1)
       expect(audited[0]).toMatchObject({ before: null, after: '2020-06-01', reason: 'torn out' })
     })
@@ -342,10 +357,18 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
       expect(created.status).toBe(201)
       const horseId = created.body.horseId
 
-      const audited = await owner`
-        select entity, entity_id, after from audit_entries
-        where entity = 'horse' and entity_id = ${horseId as string}
-      `
+      const audited = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            entity: auditEntries.entity,
+            entityId: auditEntries.entityId,
+            after: auditEntries.after,
+          })
+          .from(auditEntries)
+          .where(
+            and(eq(auditEntries.entity, 'horse'), eq(auditEntries.entityId, horseId as string)),
+          ),
+      )
       expect(audited).toHaveLength(1)
       expect(audited[0]?.after).toBe('Apollo')
     })
@@ -362,10 +385,22 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
       })
       expect(edited.status).toBe(204)
 
-      const audited = await owner`
-        select field, before, after from audit_entries
-        where entity = 'horse' and entity_id = ${horseId} and field = 'halter_colour'
-      `
+      const audited = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            field: auditEntries.field,
+            before: auditEntries.before,
+            after: auditEntries.after,
+          })
+          .from(auditEntries)
+          .where(
+            and(
+              eq(auditEntries.entity, 'horse'),
+              eq(auditEntries.entityId, horseId),
+              eq(auditEntries.field, 'halter_colour'),
+            ),
+          ),
+      )
       expect(audited).toHaveLength(1)
       expect(audited[0]).toMatchObject({ before: 'blue', after: 'green' })
 
@@ -526,21 +561,37 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
         expect(moved.status).toBe(200)
         expect(moved.body).toEqual({ assigned: horseIds, skipped: [] })
 
-        const held = await owner`
-          select horse_id from horse_space_assignments
-          where org_id = ${FIELD_BARN} and kind = 'pasture' and space_id = ${pasture.body.spaceId as string}
-        `
+        const held = await forOrg(orgId()).run((db) =>
+          db
+            .select({ horseId: horseSpaceAssignments.horseId })
+            .from(horseSpaceAssignments)
+            .where(
+              and(
+                eq(horseSpaceAssignments.kind, 'pasture'),
+                eq(horseSpaceAssignments.spaceId, pasture.body.spaceId as string),
+              ),
+            ),
+        )
         expect(held).toHaveLength(8)
-        const audited = await owner`
-          select entity_id, after from audit_entries
-          where org_id = ${FIELD_BARN} and entity = 'horse_space_assignment' and field = 'pasture'
-        `
+        const audited = await forOrg(orgId()).run((db) =>
+          db
+            .select({ entityId: auditEntries.entityId, after: auditEntries.after })
+            .from(auditEntries)
+            .where(
+              and(
+                eq(auditEntries.entity, 'horse_space_assignment'),
+                eq(auditEntries.field, 'pasture'),
+              ),
+            ),
+        )
         expect(audited).toHaveLength(8)
         expect(audited.every((row) => row.after === 'North')).toBe(true)
-        const keys = await owner`
-          select route from idempotency_keys
-          where org_id = ${FIELD_BARN} and route like '%/horses/space/batch'
-        `
+        const keys = await forOrg(orgId()).run((db) =>
+          db
+            .select({ route: idempotencyKeys.route })
+            .from(idempotencyKeys)
+            .where(like(idempotencyKeys.route, '%/horses/space/batch')),
+        )
         expect(keys).toHaveLength(1)
       })
 
@@ -561,9 +612,12 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
         })
         expect(cleared.status).toBe(200)
         expect(cleared.body).toEqual({ assigned: horseIds, skipped: [] })
-        const held = await owner`
-          select 1 from horse_space_assignments where org_id = ${FIELD_BARN} and kind = 'pasture'
-        `
+        const held = await forOrg(orgId()).run((db) =>
+          db
+            .select({ horseId: horseSpaceAssignments.horseId })
+            .from(horseSpaceAssignments)
+            .where(eq(horseSpaceAssignments.kind, 'pasture')),
+        )
         expect(held).toHaveLength(0)
       })
 
@@ -680,10 +734,17 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
       ])
       expect(profile.body.endedAlerts).toEqual([])
 
-      const audited = await owner`
-        select field, after from audit_entries
-        where entity = 'alert' and entity_id = ${raised.body.alertId as string}
-      `
+      const audited = await forOrg(orgId()).run((db) =>
+        db
+          .select({ field: auditEntries.field, after: auditEntries.after })
+          .from(auditEntries)
+          .where(
+            and(
+              eq(auditEntries.entity, 'alert'),
+              eq(auditEntries.entityId, raised.body.alertId as string),
+            ),
+          ),
+      )
       expect(audited).toHaveLength(1)
       expect(audited[0]).toMatchObject({ field: null, after: 'No treats by hand — she bites.' })
     })
@@ -732,10 +793,22 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
       })
       expect(edited.status).toBe(204)
 
-      const audited = await owner`
-        select field, before, after from audit_entries
-        where entity = 'alert' and entity_id = ${alertId} and field is not null
-      `
+      const audited = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            field: auditEntries.field,
+            before: auditEntries.before,
+            after: auditEntries.after,
+          })
+          .from(auditEntries)
+          .where(
+            and(
+              eq(auditEntries.entity, 'alert'),
+              eq(auditEntries.entityId, alertId),
+              isNotNull(auditEntries.field),
+            ),
+          ),
+      )
       expect(audited).toHaveLength(1)
       expect(audited[0]).toMatchObject({ field: 'kind', before: 'care', after: 'prohibition' })
     })
@@ -752,8 +825,10 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
       })
       expect(ended.status).toBe(204)
 
-      const rows = await owner`select count(*)::int as n from alerts where id = ${alertId}`
-      expect(rows[0]?.n).toBe(1)
+      const rows = await forOrg(orgId()).run((db) =>
+        db.select({ id: alerts.id }).from(alerts).where(eq(alerts.id, alertId)),
+      )
+      expect(rows).toHaveLength(1)
 
       const profile = await get(api, `/horses/${horseId}`)
       expect(profile.body.alerts).toEqual([])
@@ -804,8 +879,10 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
       const spaces = await post(api, '/alerts/end', { alertId, reason: '   ' })
       expect(spaces.status).toBe(400)
 
-      const rows = await owner`select ended_at from alerts where id = ${alertId}`
-      expect(rows[0]?.ended_at).toBeNull()
+      const rows = await forOrg(orgId()).run((db) =>
+        db.select({ endedAt: alerts.endedAt }).from(alerts).where(eq(alerts.id, alertId)),
+      )
+      expect(rows[0]?.endedAt).toBeNull()
     })
 
     it('refuses a fourth kind — the fence is closed (ADR 0024)', async () => {
@@ -876,9 +953,12 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
   describe('the Timeline', () => {
     /** The `horse_care` holder `holder()` seeded, whose acts the Timeline names. */
     async function priyaId(): Promise<string> {
-      const rows = (await owner`
-        select id from volunteers where org_id = ${FIELD_BARN} and name = 'Priya Chandra'
-      `) as { id: string }[]
+      const rows = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: volunteers.id })
+          .from(volunteers)
+          .where(eq(volunteers.name, 'Priya Chandra')),
+      )
       return String(rows[0]?.id)
     }
 
@@ -888,21 +968,29 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
       volunteerId: string,
       text: string,
     ): Promise<string> {
-      const [attendance] = await owner`
-        insert into attendance (id, org_id, volunteer_id, category, description,
-                                arrived_at, arrived_recorded_by)
-        values (gen_random_uuid(), ${FIELD_BARN}, ${volunteerId}, 'other', 'Checking in',
-                now(), ${volunteerId})
-        returning id
-      `
-      const [observation] = await owner`
-        insert into observations (id, org_id, attendance_id, text, subject_kind, subject_id,
-                                  subject_label, recorded_by, observed_by)
-        values (gen_random_uuid(), ${FIELD_BARN}, ${String(attendance?.id)}, ${text},
-                'horse', ${horseId}, 'Storm', ${volunteerId}, ${volunteerId})
-        returning id
-      `
-      return String(observation?.id)
+      const attendanceId = uuidv7()
+      const observationId = uuidv7()
+      await forOrg(orgId()).run(async (db) => {
+        await db.insert(attendance).values({
+          id: attendanceId,
+          volunteerId,
+          category: 'other',
+          description: 'Checking in',
+          arrivedAt: timestampOf(now()),
+          arrivedRecordedBy: volunteerId,
+        })
+        await db.insert(observations).values({
+          id: observationId,
+          attendanceId,
+          text,
+          subjectKind: 'horse',
+          subjectId: horseId,
+          subjectLabel: 'Storm',
+          recordedBy: volunteerId,
+          observedBy: volunteerId,
+        })
+      })
+      return observationId
     }
 
     async function escalate(
@@ -911,15 +999,20 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
       framing: string,
       closed = false,
     ): Promise<string> {
-      const [row] = await owner`
-        insert into escalations (id, org_id, observation_id, scope, framing, escalated_by,
-                                 closed_at, closed_by, closing_note)
-        values (gen_random_uuid(), ${FIELD_BARN}, ${observationId}, 'horse_care', ${framing},
-                ${volunteerId}, ${closed ? owner`now()` : null},
-                ${closed ? volunteerId : null}, ${closed ? 'The farrier came.' : null})
-        returning id
-      `
-      return String(row?.id)
+      const id = uuidv7()
+      await forOrg(orgId()).run((db) =>
+        db.insert(escalations).values({
+          id,
+          observationId,
+          scope: 'horse_care',
+          framing,
+          escalatedBy: volunteerId,
+          closedAt: closed ? timestampOf(now()) : null,
+          closedBy: closed ? volunteerId : null,
+          closingNote: closed ? 'The farrier came.' : null,
+        }),
+      )
+      return id
     }
 
     it('gathers what is scattered across four screens onto the horse, newest first', async () => {
@@ -1055,11 +1148,16 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
         }),
       ])
 
-      await owner`
-        update escalations set closed_at = now(), closed_by = ${actorId},
-                               closing_note = 'The farrier came.'
-        where id = ${escalationId}
-      `
+      await forOrg(orgId()).run((db) =>
+        db
+          .update(escalations)
+          .set({
+            closedAt: timestampOf(now()),
+            closedBy: actorId,
+            closingNote: 'The farrier came.',
+          })
+          .where(eq(escalations.id, escalationId)),
+      )
       expect((await get(api, '/horses')).body.attention).toEqual([])
     })
 
@@ -1079,69 +1177,35 @@ describe.skipIf(!reachable)('horses and Spaces, through the API', () => {
 
   describe('the tenancy guarantee', () => {
     it('sees no Horse of another organisation', async () => {
-      const elsewhere = '00000000-0000-0000-0000-0000000000e6'
-      await owner`delete from horses where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
-      await owner`
-        insert into orgs (id, name, time_zone)
-        values (${elsewhere}, 'Somebody Else', 'America/Chicago')
-      `
-      await seedRescueShiftTypes(owner, elsewhere)
-      await owner`
-        insert into horses (id, org_id, name)
-        values (gen_random_uuid(), ${elsewhere}, 'Not Ours')
-      `
-
-      const api = await holder()
-      const listed = await get(api, '/horses')
-      const names = (listed.body.horses as Record<string, unknown>[]).map((horse) => horse.name)
-      expect(names).not.toContain('Not Ours')
-
-      await owner`delete from horses where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
-    })
-
-    it('has row-level security and a policy on every table this ticket added', async () => {
-      // ADR 0007's one structural guarantee, asserted against the catalogue
-      // rather than against behaviour, the same as roster.test.ts.
-      const added = ['spaces', 'horses', 'horse_space_assignments', 'alerts']
-
-      const rows = await owner`
-        select c.relname as table, c.relrowsecurity as enabled, count(p.polname) as policies
-        from pg_class c
-        left join pg_policy p on p.polrelid = c.oid
-        where c.relname in ${owner(added)}
-        group by c.relname, c.relrowsecurity
-      `
-
-      expect(rows.map((row) => String(row.table)).sort()).toEqual([...added].sort())
-      expect(
-        Object.fromEntries(
-          rows.map((row) => [
-            String(row.table),
-            { enabled: row.enabled, policies: Number(row.policies) },
-          ]),
-        ),
-      ).toEqual(Object.fromEntries(added.map((table) => [table, { enabled: true, policies: 1 }])))
-    })
-
-    it('sees zero rows rather than every row when nothing set the scope', async () => {
-      await holder()
-      const unscoped = postgres(applicationUrl, { max: 1 })
+      const elsewhere = '00000000-0000-0000-0000-0000000000e6' as OrgId
+      await dataDir.provisionOrg(elsewhere, {
+        name: 'Somebody Else',
+        timeZone: 'America/Chicago',
+        seedShiftTypes: true,
+      })
       try {
-        const rows = await unscoped`select count(*)::int as n from horses`
-        expect(rows[0]?.n).toBe(0)
+        await forOrg(elsewhere).run((db) =>
+          db.insert(horses).values({ id: uuidv7(), name: 'Not Ours' }),
+        )
+
+        const api = await holder()
+        const listed = await get(api, '/horses')
+        const names = (listed.body.horses as Record<string, unknown>[]).map((horse) => horse.name)
+        expect(names).not.toContain('Not Ours')
       } finally {
-        await unscoped.end()
+        await dataDir.wipeOrg(elsewhere)
       }
+    })
+
+    it('fails closed when another organisation database is not provisioned', async () => {
+      const unprovisioned = '00000000-0000-0000-0000-0000000000e7' as OrgId
+      await expect(
+        forOrg(unprovisioned).run((db) => db.select({ id: horses.id }).from(horses)),
+      ).rejects.toBeInstanceOf(OrgDatabaseNotProvisionedError)
 
       await post(await holder(), '/horses', { name: 'Scoped Read Check' })
-      const scoped = await forOrg(orgId()).run((db) =>
-        db.execute(`select count(*)::int as n from horses`),
-      )
-      expect((scoped as unknown as { n: number }[])[0]?.n).toBeGreaterThan(0)
+      const scoped = await forOrg(orgId()).run((db) => db.select({ id: horses.id }).from(horses))
+      expect(scoped.length).toBeGreaterThan(0)
     })
   })
 })

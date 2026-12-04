@@ -23,7 +23,7 @@ import { attendance, escalationComments, escalations, observations } from '../..
 import { DOMAIN_SCOPES, type DomainScope } from '../../shared/domain-scopes'
 import { now } from '../../shared/time'
 import type { Actor } from '../request-context'
-import { holdsShiftAuthority } from '../shifts/authority'
+import { holdsShiftAuthorityIn } from '../shifts/authority'
 import { timestampOf } from '../time'
 import { recorded, refused, type Recorded } from './outcome'
 
@@ -82,7 +82,8 @@ export async function escalateObservation(
   if (observation === null) return refused('observation_not_found')
 
   const overTheShift =
-    observation.shiftId !== null && (await holdsShiftAuthority(orgId, actor, observation.shiftId))
+    observation.shiftId !== null &&
+    (await holdsShiftAuthorityIn(db, orgId, actor, observation.shiftId))
   const holdsScope = actor.domainScopes.includes(about.scope)
   if (!overTheShift && !holdsScope) return refused('not_authorized_to_escalate')
 
@@ -90,7 +91,6 @@ export async function escalateObservation(
   const at = timestampOf(now())
   await db.insert(escalations).values({
     id,
-    orgId,
     observationId: about.observationId,
     scope: about.scope,
     framing,
@@ -124,7 +124,7 @@ export interface NewComment {
  */
 export async function addEscalationComment(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   about: NewComment,
 ): Promise<Recorded<{ id: string; scope: DomainScope; observedBy: string }>> {
@@ -147,7 +147,6 @@ export async function addEscalationComment(
   const id = uuidv7()
   await db.insert(escalationComments).values({
     id,
-    orgId,
     escalationId: about.escalationId,
     text,
     authoredBy: actorVolunteerId,

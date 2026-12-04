@@ -11,11 +11,12 @@
  * its own, the same discipline every other domain follows (ADR 0020) — though
  * there is no second write inside this one for it to keep in step with.
  */
-import { eq, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { announcements } from '../../db/schema'
+import { sqliteNow } from '../../db/sqlite-time'
 import type { DayString } from '../../shared/time'
 import { recorded, refused, type Recorded } from './outcome'
 
@@ -35,14 +36,13 @@ export interface NewAnnouncement {
  */
 export async function createAnnouncement(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   details: NewAnnouncement,
 ): Promise<Recorded<{ id: string }>> {
   const id = uuidv7()
   await db.insert(announcements).values({
     id,
-    orgId,
     text: details.text.trim(),
     expiresOn: details.expiresOn,
     authoredBy: actorVolunteerId,
@@ -84,7 +84,7 @@ export async function editAnnouncement(
 
   await db
     .update(announcements)
-    .set({ ...next, lastEditedBy: actorVolunteerId, lastEditedAt: sql`now()` })
+    .set({ ...next, lastEditedBy: actorVolunteerId, lastEditedAt: sqliteNow })
     .where(eq(announcements.id, about.announcementId))
 
   return recorded(null)

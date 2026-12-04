@@ -6,30 +6,38 @@
  *
  * Skipped, loudly, on a machine with no database — see `shifts.test.ts`.
  */
-import postgres from 'postgres'
+import { eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { closeDb, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, OrgDatabaseNotProvisionedError, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import {
+  attendance,
+  items,
+  observations,
+  orgs,
+  releaseSignatures,
+  releaseVersions,
+  shiftNotes,
+  volunteers,
+} from '../../db/schema'
+import { sqliteNow } from '../../db/sqlite-time'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { shiftChecklist, shiftList } from '../../shared/api-contract'
 import type { DomainScope } from '../../shared/domain-scopes'
 import type { DayString } from '../../shared/time'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { today, weekdayOf } from '../time'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const FIELD_BARN = '00000000-0000-0000-0000-0000000000c5'
 const TIME_ZONE = 'America/New_York'
 
-describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('Closing a Shift, through the API', () => {
+  let dataDir: TestDataDir
 
   function orgId(): OrgId {
     return servingRescue(FIELD_BARN)
@@ -37,7 +45,7 @@ describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -80,55 +88,22 @@ describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
   }
 
   beforeAll(async () => {
-    orgId()
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
-    `
-    await seedRescueShiftTypes(owner, FIELD_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Field Barn Horse Rescue',
+      timeZone: TIME_ZONE,
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
-    await wipe({ keepOrg: true })
-    await owner`update orgs set uses_leads = true, uses_attendance = true where id = ${FIELD_BARN}`
+    versionId = null
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
-
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from shift_notes where org_id = ${FIELD_BARN}`
-    await owner`delete from escalation_comments where org_id = ${FIELD_BARN}`
-    await owner`delete from escalations where org_id = ${FIELD_BARN}`
-    await owner`delete from observations where org_id = ${FIELD_BARN}`
-    await owner`delete from attendance where org_id = ${FIELD_BARN}`
-    await owner`delete from item_outcomes where org_id = ${FIELD_BARN}`
-    await owner`delete from items where org_id = ${FIELD_BARN}`
-    await owner`delete from task_assignments where org_id = ${FIELD_BARN}`
-    await owner`delete from tasks where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_lines where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from products where org_id = ${FIELD_BARN}`
-    await owner`delete from medication_authority where org_id = ${FIELD_BARN}`
-    await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_roster where org_id = ${FIELD_BARN}`
-    await owner`delete from shifts where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_pattern_roster where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_patterns where org_id = ${FIELD_BARN}`
-    await owner`delete from horses where org_id = ${FIELD_BARN}`
-    await owner`delete from release_signatures where org_id = ${FIELD_BARN}`
-    await owner`delete from release_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
-      await owner`delete from orgs where id = ${FIELD_BARN}`
-    }
-  }
 
   function day(): DayString {
     return today(TIME_ZONE)
@@ -138,37 +113,49 @@ describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
 
   async function releaseVersion(): Promise<string> {
     if (versionId !== null) {
-      const rows = await owner`
-        select id from release_versions where id = ${versionId} and org_id = ${FIELD_BARN}
-      `
+      const rows = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: releaseVersions.id })
+          .from(releaseVersions)
+          .where(eq(releaseVersions.id, versionId ?? '')),
+      )
       if (rows.length > 0) return versionId
     }
-    const [row] = await owner`
-      insert into release_versions (id, org_id, label, valid_from, obsoletes_prior, published_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, 'The 2026 text', '2020-01-01', false, null)
-      returning id
-    `
-    versionId = String(row?.id)
-    return versionId
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(releaseVersions).values({
+        id,
+        label: 'The 2026 text',
+        validFrom: '2020-01-01',
+        obsoletesPrior: false,
+        publishedBy: null,
+      }),
+    )
+    versionId = id
+    return id
   }
 
   /** Fully rosterable — the gates #34 stands at both doors this file uses. */
   async function volunteer(name: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email, date_of_birth, oriented_on)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${name},
-              ${`${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`},
-              '1980-05-04', ${day()})
-      returning id
-    `
-    const volunteerId = String(row?.id)
+    const volunteerId = uuidv7()
     const releaseVersionId = await releaseVersion()
-    await owner`
-      insert into release_signatures
-        (id, org_id, volunteer_id, release_version_id, signed_on, by_parent, recorded_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${volunteerId}, ${releaseVersionId}, ${day()}, false,
-              ${volunteerId})
-    `
+    await forOrg(orgId()).run(async (db) => {
+      await db.insert(volunteers).values({
+        id: volunteerId,
+        name,
+        email: `${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`,
+        dateOfBirth: '1980-05-04',
+        orientedOn: day(),
+      })
+      await db.insert(releaseSignatures).values({
+        id: uuidv7(),
+        volunteerId,
+        releaseVersionId,
+        signedOn: day(),
+        byParent: false,
+        recordedBy: volunteerId,
+      })
+    })
     return volunteerId
   }
 
@@ -348,14 +335,20 @@ describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
         purpose: 'Prior occurrence fixture',
       })
       expect(otherDay.status).toBe(201)
-      await owner`
-        insert into items
-          (id, org_id, day, shift_id, kind, task_id, subject_kind, priority,
-           requires_medication_authority, instruction_text, materialization_key)
-        values
-          (gen_random_uuid(), ${FIELD_BARN}, ${day()}, null, 'task', ${taskId}, 'rescue',
-           'discretionary', false, 'Sweep the barn.', ${`prior-${newIdempotencyKey()}`})
-      `
+      await forOrg(orgId()).run((db) =>
+        db.insert(items).values({
+          id: uuidv7(),
+          day: day(),
+          shiftId: null,
+          kind: 'task',
+          taskId,
+          subjectKind: 'rescue',
+          priority: 'discretionary',
+          requiresMedicationAuthority: false,
+          instructionText: 'Sweep the barn.',
+          materializationKey: `prior-${newIdempotencyKey()}`,
+        }),
+      )
 
       const overdueChecklist = shiftChecklist.parse(
         (await get(apiAs(lead, []), `/shifts/${shiftId}`)).body,
@@ -402,7 +395,9 @@ describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
 
   describe('where the Organisation does not use Leads (ADR 0031)', () => {
     async function withoutLeads(): Promise<void> {
-      await owner`update orgs set uses_leads = false where id = ${FIELD_BARN}`
+      await forOrg(orgId()).run((db) =>
+        db.update(orgs).set({ usesLeads: false }).where(eq(orgs.id, FIELD_BARN)),
+      )
     }
 
     it('lets a lone rostered volunteer drop a Discretionary Item and close their own Shift', async () => {
@@ -630,24 +625,19 @@ describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
   })
 
   describe('the tenancy guarantee', () => {
-    it('has row-level security and a policy on shift_notes', async () => {
-      const rows = await owner`
-        select c.relname as table, c.relrowsecurity as enabled, count(p.polname) as policies
-        from pg_class c
-        left join pg_policy p on p.polrelid = c.oid
-        where c.relname = 'shift_notes'
-        group by c.relname, c.relrowsecurity
-      `
-
-      expect(rows).toHaveLength(1)
-      expect(rows[0]?.enabled).toBe(true)
-      expect(Number(rows[0]?.policies)).toBe(1)
+    it('fails closed when another organisation database is not provisioned', async () => {
+      const unprovisioned = '00000000-0000-0000-0000-0000000000c6' as OrgId
+      await expect(
+        forOrg(unprovisioned).run((db) => db.select().from(shiftNotes)),
+      ).rejects.toBeInstanceOf(OrgDatabaseNotProvisionedError)
     })
   })
 
   describe('without Attendance, an Observation attaches to its Shift (#131, ADR 0031)', () => {
     async function withoutAttendance(): Promise<void> {
-      await owner`update orgs set uses_attendance = false where id = ${FIELD_BARN}`
+      await forOrg(orgId()).run((db) =>
+        db.update(orgs).set({ usesAttendance: false }).where(eq(orgs.id, FIELD_BARN)),
+      )
     }
 
     it('takes a rostered Worker’s Observation on the Shift, and it reaches that Shift’s close', async () => {
@@ -662,9 +652,12 @@ describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
         text: 'The fence post by the road gate is leaning.',
       })
       expect(recorded.status).toBe(201)
-      const [row] = await owner`
-        select attendance_id, shift_id from observations where id = ${String(recorded.body.observationId)}
-      `
+      const [row] = await forOrg(orgId()).run((db) =>
+        db
+          .select({ attendance_id: observations.attendanceId, shift_id: observations.shiftId })
+          .from(observations)
+          .where(eq(observations.id, String(recorded.body.observationId))),
+      )
       expect(row).toEqual({ attendance_id: null, shift_id: shiftId })
 
       const checklist = shiftChecklist.parse((await get(asMike, `/shifts/${shiftId}`)).body)
@@ -686,10 +679,16 @@ describe.skipIf(!reachable)('Closing a Shift, through the API', () => {
       const shiftId = await todaysShift()
       const mike = await volunteer('Mike Hand')
       await rosterOnto(shiftId, mike, 'lead')
-      await owner`
-        insert into attendance (id, org_id, volunteer_id, shift_id, arrived_at, category, arrived_recorded_by)
-        values (gen_random_uuid(), ${FIELD_BARN}, ${mike}, ${shiftId}, now(), 'shift', ${mike})
-      `
+      await forOrg(orgId()).run((db) =>
+        db.insert(attendance).values({
+          id: uuidv7(),
+          volunteerId: mike,
+          shiftId,
+          arrivedAt: sqliteNow,
+          category: 'shift',
+          arrivedRecordedBy: mike,
+        }),
+      )
       await withoutAttendance()
 
       const closed = await post(apiAs(mike, []), '/shifts/close', { shiftId })

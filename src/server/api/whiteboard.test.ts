@@ -11,24 +11,31 @@
  * Skipped, loudly, on a machine with no database: `docker compose up -d`,
  * then `psql -f scripts/provision-database.sql` and `npm run db:migrate`.
  */
-import postgres from 'postgres'
+import { asc, eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { closeDb, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { type OrgId, forOrg } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import {
+  auditEntries,
+  feedScheduleLines,
+  feedScheduleVersions,
+  horseSpaceAssignments,
+  horses,
+  orgs,
+  products,
+  spaces,
+  volunteers,
+} from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { whiteboardReport } from '../../shared/api-contract'
 import type { DomainScope } from '../../shared/domain-scopes'
 import { scopesForPanel } from '../../shared/whiteboard'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { setWhiteboardReader, type WhiteboardReading } from '../whiteboard-read/model'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const FIELD_BARN = '00000000-0000-0000-0000-0000000000fb'
 const TIME_ZONE = 'America/New_York'
@@ -50,8 +57,8 @@ function nothingRead(overrides: Partial<WhiteboardReading> = {}): WhiteboardRead
   }
 }
 
-describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('the Whiteboard Read, through the API', () => {
+  let dataDir: TestDataDir
 
   function orgId(): OrgId {
     return servingRescue(FIELD_BARN)
@@ -59,7 +66,7 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -108,52 +115,34 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
   async function holder(scopes: readonly DomainScope[]) {
     nextVolunteer += 1
     const id = `00000000-0000-0000-0000-00000000${String(1000 + nextVolunteer)}`
-    await owner`
-      insert into volunteers (id, org_id, name, email)
-      values (${id}, ${FIELD_BARN}, ${'Reader ' + String(nextVolunteer)}, ${`reader${String(nextVolunteer)}@barn.invalid`})
-    `
+    await forOrg(orgId()).run((db) =>
+      db.insert(volunteers).values({
+        id,
+        name: 'Reader ' + String(nextVolunteer),
+        email: `reader${String(nextVolunteer)}@barn.invalid`,
+      }),
+    )
     return apiAs(id, scopes)
   }
 
   beforeAll(async () => {
-    orgId()
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
-    `
-    await seedRescueShiftTypes(owner, FIELD_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Field Barn Horse Rescue',
+      timeZone: TIME_ZONE,
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
     setWhiteboardReader(null)
-    await wipe({ keepOrg: true })
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
     setWhiteboardReader(null)
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
-
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_lines where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from horse_space_assignments where org_id = ${FIELD_BARN}`
-    await owner`delete from horses where org_id = ${FIELD_BARN}`
-    await owner`delete from products where org_id = ${FIELD_BARN}`
-    await owner`delete from spaces where org_id = ${FIELD_BARN}`
-    await owner`delete from contacts where org_id = ${FIELD_BARN}`
-    await owner`delete from standing_rules where org_id = ${FIELD_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
-      await owner`delete from orgs where id = ${FIELD_BARN}`
-    }
-  }
 
   /** Two horses, their Spaces, their feed cells — one panel of a real board. */
   const GRID: WhiteboardReading = nothingRead({
@@ -216,7 +205,7 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
       expect(sent.body.error).toBe('not_authorized_for_panel')
 
       // And nothing was written on the way to being refused.
-      const rows = await owner`select id from horses where org_id = ${FIELD_BARN}`
+      const rows = await forOrg(orgId()).run((db) => db.select({ id: horses.id }).from(horses))
       expect(rows).toHaveLength(0)
     })
 
@@ -260,11 +249,12 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
         read += 1
         return Promise.resolve(GRID)
       })
-      await owner`
-        update orgs set uses_board = false, uses_medication_authority = false,
-          uses_horse_records = false
-        where id = ${FIELD_BARN}
-      `
+      await forOrg(orgId()).run((db) =>
+        db
+          .update(orgs)
+          .set({ usesBoard: false, usesMedicationAuthority: false, usesHorseRecords: false })
+          .where(eq(orgs.id, FIELD_BARN)),
+      )
       try {
         const api = await holder(['horse_care', 'roster'])
 
@@ -278,11 +268,12 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
         expect(read).toBe(0)
         expect((await shoot(api, 'contacts')).status).toBe(201)
       } finally {
-        await owner`
-          update orgs set uses_horse_records = true, uses_board = true,
-            uses_medication_authority = true
-          where id = ${FIELD_BARN}
-        `
+        await forOrg(orgId()).run((db) =>
+          db
+            .update(orgs)
+            .set({ usesHorseRecords: true, usesBoard: true, usesMedicationAuthority: true })
+            .where(eq(orgs.id, FIELD_BARN)),
+        )
       }
     })
   })
@@ -321,22 +312,32 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
       expect(named('feed_schedule')).toEqual(['Blue — Feed AM'])
 
       // `2 & 3` is ONE Space with a compound name, never two (ADR 0002).
-      const stalls = await owner`
-        select name from spaces where org_id = ${FIELD_BARN} and kind = 'stall' order by name
-      `
+      const stalls = await forOrg(orgId()).run((db) =>
+        db
+          .select({ name: spaces.name })
+          .from(spaces)
+          .where(eq(spaces.kind, 'stall'))
+          .orderBy(asc(spaces.name)),
+      )
       expect(stalls.map((row) => row.name)).toEqual(['2 & 3', '7'])
 
       // `amount` is free text, so the board's own `2 wells` lands as written
       // and nothing divides a sack (ADR 0019).
-      const lines = await owner`
-        select amount from feed_schedule_lines where org_id = ${FIELD_BARN} order by amount
-      `
+      const lines = await forOrg(orgId()).run((db) =>
+        db
+          .select({ amount: feedScheduleLines.amount })
+          .from(feedScheduleLines)
+          .orderBy(asc(feedScheduleLines.amount)),
+      )
       expect(lines.map((row) => row.amount)).toEqual(['1 tab', '2 wells'])
 
       // A horse holds a Stall and a Pasture at once (#57).
-      const placed = await owner`
-        select kind from horse_space_assignments where org_id = ${FIELD_BARN} order by kind
-      `
+      const placed = await forOrg(orgId()).run((db) =>
+        db
+          .select({ kind: horseSpaceAssignments.kind })
+          .from(horseSpaceAssignments)
+          .orderBy(asc(horseSpaceAssignments.kind)),
+      )
       expect(placed.map((row) => row.kind)).toEqual(['barn', 'pasture', 'stall'])
     })
 
@@ -355,21 +356,29 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
       const api = await holder(['horse_care', 'roster'])
       await shoot(api, 'grid')
 
-      const entries = await owner`
-        select entity, reason, actor_volunteer_id
-        from audit_entries
-        where org_id = ${FIELD_BARN} and entity = 'horse'
-      `
+      const entries = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            entity: auditEntries.entity,
+            reason: auditEntries.reason,
+            actorVolunteerId: auditEntries.actorVolunteerId,
+          })
+          .from(auditEntries)
+          .where(eq(auditEntries.entity, 'horse')),
+      )
       expect(entries).toHaveLength(2)
       for (const entry of entries) {
         expect(entry.reason).toBe('read from the whiteboard photograph')
-        expect(entry.actor_volunteer_id).not.toBeNull()
+        expect(entry.actorVolunteerId).not.toBeNull()
       }
 
       // A Feed Schedule is versioned-tier and carries none (ADR 0003).
-      const schedules = await owner`
-        select id from audit_entries where org_id = ${FIELD_BARN} and entity = 'feed_schedule'
-      `
+      const schedules = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: auditEntries.id })
+          .from(auditEntries)
+          .where(eq(auditEntries.entity, 'feed_schedule')),
+      )
       expect(schedules).toHaveLength(0)
     })
 
@@ -388,9 +397,9 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
 
       // A horse already held is skipped **whole**, so a correction somebody
       // made to its feeding after the first run survives the second.
-      const versions = await owner`
-        select id from feed_schedule_versions where org_id = ${FIELD_BARN}
-      `
+      const versions = await forOrg(orgId()).run((db) =>
+        db.select({ id: feedScheduleVersions.id }).from(feedScheduleVersions),
+      )
       expect(versions).toHaveLength(1)
     })
 
@@ -513,14 +522,17 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
         { record: 'feed_schedule', name: 'Blue — Feed AM', id: expect.any(String) },
       ])
 
-      const versions = await owner`
-        select id from feed_schedule_versions where org_id = ${FIELD_BARN}
-      `
+      const versions = await forOrg(orgId()).run((db) =>
+        db.select({ id: feedScheduleVersions.id }).from(feedScheduleVersions),
+      )
       expect(versions).toHaveLength(1)
 
-      const lines = await owner`
-        select amount from feed_schedule_lines where org_id = ${FIELD_BARN} order by amount
-      `
+      const lines = await forOrg(orgId()).run((db) =>
+        db
+          .select({ amount: feedScheduleLines.amount })
+          .from(feedScheduleLines)
+          .orderBy(asc(feedScheduleLines.amount)),
+      )
       expect(lines.map((row) => row.amount)).toEqual(['1 tab', '2 wells'])
     })
 
@@ -560,12 +572,14 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
       expect(report.blank).toHaveLength(2)
       expect(report.blank[0]).toContain('stall 4')
 
-      const rows = await owner`select id from horses where org_id = ${FIELD_BARN}`
+      const rows = await forOrg(orgId()).run((db) => db.select({ id: horses.id }).from(horses))
       expect(rows).toHaveLength(0)
 
       // The Stall on that row is still real and still created — the row named
       // no horse, it did not fail to be a row.
-      const stalls = await owner`select name from spaces where org_id = ${FIELD_BARN}`
+      const stalls = await forOrg(orgId()).run((db) =>
+        db.select({ name: spaces.name }).from(spaces),
+      )
       expect(stalls.map((row) => row.name)).toEqual(['4'])
     })
 
@@ -616,11 +630,17 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
       ])
 
       // One of each, spelled the way the first panel had it.
-      const products = await owner`select name from products where org_id = ${FIELD_BARN}`
-      expect(products.map((row) => row.name)).toEqual(['Cosequin'])
-      const horseRows = await owner`select name from horses where org_id = ${FIELD_BARN}`
+      const productRows = await forOrg(orgId()).run((db) =>
+        db.select({ name: products.name }).from(products),
+      )
+      expect(productRows.map((row) => row.name)).toEqual(['Cosequin'])
+      const horseRows = await forOrg(orgId()).run((db) =>
+        db.select({ name: horses.name }).from(horses),
+      )
       expect(horseRows.map((row) => row.name)).toEqual(['Blue'])
-      const spaceRows = await owner`select name from spaces where org_id = ${FIELD_BARN}`
+      const spaceRows = await forOrg(orgId()).run((db) =>
+        db.select({ name: spaces.name }).from(spaces),
+      )
       expect(spaceRows.map((row) => row.name)).toEqual(['Small Barn'])
     })
 
@@ -673,9 +693,9 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
       expect(report.created.some((entry) => entry.name === 'Mystery')).toBe(false)
       expect(report.couldNotPlace.join(' ')).toContain('Blue')
 
-      const lines = await owner`
-        select amount from feed_schedule_lines where org_id = ${FIELD_BARN}
-      `
+      const lines = await forOrg(orgId()).run((db) =>
+        db.select({ amount: feedScheduleLines.amount }).from(feedScheduleLines),
+      )
       expect(lines.map((row) => row.amount)).toEqual(['2 wells'])
     })
 
@@ -721,9 +741,9 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
       expect(report.created.some((entry) => entry.record === 'feed_schedule')).toBe(false)
       expect(report.blank.join(' ')).toContain('no amount')
 
-      const lines = await owner`
-        select id from feed_schedule_lines where org_id = ${FIELD_BARN}
-      `
+      const lines = await forOrg(orgId()).run((db) =>
+        db.select({ id: feedScheduleLines.id }).from(feedScheduleLines),
+      )
       expect(lines).toHaveLength(0)
     })
 
@@ -766,9 +786,9 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
       // Never named for checking: only a medication is.
       expect(report.check).toEqual([])
 
-      const [product] = await owner`
-        select kind, prescription from products where org_id = ${FIELD_BARN}
-      `
+      const [product] = await forOrg(orgId()).run((db) =>
+        db.select({ kind: products.kind, prescription: products.prescription }).from(products),
+      )
       expect(product?.kind).toBe('topical')
       expect(product?.prescription).toBe(false)
     })
@@ -783,7 +803,7 @@ describe.skipIf(!reachable)('the Whiteboard Read, through the API', () => {
       expect(report.created).toEqual([])
       expect(report.couldNotPlace.join(' ')).toContain('Horse')
 
-      const rows = await owner`select id from horses where org_id = ${FIELD_BARN}`
+      const rows = await forOrg(orgId()).run((db) => db.select({ id: horses.id }).from(horses))
       expect(rows).toHaveLength(0)
     })
 

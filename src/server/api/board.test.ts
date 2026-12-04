@@ -11,23 +11,21 @@
  * Skipped, loudly, on a machine with no database: `docker compose up -d`,
  * then `psql -f scripts/provision-database.sql` and `npm run db:migrate`.
  */
-import postgres from 'postgres'
+import { eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { closeDb, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { orgs, volunteers } from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { board } from '../../shared/api-contract'
 import { KIOSK_TOKEN_HEADER } from '../../shared/board'
 import type { DomainScope } from '../../shared/domain-scopes'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue, servingRescues, TEST_HOST } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { buildApi } from './app'
-import { servingRescue, servingRescues, TEST_HOST } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const FIELD_BARN = '00000000-0000-0000-0000-0000000000ea'
 const OTHER_BARN = '00000000-0000-0000-0000-0000000000ba'
@@ -35,8 +33,8 @@ const OTHER_BARN = '00000000-0000-0000-0000-0000000000ba'
 /** What the tablet in the feed room is enrolled with (ADR 0022). */
 const TOKEN = 'a-token-somebody-typed-into-the-tablet-once'
 
-describe.skipIf(!reachable)('the Board, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('the Board, through the API', () => {
+  let dataDir: TestDataDir
 
   function orgId(): OrgId {
     return servingRescue(FIELD_BARN, { boardToken: TOKEN })
@@ -44,7 +42,7 @@ describe.skipIf(!reachable)('the Board, through the API', () => {
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -52,13 +50,9 @@ describe.skipIf(!reachable)('the Board, through the API', () => {
     })
   }
 
-  /**
-   * The application as it really resolves a request: no supplied actor, so the
-   * kiosk token and the header decide everything.
-   */
   function apiAsItself() {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => anonymousContext(request),
     })
   }
@@ -98,58 +92,31 @@ describe.skipIf(!reachable)('the Board, through the API', () => {
   }
 
   beforeAll(async () => {
-    orgId()
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FIELD_BARN}, 'Field Barn Horse Rescue', 'America/New_York')
-    `
-    await seedRescueShiftTypes(owner, FIELD_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Field Barn Horse Rescue',
+      timeZone: 'America/New_York',
+      seedShiftTypes: true,
+    })
   })
 
   beforeEach(() => {
-    // The rescue's kiosk token is on its own `RESCUES` entry (ADR 0022, as
-    // ADR 0030 amends it), so every test starts with the tablet enrolled.
     orgId()
   })
 
   afterEach(async () => {
     vi.restoreAllMocks()
-    await wipe({ keepOrg: true })
+    await dataDir.wipeOrg(FIELD_BARN as OrgId, { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
 
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
-    await owner`delete from announcements where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_lines where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from horse_measurements where org_id = ${FIELD_BARN}`
-    await owner`delete from products where org_id = ${FIELD_BARN}`
-    await owner`delete from suppliers where org_id = ${FIELD_BARN}`
-    await owner`delete from horse_space_assignments where org_id = ${FIELD_BARN}`
-    await owner`delete from horses where org_id = ${FIELD_BARN}`
-    await owner`delete from spaces where org_id = ${FIELD_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
-      await owner`delete from orgs where id = ${FIELD_BARN}`
-    }
-  }
-
   async function seedVolunteer(name: string, email: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${name}, ${email})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(FIELD_BARN as OrgId).run((db) => db.insert(volunteers).values({ id, name, email }))
+    return id
   }
 
   /** Whoever sets the barn up: every write below is behind `horse_care`. */
@@ -197,7 +164,9 @@ describe.skipIf(!reachable)('the Board, through the API', () => {
 
   describe('who may read it', () => {
     it('refuses a correct kiosk token in words where the Organisation does not use the Board (#132)', async () => {
-      await owner`update orgs set uses_board = false where id = ${FIELD_BARN}`
+      await forOrg(FIELD_BARN as OrgId).run((db) =>
+        db.update(orgs).set({ usesBoard: false }).where(eq(orgs.id, FIELD_BARN)),
+      )
       try {
         const read = await get(apiAsItself(), '/board', { [KIOSK_TOKEN_HEADER]: TOKEN })
 
@@ -210,7 +179,9 @@ describe.skipIf(!reachable)('the Board, through the API', () => {
           },
         })
       } finally {
-        await owner`update orgs set uses_board = true where id = ${FIELD_BARN}`
+        await forOrg(FIELD_BARN as OrgId).run((db) =>
+          db.update(orgs).set({ usesBoard: true }).where(eq(orgs.id, FIELD_BARN)),
+        )
       }
     })
 
@@ -243,12 +214,11 @@ describe.skipIf(!reachable)('the Board, through the API', () => {
 
     it('refuses one rescue’s tablet at another rescue’s host (#113)', async () => {
       const OTHER_TOKEN = 'the-other-rescues-tablet-token'
-      await owner`
-        insert into orgs (id, name, time_zone)
-        values (${OTHER_BARN}, 'Other Barn Horse Rescue', 'America/Chicago')
-        on conflict do nothing
-      `
-      await seedRescueShiftTypes(owner, OTHER_BARN)
+      await dataDir.provisionOrg(OTHER_BARN as OrgId, {
+        name: 'Other Barn Horse Rescue',
+        timeZone: 'America/Chicago',
+        seedShiftTypes: true,
+      })
       servingRescues(
         { [TEST_HOST]: FIELD_BARN, 'other-barn.invalid': OTHER_BARN },
         { [TEST_HOST]: { boardToken: TOKEN }, 'other-barn.invalid': { boardToken: OTHER_TOKEN } },
@@ -261,15 +231,12 @@ describe.skipIf(!reachable)('the Board, through the API', () => {
         )
 
       try {
-        // Each tablet reads its own rescue's Board…
         expect((await at(TEST_HOST, TOKEN)).status).toBe(200)
         expect((await at('other-barn.invalid', OTHER_TOKEN)).status).toBe(200)
-        // …and neither reads the other's.
         expect((await at('other-barn.invalid', TOKEN)).status).toBe(401)
         expect((await at(TEST_HOST, OTHER_TOKEN)).status).toBe(401)
       } finally {
-        await owner`delete from shift_types where org_id = ${OTHER_BARN}`
-        await owner`delete from orgs where id = ${OTHER_BARN}`
+        await dataDir.wipeOrg(OTHER_BARN as OrgId)
       }
     })
 

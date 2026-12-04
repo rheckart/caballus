@@ -166,7 +166,7 @@ export interface MaterializationResult {
  */
 export async function materializeDayFor(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   day: DayString,
   timeZone: string,
 ): Promise<MaterializationResult> {
@@ -236,17 +236,16 @@ export async function materializeDayFor(
 
   const inserted = await db
     .insert(items)
-    .values(materialized.map((item) => rowOf(orgId, item)))
-    .onConflictDoNothing({ target: [items.orgId, items.materializationKey] })
+    .values(materialized.map((item) => rowOf(item)))
+    .onConflictDoNothing({ target: [items.materializationKey] })
     .returning({ id: items.id })
 
   return { day, created: inserted.length }
 }
 
-function rowOf(orgId: OrgId, item: MaterializedItem) {
+function rowOf(item: MaterializedItem) {
   return {
     id: uuidv7(),
-    orgId,
     day: item.day,
     shiftId: item.shiftId,
     kind: item.kind,

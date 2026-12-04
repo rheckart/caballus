@@ -6,33 +6,35 @@
  * Skipped, loudly, on a machine with no database: `docker compose up -d`,
  * then `psql -f scripts/provision-database.sql` and `npm run db:migrate`.
  */
-import postgres from 'postgres'
+import { and, asc, eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { closeDb } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, OrgDatabaseNotProvisionedError, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { announcements, auditEntries, volunteers } from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { contract } from '../../shared/api-contract'
 import type { DomainScope } from '../../shared/domain-scopes'
 import { dayString } from '../../shared/time'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { addDays } from '../time'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const FIELD_BARN = '00000000-0000-0000-0000-0000000000ed'
 
-describe.skipIf(!reachable)('Announcements and Contacts, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('Announcements and Contacts, through the API', () => {
+  let dataDir: TestDataDir
+
+  function orgId(): OrgId {
+    return FIELD_BARN as OrgId
+  }
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -74,46 +76,28 @@ describe.skipIf(!reachable)('Announcements and Contacts, through the API', () =>
   }
 
   beforeAll(async () => {
+    dataDir = createTestDataDir()
     servingRescue(FIELD_BARN)
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FIELD_BARN}, 'Field Barn Horse Rescue', 'America/New_York')
-    `
-    await seedRescueShiftTypes(owner, FIELD_BARN)
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Field Barn Horse Rescue',
+      timeZone: 'America/New_York',
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
     vi.restoreAllMocks()
-    await wipe({ keepOrg: true })
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
 
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
-    await owner`delete from announcements where org_id = ${FIELD_BARN}`
-    await owner`delete from contacts where org_id = ${FIELD_BARN}`
-    await owner`delete from standing_rules where org_id = ${FIELD_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
-      await owner`delete from orgs where id = ${FIELD_BARN}`
-    }
-  }
-
   async function seedVolunteer(name: string, email: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${name}, ${email})
-      returning id
-    `
-    return String(row?.id)
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) => db.insert(volunteers).values({ id, name, email }))
+    return id
   }
 
   async function scopeHolder(scope: DomainScope) {
@@ -187,9 +171,9 @@ describe.skipIf(!reachable)('Announcements and Contacts, through the API', () =>
       })
       const announcementId = posted.body.announcementId as string
 
-      const audited = await owner`
-        select * from audit_entries where entity_id = ${announcementId}
-      `
+      const audited = await forOrg(orgId()).run((db) =>
+        db.select().from(auditEntries).where(eq(auditEntries.entityId, announcementId)),
+      )
       expect(audited).toHaveLength(0)
     })
 
@@ -228,7 +212,12 @@ describe.skipIf(!reachable)('Announcements and Contacts, through the API', () =>
       const listed = await get(await reader(), '/announcements')
       expect(listed.body.announcements).toEqual([])
 
-      const stillThere = await owner`select id from announcements where id = ${announcementId}`
+      const stillThere = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: announcements.id })
+          .from(announcements)
+          .where(eq(announcements.id, announcementId)),
+      )
       expect(stillThere).toHaveLength(1)
     })
 
@@ -267,10 +256,16 @@ describe.skipIf(!reachable)('Announcements and Contacts, through the API', () =>
       expect(posted.status).toBe(201)
       const contactId = posted.body.contactId as string
 
-      const audited = await owner`
-        select entity, entity_id, after from audit_entries
-        where entity = 'contact' and entity_id = ${contactId}
-      `
+      const audited = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            entity: auditEntries.entity,
+            entityId: auditEntries.entityId,
+            after: auditEntries.after,
+          })
+          .from(auditEntries)
+          .where(and(eq(auditEntries.entity, 'contact'), eq(auditEntries.entityId, contactId))),
+      )
       expect(audited).toHaveLength(1)
 
       const listed = await get(await reader(), '/contacts')
@@ -334,12 +329,18 @@ describe.skipIf(!reachable)('Announcements and Contacts, through the API', () =>
         ['Jo', true],
         ['Mike', false],
       ])
-      const audited = await owner`
-        select entity_id, before, after from audit_entries
-        where org_id = ${FIELD_BARN} and entity = 'contact' and field = 'pinned'
-        order by id
-      `
-      expect(audited.map((row) => [row.entity_id, row.before, row.after])).toEqual(
+      const audited = await forOrg(orgId()).run((db) =>
+        db
+          .select({
+            entityId: auditEntries.entityId,
+            before: auditEntries.before,
+            after: auditEntries.after,
+          })
+          .from(auditEntries)
+          .where(and(eq(auditEntries.entity, 'contact'), eq(auditEntries.field, 'pinned')))
+          .orderBy(asc(auditEntries.id)),
+      )
+      expect(audited.map((row) => [row.entityId, row.before, row.after])).toEqual(
         expect.arrayContaining([
           [first, 'false', 'true'],
           [first, 'true', 'false'],
@@ -400,59 +401,44 @@ describe.skipIf(!reachable)('Announcements and Contacts, through the API', () =>
   })
 
   describe('the tenancy guarantee', () => {
-    it('has row-level security and a policy on every table this ticket added', async () => {
-      const added = ['announcements', 'contacts', 'standing_rules']
-
-      const rows = await owner`
-        select c.relname as table, c.relrowsecurity as enabled, count(p.polname) as policies
-        from pg_class c
-        left join pg_policy p on p.polrelid = c.oid
-        where c.relname in ${owner(added)}
-        group by c.relname, c.relrowsecurity
-      `
-
-      expect(rows.map((row) => String(row.table)).sort()).toEqual([...added].sort())
-      expect(
-        Object.fromEntries(
-          rows.map((row) => [
-            String(row.table),
-            { enabled: row.enabled, policies: Number(row.policies) },
-          ]),
-        ),
-      ).toEqual(Object.fromEntries(added.map((table) => [table, { enabled: true, policies: 1 }])))
+    it('fails closed when another organisation database is not provisioned', async () => {
+      const unprovisioned = '00000000-0000-0000-0000-0000000000f0' as OrgId
+      await expect(
+        forOrg(unprovisioned).run((db) => db.select().from(announcements)),
+      ).rejects.toBeInstanceOf(OrgDatabaseNotProvisionedError)
     })
 
     it('sees no Announcement of another organisation', async () => {
-      const elsewhere = '00000000-0000-0000-0000-0000000000ef'
-      await owner`delete from announcements where org_id = ${elsewhere}`
-      await owner`delete from volunteers where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
-      await owner`
-        insert into orgs (id, name, time_zone)
-        values (${elsewhere}, 'Somebody Else', 'America/Chicago')
-      `
-      await seedRescueShiftTypes(owner, elsewhere)
-      const [ghost] = await owner`
-        insert into volunteers (id, org_id, name, email)
-        values (gen_random_uuid(), ${elsewhere}, 'Ghost', 'ghost@barn.test')
-        returning id
-      `
-      await owner`
-        insert into announcements (id, org_id, text, expires_on, authored_by)
-        values (gen_random_uuid(), ${elsewhere}, 'Not ours', '2030-01-01', ${String(ghost?.id)})
-      `
+      const elsewhere = '00000000-0000-0000-0000-0000000000ef' as OrgId
+      await dataDir.provisionOrg(elsewhere, {
+        name: 'Somebody Else',
+        timeZone: 'America/Chicago',
+        seedShiftTypes: true,
+      })
+      try {
+        const ghostId = uuidv7()
+        await forOrg(elsewhere).run(async (db) => {
+          await db.insert(volunteers).values({
+            id: ghostId,
+            name: 'Ghost',
+            email: 'ghost@barn.test',
+          })
+          await db.insert(announcements).values({
+            id: uuidv7(),
+            text: 'Not ours',
+            expiresOn: '2030-01-01',
+            authoredBy: ghostId,
+          })
+        })
 
-      const listed = await get(await reader(), '/announcements')
-      const texts = (listed.body.announcements as Record<string, unknown>[]).map(
-        (announcement) => announcement.text,
-      )
-      expect(texts).not.toContain('Not ours')
-
-      await owner`delete from announcements where org_id = ${elsewhere}`
-      await owner`delete from volunteers where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
+        const listed = await get(await reader(), '/announcements')
+        const texts = (listed.body.announcements as Record<string, unknown>[]).map(
+          (announcement) => announcement.text,
+        )
+        expect(texts).not.toContain('Not ours')
+      } finally {
+        await dataDir.wipeOrg(elsewhere)
+      }
     })
   })
 })

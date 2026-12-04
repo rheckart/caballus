@@ -45,7 +45,7 @@ export interface Generated {
  */
 export async function generateHorizon(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   about: { readonly today: DayString; readonly timeZone: string },
 ): Promise<Recorded<Generated>> {
@@ -112,7 +112,6 @@ export async function generateHorizon(
       .insert(shifts)
       .values({
         id,
-        orgId,
         patternId: pattern.id,
         day: occurrence.day,
         shiftType: pattern.shiftType,
@@ -125,7 +124,7 @@ export async function generateHorizon(
       })
       // Two runs at the same moment: the loser inserts nothing rather than
       // failing the whole generation, which is what makes this safe to repeat.
-      .onConflictDoNothing({ target: [shifts.orgId, shifts.patternId, shifts.day] })
+      .onConflictDoNothing({ target: [shifts.patternId, shifts.day] })
       .returning({ id: shifts.id })
 
     if (inserted.length === 0) continue
@@ -136,7 +135,6 @@ export async function generateHorizon(
     await db.insert(shiftRoster).values(
       roster.map((row) => ({
         id: uuidv7(),
-        orgId,
         shiftId: id,
         volunteerId: row.volunteerId,
         position: row.position,

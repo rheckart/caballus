@@ -30,7 +30,7 @@ export interface DrainedEmailBatch {
 
 export async function enqueueEmailBatch(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   items: readonly OutboxEmailItem[],
 ): Promise<{ readonly batchId: string; readonly queued: number }> {
   const batchId = uuidv7()
@@ -39,7 +39,6 @@ export async function enqueueEmailBatch(
   await db.insert(outboxEmail).values(
     items.map((item) => ({
       id: uuidv7(),
-      orgId,
       batchId,
       kind: item.kind,
       recipient: item.recipient,

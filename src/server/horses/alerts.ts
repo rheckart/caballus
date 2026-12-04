@@ -18,11 +18,12 @@
  * cured, and an app writing an ending with no reason is exactly the row ADR
  * 0024 required a reason to prevent.
  */
-import { eq, inArray, isNull, sql } from 'drizzle-orm'
+import { eq, inArray, isNull } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { alerts, horses, volunteers } from '../../db/schema'
+import { sqliteNow } from '../../db/sqlite-time'
 import { compareAlerts, isAlertKind, type AlertKind } from '../../shared/alerts'
 import { groupBy } from '../../shared/group-by'
 import { log } from '../observability'
@@ -209,7 +210,6 @@ export async function raiseAlert(
   const text = details.text.trim()
   await db.insert(alerts).values({
     id,
-    orgId,
     horseId: details.horseId,
     kind: details.kind,
     text,
@@ -301,7 +301,7 @@ export async function endAlert(
   // ending and the audit entry recording it at two different times.
   const [ended] = await db
     .update(alerts)
-    .set({ endedAt: sql`now()`, endedBy: actorVolunteerId, endingReason: about.reason.trim() })
+    .set({ endedAt: sqliteNow, endedBy: actorVolunteerId, endingReason: about.reason.trim() })
     .where(eq(alerts.id, about.alertId))
     .returning({ endedAt: alerts.endedAt })
 

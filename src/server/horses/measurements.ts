@@ -30,7 +30,7 @@ export interface NewMeasurement {
 /** Appends a measurement. There is no edit and no delete for this tier. */
 export async function recordMeasurement(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   about: NewMeasurement,
 ): Promise<Recorded<{ id: string }>> {
@@ -44,7 +44,6 @@ export async function recordMeasurement(
   const id = uuidv7()
   await db.insert(horseMeasurements).values({
     id,
-    orgId,
     horseId: about.horseId,
     kind: about.kind,
     value: about.value,

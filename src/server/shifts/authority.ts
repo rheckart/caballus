@@ -25,12 +25,46 @@
  */
 import { and, eq, isNull } from 'drizzle-orm'
 
-import { forOrg, type OrgId } from '../../db/for-org'
+import { forOrg, type OrgId, type OrgScopedDatabase } from '../../db/for-org'
 import { shiftRoster } from '../../db/schema'
 import { isShiftPosition } from '../../shared/shifts'
 import { pipelineFor } from '../composition'
 import type { Actor } from '../request-context'
 import { settingsIn } from '../organisation/settings'
+
+/**
+ * Same Shift-Authority check as `holdsShiftAuthority`, running against an
+ * already-open `OrgScopedDatabase` inside an active transaction so domain
+ * writes do not re-enter `forOrg`.
+ */
+export async function holdsShiftAuthorityIn(
+  db: OrgScopedDatabase,
+  orgId: OrgId,
+  actor: Actor,
+  shiftId: string,
+): Promise<boolean> {
+  const [rows, settings] = await Promise.all([
+    db
+      .select({ position: shiftRoster.position })
+      .from(shiftRoster)
+      .where(
+        and(
+          eq(shiftRoster.shiftId, shiftId),
+          eq(shiftRoster.volunteerId, actor.volunteerId),
+          isNull(shiftRoster.endedAt),
+        ),
+      )
+      .limit(1),
+    // Whether this Organisation uses Leads at all (ADR 0031): where it does
+    // not, any live roster row carries the whole set.
+    settingsIn(db, orgId),
+  ])
+
+  const pipeline = pipelineFor(settings)
+  return rows.some(
+    (row) => isShiftPosition(row.position) && pipeline.carriesShiftAuthority(row.position),
+  )
+}
 
 /**
  * Whether this actor holds a standing `lead`, `co_lead` or `acting_lead` row on
@@ -46,27 +80,5 @@ export async function holdsShiftAuthority(
   actor: Actor,
   shiftId: string,
 ): Promise<boolean> {
-  const [rows, settings] = await forOrg(orgId).run((db) =>
-    Promise.all([
-      db
-        .select({ position: shiftRoster.position })
-        .from(shiftRoster)
-        .where(
-          and(
-            eq(shiftRoster.shiftId, shiftId),
-            eq(shiftRoster.volunteerId, actor.volunteerId),
-            isNull(shiftRoster.endedAt),
-          ),
-        )
-        .limit(1),
-      // Whether this Organisation uses Leads at all (ADR 0031): where it does
-      // not, any live roster row carries the whole set.
-      settingsIn(db, orgId),
-    ]),
-  )
-
-  const pipeline = pipelineFor(settings)
-  return rows.some(
-    (row) => isShiftPosition(row.position) && pipeline.carriesShiftAuthority(row.position),
-  )
+  return forOrg(orgId).run((db) => holdsShiftAuthorityIn(db, orgId, actor, shiftId))
 }

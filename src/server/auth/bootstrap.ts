@@ -33,7 +33,14 @@
 import { eq } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
-import { closeDb, forOrg, type OrgId } from '../../db/for-org'
+import {
+  closeDb,
+  forOrg,
+  OrgDatabaseNotProvisionedError,
+  orgDbPath,
+  type OrgId,
+} from '../../db/for-org'
+import { migrateOrgDatabase } from '../../db/migrate'
 import { orgs } from '../../db/schema'
 import { isTimeZone } from '../time'
 import type { Coordinates } from '../weather/providers'
@@ -88,6 +95,8 @@ export async function bootstrap(details: {
     )
   }
 
+  migrateOrgDatabase(orgDbPath(details.orgId))
+
   const inserted = await forOrg(details.orgId).run((db) =>
     db
       .insert(orgs)
@@ -140,13 +149,21 @@ export async function bootstrap(details: {
  * not exist rather than reporting a barn placed nowhere.
  */
 export async function placeBarn(orgId: OrgId, barn: Coordinates): Promise<void> {
-  const placed = await forOrg(orgId).run((db) =>
-    db
-      .update(orgs)
-      .set({ barnLatitude: barn.latitude, barnLongitude: barn.longitude })
-      .where(eq(orgs.id, orgId))
-      .returning({ id: orgs.id }),
-  )
+  let placed: { readonly id: string }[]
+  try {
+    placed = await forOrg(orgId).run((db) =>
+      db
+        .update(orgs)
+        .set({ barnLatitude: barn.latitude, barnLongitude: barn.longitude })
+        .where(eq(orgs.id, orgId))
+        .returning({ id: orgs.id }),
+    )
+  } catch (error) {
+    if (error instanceof OrgDatabaseNotProvisionedError) {
+      throw new Error(`There is no organisation ${orgId} to place a barn for.`, { cause: error })
+    }
+    throw error
+  }
   if (placed.length === 0) throw new Error(`There is no organisation ${orgId} to place a barn for.`)
 }
 

@@ -6,30 +6,29 @@
  *
  * Skipped, loudly, on a machine with no database — see `shifts.test.ts`.
  */
-import postgres from 'postgres'
+import { eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { closeDb, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, OrgDatabaseNotProvisionedError, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { attendance, releaseSignatures, releaseVersions, volunteers } from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { attendanceLedger, shiftList } from '../../shared/api-contract'
 import type { DomainScope } from '../../shared/domain-scopes'
 import type { DayString } from '../../shared/time'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { today, weekdayOf } from '../time'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const FIELD_BARN = '00000000-0000-0000-0000-0000000000ad'
+const OTHER_BARN = '00000000-0000-0000-0000-0000000000ae'
 const TIME_ZONE = 'America/New_York'
 
-describe.skipIf(!reachable)('Attendance, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('Attendance, through the API', () => {
+  let dataDir: TestDataDir
 
   function orgId(): OrgId {
     return servingRescue(FIELD_BARN)
@@ -37,7 +36,7 @@ describe.skipIf(!reachable)('Attendance, through the API', () => {
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -80,41 +79,22 @@ describe.skipIf(!reachable)('Attendance, through the API', () => {
   }
 
   beforeAll(async () => {
-    orgId()
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
-    `
-    await seedRescueShiftTypes(owner, FIELD_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Field Barn Horse Rescue',
+      timeZone: TIME_ZONE,
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
-    await wipe({ keepOrg: true })
+    versionId = null
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
-
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from attendance where org_id = ${FIELD_BARN}`
-    await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_roster where org_id = ${FIELD_BARN}`
-    await owner`delete from shifts where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_pattern_roster where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_patterns where org_id = ${FIELD_BARN}`
-    await owner`delete from release_signatures where org_id = ${FIELD_BARN}`
-    await owner`delete from release_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
-      await owner`delete from orgs where id = ${FIELD_BARN}`
-    }
-  }
 
   function day(): DayString {
     return today(TIME_ZONE)
@@ -124,36 +104,48 @@ describe.skipIf(!reachable)('Attendance, through the API', () => {
 
   async function releaseVersion(): Promise<string> {
     if (versionId !== null) {
-      const rows = await owner`
-        select id from release_versions where id = ${versionId} and org_id = ${FIELD_BARN}
-      `
+      const rows = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: releaseVersions.id })
+          .from(releaseVersions)
+          .where(eq(releaseVersions.id, versionId ?? '')),
+      )
       if (rows.length > 0) return versionId
     }
-    const [row] = await owner`
-      insert into release_versions (id, org_id, label, valid_from, obsoletes_prior, published_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, 'The 2026 text', '2020-01-01', false, null)
-      returning id
-    `
-    versionId = String(row?.id)
-    return versionId
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(releaseVersions).values({
+        id,
+        label: 'The 2026 text',
+        validFrom: '2020-01-01',
+        obsoletesPrior: false,
+        publishedBy: null,
+      }),
+    )
+    versionId = id
+    return id
   }
 
   async function volunteer(name: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email, date_of_birth, oriented_on)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${name},
-              ${`${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`},
-              '1980-05-04', ${day()})
-      returning id
-    `
-    const volunteerId = String(row?.id)
+    const volunteerId = uuidv7()
     const releaseVersionId = await releaseVersion()
-    await owner`
-      insert into release_signatures
-        (id, org_id, volunteer_id, release_version_id, signed_on, by_parent, recorded_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${volunteerId}, ${releaseVersionId}, ${day()}, false,
-              ${volunteerId})
-    `
+    await forOrg(orgId()).run(async (db) => {
+      await db.insert(volunteers).values({
+        id: volunteerId,
+        name,
+        email: `${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`,
+        dateOfBirth: '1980-05-04',
+        orientedOn: day(),
+      })
+      await db.insert(releaseSignatures).values({
+        id: uuidv7(),
+        volunteerId,
+        releaseVersionId,
+        signedOn: day(),
+        byParent: false,
+        recordedBy: volunteerId,
+      })
+    })
     return volunteerId
   }
 
@@ -438,17 +430,23 @@ describe.skipIf(!reachable)('Attendance, through the API', () => {
   })
 
   describe('the tenancy guarantee', () => {
-    it('has row-level security and a policy on the table this ticket added', async () => {
-      const rows = await owner`
-        select c.relname as table, c.relrowsecurity as enabled, count(p.polname) as policies
-        from pg_class c
-        left join pg_policy p on p.polrelid = c.oid
-        where c.relname = 'attendance'
-        group by c.relname, c.relrowsecurity
-      `
-      expect(rows).toHaveLength(1)
-      expect(rows[0]).toMatchObject({ enabled: true })
-      expect(Number(rows[0]?.policies)).toBe(1)
+    it('isolates attendance rows inside each Organisation database and fails closed when unprovisioned', async () => {
+      const desk = await coordinator()
+      await post(desk.api, '/attendance/in', {})
+
+      await expect(
+        forOrg(OTHER_BARN as OrgId).run((db) => db.select().from(attendance)),
+      ).rejects.toBeInstanceOf(OrgDatabaseNotProvisionedError)
+
+      await dataDir.provisionOrg(OTHER_BARN as OrgId, { name: 'Other Barn', timeZone: TIME_ZONE })
+      try {
+        const otherRows = await forOrg(OTHER_BARN as OrgId).run((db) =>
+          db.select().from(attendance),
+        )
+        expect(otherRows).toEqual([])
+      } finally {
+        await dataDir.wipeOrg(OTHER_BARN as OrgId)
+      }
     })
   })
 })

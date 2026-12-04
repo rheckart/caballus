@@ -6,30 +6,29 @@
  *
  * Skipped, loudly, on a machine with no database.
  */
-import postgres from 'postgres'
+import { eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { closeDb, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import { orgs, releaseSignatures, releaseVersions, shifts, volunteers } from '../../db/schema'
+import { sqliteNow } from '../../db/sqlite-time'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { shiftChecklist, shiftList } from '../../shared/api-contract'
 import type { DomainScope } from '../../shared/domain-scopes'
 import type { DayString } from '../../shared/time'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { today, weekdayOf } from '../time'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const HAND_BARN = '00000000-0000-0000-0000-000000000137'
 const TIME_ZONE = 'America/New_York'
 
-describe.skipIf(!reachable)('An Item added by hand, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('An Item added by hand, through the API', () => {
+  let dataDir: TestDataDir
 
   function orgId(): OrgId {
     return servingRescue(HAND_BARN)
@@ -37,7 +36,7 @@ describe.skipIf(!reachable)('An Item added by hand, through the API', () => {
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -80,54 +79,22 @@ describe.skipIf(!reachable)('An Item added by hand, through the API', () => {
   }
 
   beforeAll(async () => {
-    orgId()
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${HAND_BARN}, 'Hand Barn', ${TIME_ZONE})
-    `
-    await seedRescueShiftTypes(owner, HAND_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Hand Barn',
+      timeZone: TIME_ZONE,
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
-    await wipe({ keepOrg: true })
+    versionId = null
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
-
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from shift_notes where org_id = ${HAND_BARN}`
-    await owner`delete from escalation_comments where org_id = ${HAND_BARN}`
-    await owner`delete from escalations where org_id = ${HAND_BARN}`
-    await owner`delete from observations where org_id = ${HAND_BARN}`
-    await owner`delete from attendance where org_id = ${HAND_BARN}`
-    await owner`delete from item_outcomes where org_id = ${HAND_BARN}`
-    await owner`delete from items where org_id = ${HAND_BARN}`
-    await owner`delete from task_assignments where org_id = ${HAND_BARN}`
-    await owner`delete from tasks where org_id = ${HAND_BARN}`
-    await owner`delete from feed_schedule_lines where org_id = ${HAND_BARN}`
-    await owner`delete from feed_schedule_versions where org_id = ${HAND_BARN}`
-    await owner`delete from products where org_id = ${HAND_BARN}`
-    await owner`delete from medication_authority where org_id = ${HAND_BARN}`
-    await owner`delete from audit_entries where org_id = ${HAND_BARN}`
-    await owner`delete from shift_roster where org_id = ${HAND_BARN}`
-    await owner`delete from shifts where org_id = ${HAND_BARN}`
-    await owner`delete from shift_pattern_roster where org_id = ${HAND_BARN}`
-    await owner`delete from shift_patterns where org_id = ${HAND_BARN}`
-    await owner`delete from horses where org_id = ${HAND_BARN}`
-    await owner`delete from release_signatures where org_id = ${HAND_BARN}`
-    await owner`delete from release_versions where org_id = ${HAND_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${HAND_BARN}`
-    await owner`delete from volunteers where org_id = ${HAND_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${HAND_BARN}`
-      await owner`delete from orgs where id = ${HAND_BARN}`
-    }
-  }
 
   function day(): DayString {
     return today(TIME_ZONE)
@@ -137,37 +104,48 @@ describe.skipIf(!reachable)('An Item added by hand, through the API', () => {
 
   async function releaseVersion(): Promise<string> {
     if (versionId !== null) {
-      const rows = await owner`
-        select id from release_versions where id = ${versionId} and org_id = ${HAND_BARN}
-      `
+      const rows = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: releaseVersions.id })
+          .from(releaseVersions)
+          .where(eq(releaseVersions.id, versionId ?? '')),
+      )
       if (rows.length > 0) return versionId
     }
-    const [row] = await owner`
-      insert into release_versions (id, org_id, label, valid_from, obsoletes_prior, published_by)
-      values (gen_random_uuid(), ${HAND_BARN}, 'The 2026 text', '2020-01-01', false, null)
-      returning id
-    `
-    versionId = String(row?.id)
-    return versionId
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(releaseVersions).values({
+        id,
+        label: 'The 2026 text',
+        validFrom: '2020-01-01',
+        obsoletesPrior: false,
+        publishedBy: null,
+      }),
+    )
+    versionId = id
+    return id
   }
 
-  /** Fully rosterable — the gates #34 stands at both doors this file uses. */
   async function volunteer(name: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email, date_of_birth, oriented_on)
-      values (gen_random_uuid(), ${HAND_BARN}, ${name},
-              ${`${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`},
-              '1980-05-04', ${day()})
-      returning id
-    `
-    const volunteerId = String(row?.id)
+    const volunteerId = uuidv7()
     const releaseVersionId = await releaseVersion()
-    await owner`
-      insert into release_signatures
-        (id, org_id, volunteer_id, release_version_id, signed_on, by_parent, recorded_by)
-      values (gen_random_uuid(), ${HAND_BARN}, ${volunteerId}, ${releaseVersionId}, ${day()}, false,
-              ${volunteerId})
-    `
+    await forOrg(orgId()).run(async (db) => {
+      await db.insert(volunteers).values({
+        id: volunteerId,
+        name,
+        email: `${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`,
+        dateOfBirth: '1980-05-04',
+        orientedOn: day(),
+      })
+      await db.insert(releaseSignatures).values({
+        id: uuidv7(),
+        volunteerId,
+        releaseVersionId,
+        signedOn: day(),
+        byParent: false,
+        recordedBy: volunteerId,
+      })
+    })
     return volunteerId
   }
 
@@ -288,7 +266,9 @@ describe.skipIf(!reachable)('An Item added by hand, through the API', () => {
   it('is refused on a closed Shift', async () => {
     const shiftId = await todaysShift()
     const taskId = await darTask()
-    await owner`update shifts set closed_at = now() where id = ${shiftId}`
+    await forOrg(orgId()).run((db) =>
+      db.update(shifts).set({ closedAt: sqliteNow }).where(eq(shifts.id, shiftId)),
+    )
 
     const refused = await post(await horseCareHolder(), '/items/hand', { shiftId, taskId })
 
@@ -319,8 +299,12 @@ describe.skipIf(!reachable)('An Item added by hand, through the API', () => {
       closing: false,
       instructionText: 'Pick hooves.',
     })
-    await owner`update orgs set uses_board = false, uses_medication_authority = false,
-      uses_horse_records = false where id = ${HAND_BARN}`
+    await forOrg(orgId()).run((db) =>
+      db
+        .update(orgs)
+        .set({ usesBoard: false, usesMedicationAuthority: false, usesHorseRecords: false })
+        .where(eq(orgs.id, HAND_BARN)),
+    )
     try {
       const refused = await post(await coordinator(), '/items/hand', {
         shiftId,
@@ -331,20 +315,31 @@ describe.skipIf(!reachable)('An Item added by hand, through the API', () => {
       expect(refused.status).toBe(403)
       expect(refused.body.error).toBe('feature_not_used')
     } finally {
-      await owner`update orgs set uses_board = true, uses_medication_authority = true,
-        uses_horse_records = true where id = ${HAND_BARN}`
+      await forOrg(orgId()).run((db) =>
+        db
+          .update(orgs)
+          .set({ usesBoard: true, usesMedicationAuthority: true, usesHorseRecords: true })
+          .where(eq(orgs.id, HAND_BARN)),
+      )
     }
   })
 
   it('refuses a Pop-up, which writes its own list', async () => {
-    const [popUp] = await owner`
-      insert into shifts (id, org_id, day, shift_type, start_time, target_headcount, staffing_mode, purpose)
-      values (gen_random_uuid(), ${HAND_BARN}, ${day()}, null, '14:00', 2, 'sign_up', 'Hose down')
-      returning id
-    `
+    const popUpId = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(shifts).values({
+        id: popUpId,
+        day: day(),
+        shiftType: null,
+        startTime: '14:00',
+        targetHeadcount: 2,
+        staffingMode: 'sign_up',
+        purpose: 'Hose down',
+      }),
+    )
 
     const refused = await post(await coordinator(), '/items/hand', {
-      shiftId: String(popUp?.id),
+      shiftId: popUpId,
       taskId: await darTask(),
     })
 

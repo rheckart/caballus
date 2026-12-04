@@ -15,11 +15,12 @@
  * re-papering would fire that failure across every roster in the system on a
  * single morning, which is the day the rescue is least able to absorb it.
  */
-import { and, desc, eq, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, isNull } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
 import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { releaseSignatures, releaseVersions, volunteers } from '../../db/schema'
+import { sqliteNow } from '../../db/sqlite-time'
 import { dayString, type DayString } from '../../shared/time'
 import { audit } from './audit'
 import { done, recorded, refused, type Recorded } from './outcome'
@@ -46,7 +47,7 @@ export interface PublishedVersion {
  */
 export async function publishReleaseVersion(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string | null,
   details: {
     readonly label: string
@@ -59,7 +60,6 @@ export async function publishReleaseVersion(
     .insert(releaseVersions)
     .values({
       id,
-      orgId,
       label: details.label.trim(),
       validFrom: details.validFrom,
       obsoletesPrior: details.obsoletesPrior,
@@ -144,7 +144,6 @@ export async function recordReleaseSignature(
     .insert(releaseSignatures)
     .values({
       id,
-      orgId,
       volunteerId: about.volunteerId,
       releaseVersionId: about.releaseVersionId,
       signedOn: about.signedOn,
@@ -190,7 +189,7 @@ export async function revokeReleaseSignature(
 
   await db
     .update(releaseSignatures)
-    .set({ revokedAt: sql`now()`, revokedBy: actorVolunteerId })
+    .set({ revokedAt: sqliteNow, revokedBy: actorVolunteerId })
     .where(eq(releaseSignatures.id, about.signatureId))
 
   await audit(db, orgId, actorVolunteerId, [

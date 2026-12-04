@@ -6,30 +6,36 @@
  * Skipped, loudly, on a machine with no database: `docker compose up -d`,
  * then `psql -f scripts/provision-database.sql` and `npm run db:migrate`.
  */
-import postgres from 'postgres'
+import { eq } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { closeDb, type OrgId } from '../../db/for-org'
-import { postgresIdempotency } from '../../db/idempotency'
+import { forOrg, OrgDatabaseNotProvisionedError, type OrgId } from '../../db/for-org'
+import { sqliteIdempotency } from '../../db/idempotency'
+import {
+  daysOfSupplyReadings,
+  escalations,
+  products,
+  releaseSignatures,
+  releaseVersions,
+  reorders,
+  volunteers,
+} from '../../db/schema'
 import { API_BASE, newIdempotencyKey } from '../../shared/api-client'
 import { reorderList, shiftList, suppliesForecast } from '../../shared/api-contract'
 import type { DomainScope } from '../../shared/domain-scopes'
 import type { DayString } from '../../shared/time'
+import { createTestDataDir, type TestDataDir } from '../../test/org-db'
+import { servingRescue } from '../../test/rescue'
 import { anonymousContext } from '../request-context'
 import { addDays, today, weekdayOf } from '../time'
 import { buildApi } from './app'
-import { servingRescue } from '../../test/rescue'
-import { seedRescueShiftTypes } from '../../test/shift-types'
-
-const applicationUrl = process.env.DATABASE_URL ?? ''
-const ownerUrl = process.env.ADMIN_DATABASE_URL ?? ''
-const reachable = applicationUrl !== '' && ownerUrl !== ''
 
 const FIELD_BARN = '00000000-0000-0000-0000-0000000000f7'
 const TIME_ZONE = 'America/New_York'
 
-describe.skipIf(!reachable)('Days-of-Supply and Reorders, through the API', () => {
-  const owner = postgres(ownerUrl, { max: 1 })
+describe('Days-of-Supply and Reorders, through the API', () => {
+  let dataDir: TestDataDir
 
   function orgId(): OrgId {
     return servingRescue(FIELD_BARN)
@@ -37,7 +43,7 @@ describe.skipIf(!reachable)('Days-of-Supply and Reorders, through the API', () =
 
   function apiAs(volunteerId: string, scopes: readonly DomainScope[]) {
     return buildApi({
-      idempotency: postgresIdempotency(),
+      idempotency: sqliteIdempotency(),
       context: (request) => ({
         ...anonymousContext(request),
         actor: { volunteerId, domainScopes: scopes },
@@ -79,53 +85,22 @@ describe.skipIf(!reachable)('Days-of-Supply and Reorders, through the API', () =
   }
 
   beforeAll(async () => {
-    orgId()
-    await wipe()
-    await owner`
-      insert into orgs (id, name, time_zone)
-      values (${FIELD_BARN}, 'Field Barn Horse Rescue', ${TIME_ZONE})
-    `
-    await seedRescueShiftTypes(owner, FIELD_BARN)
+    dataDir = createTestDataDir()
+    await dataDir.provisionOrg(orgId(), {
+      name: 'Field Barn Horse Rescue',
+      timeZone: TIME_ZONE,
+      seedShiftTypes: true,
+    })
   })
 
   afterEach(async () => {
-    await wipe({ keepOrg: true })
+    versionId = null
+    await dataDir.wipeOrg(orgId(), { keepOrg: true })
   })
 
   afterAll(async () => {
-    await wipe()
-    await owner.end()
-    await closeDb()
+    await dataDir.cleanup()
   })
-
-  async function wipe({ keepOrg = false }: { keepOrg?: boolean } = {}): Promise<void> {
-    await owner`delete from reorder_comments where org_id = ${FIELD_BARN}`
-    await owner`delete from reorders where org_id = ${FIELD_BARN}`
-    await owner`delete from days_of_supply_readings where org_id = ${FIELD_BARN}`
-    await owner`delete from escalation_comments where org_id = ${FIELD_BARN}`
-    await owner`delete from escalations where org_id = ${FIELD_BARN}`
-    await owner`delete from observations where org_id = ${FIELD_BARN}`
-    await owner`delete from attendance where org_id = ${FIELD_BARN}`
-    await owner`delete from audit_entries where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_lines where org_id = ${FIELD_BARN}`
-    await owner`delete from feed_schedule_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from horses where org_id = ${FIELD_BARN}`
-    await owner`delete from products where org_id = ${FIELD_BARN}`
-    await owner`delete from suppliers where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_roster where org_id = ${FIELD_BARN}`
-    await owner`delete from shifts where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_pattern_roster where org_id = ${FIELD_BARN}`
-    await owner`delete from shift_patterns where org_id = ${FIELD_BARN}`
-    await owner`delete from release_signatures where org_id = ${FIELD_BARN}`
-    await owner`delete from release_versions where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteer_roles where org_id = ${FIELD_BARN}`
-    await owner`delete from idempotency_keys where org_id = ${FIELD_BARN}`
-    await owner`delete from volunteers where org_id = ${FIELD_BARN}`
-    if (!keepOrg) {
-      await owner`delete from shift_types where org_id = ${FIELD_BARN}`
-      await owner`delete from orgs where id = ${FIELD_BARN}`
-    }
-  }
 
   function day(): DayString {
     return today(TIME_ZONE)
@@ -135,36 +110,48 @@ describe.skipIf(!reachable)('Days-of-Supply and Reorders, through the API', () =
 
   async function releaseVersion(): Promise<string> {
     if (versionId !== null) {
-      const rows = await owner`
-        select id from release_versions where id = ${versionId} and org_id = ${FIELD_BARN}
-      `
+      const rows = await forOrg(orgId()).run((db) =>
+        db
+          .select({ id: releaseVersions.id })
+          .from(releaseVersions)
+          .where(eq(releaseVersions.id, versionId ?? '')),
+      )
       if (rows.length > 0) return versionId
     }
-    const [row] = await owner`
-      insert into release_versions (id, org_id, label, valid_from, obsoletes_prior, published_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, 'The 2026 text', '2020-01-01', false, null)
-      returning id
-    `
-    versionId = String(row?.id)
-    return versionId
+    const id = uuidv7()
+    await forOrg(orgId()).run((db) =>
+      db.insert(releaseVersions).values({
+        id,
+        label: 'The 2026 text',
+        validFrom: '2020-01-01',
+        obsoletesPrior: false,
+        publishedBy: null,
+      }),
+    )
+    versionId = id
+    return id
   }
 
   async function volunteer(name: string): Promise<string> {
-    const [row] = await owner`
-      insert into volunteers (id, org_id, name, email, date_of_birth, oriented_on)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${name},
-              ${`${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`},
-              '1980-05-04', ${day()})
-      returning id
-    `
-    const volunteerId = String(row?.id)
+    const volunteerId = uuidv7()
     const releaseVersionId = await releaseVersion()
-    await owner`
-      insert into release_signatures
-        (id, org_id, volunteer_id, release_version_id, signed_on, by_parent, recorded_by)
-      values (gen_random_uuid(), ${FIELD_BARN}, ${volunteerId}, ${releaseVersionId}, ${day()}, false,
-              ${volunteerId})
-    `
+    await forOrg(orgId()).run(async (db) => {
+      await db.insert(volunteers).values({
+        id: volunteerId,
+        name,
+        email: `${name.toLowerCase().replace(/\s/g, '-')}-${newIdempotencyKey()}@barn.test`,
+        dateOfBirth: '1980-05-04',
+        orientedOn: day(),
+      })
+      await db.insert(releaseSignatures).values({
+        id: uuidv7(),
+        volunteerId,
+        releaseVersionId,
+        signedOn: day(),
+        byParent: false,
+        recordedBy: volunteerId,
+      })
+    })
     return volunteerId
   }
 
@@ -357,9 +344,12 @@ describe.skipIf(!reachable)('Days-of-Supply and Reorders, through the API', () =
       const listed = suppliesForecast.parse((await get(await reader(), '/supplies')).body)
       expect(listed.products.find((product) => product.productId === productId)).toBeUndefined()
 
-      const kept = await owner`
-        select days_remaining from days_of_supply_readings where product_id = ${productId}
-      `
+      const kept = await forOrg(orgId()).run((db) =>
+        db
+          .select({ daysRemaining: daysOfSupplyReadings.daysRemaining })
+          .from(daysOfSupplyReadings)
+          .where(eq(daysOfSupplyReadings.productId, productId)),
+      )
       expect(kept).toHaveLength(1)
     })
   })
@@ -568,10 +558,13 @@ describe.skipIf(!reachable)('Days-of-Supply and Reorders, through the API', () =
       expect(closedReorder.status).toBe(204)
 
       // Closing the Reorder never touches the Escalation it was created from.
-      const stillOpenEscalation = await owner`
-        select closed_at from escalations where id = ${escalationId}
-      `
-      expect(stillOpenEscalation[0]?.closed_at).toBeNull()
+      const stillOpenEscalation = await forOrg(orgId()).run((db) =>
+        db
+          .select({ closedAt: escalations.closedAt })
+          .from(escalations)
+          .where(eq(escalations.id, escalationId)),
+      )
+      expect(stillOpenEscalation[0]?.closedAt).toBeNull()
 
       const listed = reorderList.parse((await get(await reader(), '/reorders')).body)
       const row = listed.reorders.find((reorder) => reorder.id === reorderId)
@@ -591,26 +584,11 @@ describe.skipIf(!reachable)('Days-of-Supply and Reorders, through the API', () =
   })
 
   describe('the tenancy guarantee', () => {
-    it('has row-level security and a policy on every table this ticket added', async () => {
-      const added = ['days_of_supply_readings', 'reorders', 'reorder_comments']
-
-      const rows = await owner`
-        select c.relname as table, c.relrowsecurity as enabled, count(p.polname) as policies
-        from pg_class c
-        left join pg_policy p on p.polrelid = c.oid
-        where c.relname in ${owner(added)}
-        group by c.relname, c.relrowsecurity
-      `
-
-      expect(rows.map((row) => String(row.table)).sort()).toEqual([...added].sort())
-      expect(
-        Object.fromEntries(
-          rows.map((row) => [
-            String(row.table),
-            { enabled: row.enabled, policies: Number(row.policies) },
-          ]),
-        ),
-      ).toEqual(Object.fromEntries(added.map((table) => [table, { enabled: true, policies: 1 }])))
+    it('fails closed when another organisation database is not provisioned', async () => {
+      const unprovisioned = '00000000-0000-0000-0000-0000000000f9' as OrgId
+      await expect(
+        forOrg(unprovisioned).run((db) => db.select().from(reorders)),
+      ).rejects.toBeInstanceOf(OrgDatabaseNotProvisionedError)
     })
 
     it('sees no Reorder of another organisation', async () => {
@@ -619,33 +597,40 @@ describe.skipIf(!reachable)('Days-of-Supply and Reorders, through the API', () =
       const opened = await post(holder.api, '/reorders', { productId })
       const reorderId = opened.body.reorderId as string
 
-      const elsewhere = '00000000-0000-0000-0000-0000000000f8'
-      await owner`delete from reorders where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
-      await owner`
-        insert into orgs (id, name, time_zone)
-        values (${elsewhere}, 'Somebody Else', 'America/Chicago')
-      `
-      await seedRescueShiftTypes(owner, elsewhere)
-      const [otherProduct] = await owner`
-        insert into products (id, org_id, name, kind, prescription)
-        values (gen_random_uuid(), ${elsewhere}, 'Not Ours', 'feed', false)
-        returning id
-      `
-      await owner`
-        insert into reorders (id, org_id, product_id, opened_by)
-        values (gen_random_uuid(), ${elsewhere}, ${otherProduct?.id}, ${holder.volunteerId})
-      `
+      const elsewhere = '00000000-0000-0000-0000-0000000000f8' as OrgId
+      await dataDir.provisionOrg(elsewhere, {
+        name: 'Somebody Else',
+        timeZone: 'America/Chicago',
+        seedShiftTypes: true,
+      })
+      try {
+        const otherProductId = uuidv7()
+        const otherVolunteerId = uuidv7()
+        await forOrg(elsewhere).run(async (db) => {
+          await db.insert(volunteers).values({
+            id: otherVolunteerId,
+            name: 'Other Holder',
+            email: 'other@elsewhere.test',
+          })
+          await db.insert(products).values({
+            id: otherProductId,
+            name: 'Not Ours',
+            kind: 'feed',
+            prescription: false,
+          })
+          await db.insert(reorders).values({
+            id: uuidv7(),
+            productId: otherProductId,
+            openedBy: otherVolunteerId,
+          })
+        })
 
-      const listed = reorderList.parse((await get(await reader(), '/reorders')).body)
-      expect(listed.reorders.map((reorder) => reorder.id)).toContain(reorderId)
-      expect(listed.reorders.map((reorder) => reorder.productId)).not.toContain(otherProduct?.id)
-
-      await owner`delete from reorders where org_id = ${elsewhere}`
-      await owner`delete from products where org_id = ${elsewhere}`
-      await owner`delete from shift_types where org_id = ${elsewhere}`
-      await owner`delete from orgs where id = ${elsewhere}`
+        const listed = reorderList.parse((await get(await reader(), '/reorders')).body)
+        expect(listed.reorders.map((reorder) => reorder.id)).toContain(reorderId)
+        expect(listed.reorders.map((reorder) => reorder.productId)).not.toContain(otherProductId)
+      } finally {
+        await dataDir.wipeOrg(elsewhere)
+      }
     })
   })
 })

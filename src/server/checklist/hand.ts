@@ -53,7 +53,7 @@ export function handKey(itemId: string): string {
 
 export async function addItemByHand(
   db: OrgScopedDatabase,
-  orgId: OrgId,
+  _orgId: OrgId,
   actorVolunteerId: string,
   adding: {
     readonly shiftId: string
@@ -135,7 +135,6 @@ export async function addItemByHand(
   const id = uuidv7()
   await db.insert(items).values({
     id,
-    orgId,
     day: shift.day,
     shiftId: shift.id,
     kind: 'task',
