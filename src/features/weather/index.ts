@@ -27,11 +27,33 @@ export const weatherFeature: FeatureModule = {
   ],
   setupSteps: [
     {
-      id: 'weather',
-      title: 'Set weather thresholds',
-      description: 'Configure temperature thresholds for weather-gated tasks.',
+      id: 'weather_thresholds',
+      stage: 'basics',
+      title: 'Place barn & set Condition Thresholds',
+      description:
+        'Confirm your barn coordinates and configure temperature Thresholds for weather-gated Conditions.',
+      owner: 'weather',
+      requiredScopes: ['horse_care'],
+      dependsOn: [],
+      skippable: true,
+      requiredForReadiness: false,
+      mode: 'deep_link',
       to: '/admin/thresholds',
-      order: 40,
+      order: 180,
+      evaluate: (snapshot) => {
+        const completed = snapshot.hasBarnCoordinates && snapshot.defaultThresholdCount >= 1
+        let summary: string
+        if (!snapshot.hasBarnCoordinates && snapshot.defaultThresholdCount === 0) {
+          summary = 'Barn coordinates not placed yet and no Thresholds set'
+        } else if (!snapshot.hasBarnCoordinates) {
+          summary = `${snapshot.defaultThresholdCount} default Threshold${snapshot.defaultThresholdCount === 1 ? '' : 's'} set; barn coordinates still needed via bootstrap`
+        } else if (snapshot.defaultThresholdCount === 0) {
+          summary = 'Barn coordinates placed; set Condition Thresholds'
+        } else {
+          summary = `Barn placed · ${snapshot.defaultThresholdCount} default Threshold${snapshot.defaultThresholdCount === 1 ? '' : 's'} set`
+        }
+        return { completed, summary }
+      },
     },
   ],
 }

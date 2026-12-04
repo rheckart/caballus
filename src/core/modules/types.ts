@@ -11,6 +11,7 @@ import type { TaskSubjectKind } from '../../shared/materialization'
 import type { NavigationGroup } from '../../shared/navigation'
 import type { RosterGap, VolunteerGates } from '../../shared/rostering'
 import type { Feature, Setting, Settings } from '../../shared/settings'
+import type { SetupStepDefinition } from '../../shared/setup'
 import type { CloseBlocker, CloseBlockerCounts } from '../../shared/shift-close'
 import type { ShiftPosition } from '../../shared/shifts'
 import type { StaffingGap, StaffingMember, StaffingSubject } from '../../shared/staffing'
@@ -33,6 +34,7 @@ export type CapabilityId =
 
 export type DeskSlotName =
   | 'home_warnings'
+  | 'home_setup'
   | 'shift_roster_badges'
   | 'shift_checklist_badges'
   | 'shift_close_blockers'
@@ -132,16 +134,17 @@ export interface ConditionalItem<T extends string> {
   readonly enabledWhen?: (orgSettings: Settings) => boolean
 }
 
-export interface SetupStepContribution {
-  readonly id: string
-  readonly title: string
-  readonly description: string
-  readonly to: string
-  readonly order: number
-  readonly enabledWhen?: (orgSettings: Settings) => boolean
+export type SetupStepContribution = SetupStepDefinition
+
+/**
+ * Extension hook implemented by Feature modules contributing Organisation Setup
+ * steps (ADR 0033, ADR 0034). Disabled Features emit zero steps.
+ */
+export interface ISetupStepContributor {
+  readonly setupSteps?: readonly SetupStepContribution[]
 }
 
-export interface FeatureModule {
+export interface FeatureModule extends ISetupStepContributor {
   readonly id: Feature
   readonly settings: readonly Setting[]
   readonly needs: readonly Feature[]
@@ -170,5 +173,4 @@ export interface FeatureModule {
   readonly materializationContributors?: readonly MaterializationContributor[]
   readonly conditionEvaluator?: ConditionEvaluatorContribution
   readonly tickGuards?: readonly TickGuard[]
-  readonly setupSteps?: readonly SetupStepContribution[]
 }
