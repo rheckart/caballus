@@ -218,6 +218,19 @@ export const ACCOUNT_DESTINATION = {
 } as const satisfies Omit<Destination, 'group'>
 
 /**
+ * Organisation Setup Destination (ADR 0034, honoring ADR 0026): Admin-only
+ * for setup-capable Officers (`grants`, `roster`, `horse_care`), never offered
+ * to plain Workers. Registered in `DESTINATIONS` alongside `src/routes/setup.tsx`.
+ */
+export const SETUP_DESTINATION = {
+  to: '/setup',
+  label: 'Organisation Setup',
+  group: 'admin',
+  feature: null,
+  scopes: ['grants', 'roster', 'horse_care'],
+} as const satisfies Destination
+
+/**
  * A group and the Destinations in it that this person is offered, or nothing.
  *
  * A group with no Destinations left is **absent from the answer entirely**

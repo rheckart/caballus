@@ -15,6 +15,14 @@ import {
   type VolunteerGates,
 } from '../../shared/rostering'
 import type { Feature, Settings } from '../../shared/settings'
+import {
+  SETUP_STAGE_IDS,
+  evaluateSetup,
+  type SetupDomainSnapshot,
+  type SetupState,
+  type SetupStepDependency,
+  type SetupStepOwner,
+} from '../../shared/setup'
 import type { CloseBlocker, CloseBlockerCounts, CloseBlockerKind } from '../../shared/shift-close'
 import type { ShiftPosition } from '../../shared/shifts'
 import {
@@ -397,11 +405,72 @@ export class ActiveModulePipeline {
   }
 
   get setupSteps(): readonly SetupStepContribution[] {
-    return this.modules
-      .flatMap((module) => module.setupSteps ?? [])
-      .filter((step) => step.enabledWhen === undefined || step.enabledWhen(this.orgSettings))
-      .sort((left, right) => left.order - right.order)
+    const byId = new Map<string, SetupStepContribution>()
+
+    for (const module of this.modules) {
+      for (const step of module.setupSteps ?? []) {
+        if (step.enabledWhen !== undefined && !step.enabledWhen(this.orgSettings)) continue
+        const existing = byId.get(step.id)
+        if (existing === undefined) {
+          byId.set(step.id, {
+            ...step,
+            owners: step.owners ?? [step.owner],
+          })
+        } else {
+          byId.set(step.id, {
+            ...existing,
+            owners: mergeUnique<SetupStepOwner>(
+              existing.owners ?? [existing.owner],
+              step.owners ?? [step.owner],
+            ),
+            requiredScopes: mergeUnique<DomainScope>(existing.requiredScopes, step.requiredScopes),
+            dependsOn: mergeDependencies(existing.dependsOn, step.dependsOn),
+            skippable: existing.skippable && step.skippable,
+            requiredForReadiness: existing.requiredForReadiness || step.requiredForReadiness,
+            order: Math.min(existing.order, step.order),
+          })
+        }
+      }
+    }
+
+    return [...byId.values()].sort((left, right) => {
+      const stageDelta = SETUP_STAGE_IDS.indexOf(left.stage) - SETUP_STAGE_IDS.indexOf(right.stage)
+      if (stageDelta !== 0) return stageDelta
+      return left.order - right.order
+    })
   }
+
+  evaluateSetup(snapshot: SetupDomainSnapshot, heldScopes: readonly DomainScope[]): SetupState {
+    return evaluateSetup({
+      featureSteps: this.setupSteps,
+      snapshot,
+      settings: this.orgSettings,
+      heldScopes,
+      context: {
+        includesFeedScheduleWork: this.includesFeedScheduleMaterialization,
+        allowedWhiteboardPanels: this.allowedWhiteboardPanels,
+      },
+    })
+  }
+}
+
+function mergeUnique<T>(first: readonly T[], second: readonly T[]): readonly T[] {
+  const result: T[] = []
+  for (const item of [...first, ...second]) {
+    if (!result.includes(item)) result.push(item)
+  }
+  return result
+}
+
+function mergeDependencies(
+  first: readonly SetupStepDependency[],
+  second: readonly SetupStepDependency[],
+): readonly SetupStepDependency[] {
+  const byId = new Map<string, SetupStepDependency>()
+  for (const dep of [...first, ...second]) {
+    if (!byId.has(dep.stepId)) byId.set(dep.stepId, dep)
+  }
+  return [...byId.values()]
 }
 
 function orderIndex(order: readonly string[], item: string): number {
