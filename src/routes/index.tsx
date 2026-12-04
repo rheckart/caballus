@@ -53,7 +53,7 @@
  * HTML. It is a hint and never the truth: a stale cookie still renders the
  * skeleton and `/home`'s answer still decides, exactly as before.
  */
-import { Link, createFileRoute, useLoaderData } from '@tanstack/react-router'
+import { Link, createFileRoute, useLoaderData, useNavigate } from '@tanstack/react-router'
 import { createIsomorphicFn } from '@tanstack/react-start'
 import { getStartContext } from '@tanstack/start-storage-context'
 import { Pencil } from 'lucide-react'
@@ -62,6 +62,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Actions, Field, Fields, WideField } from '../components/forms'
 import { Landing } from '../components/landing'
 import { Refusal } from '../components/refusal'
+import { HomeSetupCard } from '../components/setup/home-setup-card'
 import { UrgentSend } from '../components/urgent-send'
 import { Alert, AlertTitle } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
@@ -281,11 +282,13 @@ function Home() {
   // harness mounts this component on a route of its own, which has no loader
   // and answers `undefined` — and undefined means *asking*, as it always did.
   const loaded = useLoaderData({ strict: false }) as { carriesSession?: boolean } | undefined
+  const navigate = useNavigate()
   const [state, setState] = useState<State>(
     loaded?.carriesSession === false ? { state: 'signed-out' } : { state: 'asking' },
   )
   const [problem, setProblem] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
+  const [dismissingSetup, setDismissingSetup] = useState(false)
 
   const load = useCallback(async () => {
     // Through the typed client, so the answer is parsed against the same
@@ -322,6 +325,7 @@ function Home() {
   )
 
   const page = state.state === 'ready' ? state.page : null
+  const shouldRedirectToSetup = page?.setup.officer?.shouldRedirectToSetup === true
   const quiet =
     page !== null &&
     page.nextShift === null &&
@@ -329,12 +333,22 @@ function Home() {
     page.cover.length === 0 &&
     page.escalations.length === 0
 
+  // ADR 0034: Setup-capable Officers on a brand-new Organisation before
+  // operational readiness land directly on `/setup` instead of an empty Home +
+  // announcement composer. Established Organisations (`hasClosedShift` or
+  // `setupDismissedAt`) never redirect.
+  useEffect(() => {
+    if (!shouldRedirectToSetup) return
+    void navigate({ to: '/setup', replace: true })
+  }, [shouldRedirectToSetup, navigate])
+
   // The public page, and the whole of what a visitor with no session sees
   // (#75, ADR 0028). Not a variation on the dashboard — a different screen,
   // because the reader is a carrier's vetting reviewer as often as it is
   // somebody the rescue has just told about the app, and neither of them has
   // any use for four empty sections.
   if (state.state === 'signed-out') return <Landing />
+  if (shouldRedirectToSetup) return null
 
   return (
     <main>
@@ -392,10 +406,25 @@ function Home() {
             </Alert>
           )}
 
+          {page.setup.officer !== null && page.setup.officer.showSetupCard && (
+            <HomeSetupCard
+              completedCount={page.setup.officer.completedCount}
+              totalCount={page.setup.officer.totalCount}
+              pending={dismissingSetup}
+              onDismiss={() => {
+                setDismissingSetup(true)
+                void act(() => client.post('/setup/dismiss', {})).finally(() => {
+                  setDismissingSetup(false)
+                })
+              }}
+            />
+          )}
+
           {quiet && (
             <p className="text-base text-muted-foreground">
-              Nothing needs you right now — no shift coming up, nothing posted, nothing short and
-              nothing open.
+              {page.setup.officer === null && page.setup.orgStillSettingUp
+                ? `${page.organisation} is still getting set up — your upcoming shifts will appear here once scheduled.`
+                : 'Nothing needs you right now — no shift coming up, nothing posted, nothing short and nothing open.'}
             </p>
           )}
 

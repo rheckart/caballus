@@ -46,8 +46,10 @@ import { CalendarDays, House, Package, PawPrint, Phone } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 
 import { Navigation } from '../components/navigation'
+import { SetupReturnBar } from '../components/setup/return-bar'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '../components/ui/sidebar'
 import { ApiError, client } from '../shared/api-client'
+import { isSetupCapable } from '../shared/setup'
 import { THEME_HEAD_SCRIPT, applyTheme } from '../shared/theme'
 import { isInUse, RESCUE_SHAPE } from '../shared/settings'
 import appCss from '../styles/tailwind.css?url'
@@ -174,6 +176,7 @@ export const SHELL_REFRESH_EVENT = 'caballus:shell-refresh'
  */
 export function Shell() {
   const path = useRouterState({ select: (state) => state.location.pathname })
+  const searchStr = useRouterState({ select: (state) => state.location.searchStr })
   const [reader, setReader] = useState<Reader>({ state: 'asking' })
 
   // Client-side navigation onto or off `/board` re-answers the theme, because
@@ -217,6 +220,11 @@ export function Shell() {
   }
 
   const me = reader.state === 'signed-in' ? reader.me : null
+  const fromSetup =
+    path !== '/setup' &&
+    new URLSearchParams(searchStr).get('from') === 'setup' &&
+    me !== null &&
+    isSetupCapable(me.domainScopes)
 
   return (
     <SidebarProvider>
@@ -242,6 +250,8 @@ export function Shell() {
             Caballus
           </Link>
         </header>
+
+        {fromSetup && <SetupReturnBar path={path} />}
 
         <Outlet />
 

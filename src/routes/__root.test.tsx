@@ -172,3 +172,85 @@ describe('whether the shell is drawn at all', () => {
     })
   })
 })
+
+describe('the ?from=setup return bar and Organisation Setup nav (ADR 0034)', () => {
+  const setupSummary = {
+    today: '2026-08-18',
+    organisation: 'Meadowbrook Farm',
+    timeZone: 'America/New_York',
+    settings: RESCUE_SHAPE,
+    activeFeatures: [],
+    allowedWhiteboardPanels: ['hay', 'contacts', 'rules'],
+    allowedTaskSubjects: ['space', 'rescue'],
+    isOperationallyReady: false,
+    shouldRedirectToSetup: true,
+    showSetupCard: false,
+    hasClosedShift: false,
+    dismissedAt: null,
+    dismissedBy: null,
+    skippedSteps: [],
+    completedCount: 3,
+    skippedCount: 0,
+    totalCount: 7,
+    remainingSteps: [],
+    nextUpcomingShiftId: null,
+    starterShiftTypeSuggestions: [],
+    environment: {
+      hasBarnCoordinates: false,
+      boardTokenConfigured: false,
+      smsSenderConfigured: false,
+      reachableWorkerCount: 0,
+      activeWorkerCount: 1,
+    },
+    stages: [],
+  }
+
+  it('shows the slim return bar with progress count when a setup-capable Officer visits ?from=setup', async () => {
+    stubApi({
+      '/me': me(['roster']),
+      '/setup': setupSummary,
+    })
+    renderRoutes(
+      [
+        { path: '/admin/shift-patterns', component: Shell },
+        ...elsewhere.filter((route) => route.path !== '/admin/shift-patterns'),
+      ],
+      '/admin/shift-patterns?from=setup',
+    )
+
+    const backLink = await screen.findByRole('link', { name: 'Back to Setup — 3 of 7 done' })
+    expect(backLink.getAttribute('href')).toBe('/setup')
+    const bar = sidebar() as HTMLElement
+    expect(within(bar).getByRole('link', { name: 'Organisation Setup' })).toBeTruthy()
+  })
+
+  it('omits the return bar when ?from=setup is absent', async () => {
+    stubApi({ '/me': me(['roster']) })
+    renderRoutes(
+      [
+        { path: '/admin/shift-patterns', component: Shell },
+        ...elsewhere.filter((route) => route.path !== '/admin/shift-patterns'),
+      ],
+      '/admin/shift-patterns',
+    )
+
+    await screen.findByRole('button', { name: 'Sign out' })
+    expect(screen.queryByRole('link', { name: /Back to Setup/i })).toBeNull()
+  })
+
+  it('never shows the return bar or Organisation Setup nav to a plain Worker even with ?from=setup', async () => {
+    stubApi({ '/me': me([]) })
+    renderRoutes(
+      [
+        { path: '/shifts', component: Shell },
+        ...elsewhere.filter((route) => route.path !== '/shifts'),
+      ],
+      '/shifts?from=setup',
+    )
+
+    await screen.findByRole('button', { name: 'Sign out' })
+    expect(screen.queryByRole('link', { name: /Back to Setup/i })).toBeNull()
+    const bar = sidebar() as HTMLElement
+    expect(within(bar).queryByRole('link', { name: 'Organisation Setup' })).toBeNull()
+  })
+})

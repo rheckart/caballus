@@ -111,6 +111,13 @@ export const DESTINATIONS = [
   { to: '/history', label: 'History', group: 'general', feature: null, scopes: [] },
 
   {
+    to: '/setup',
+    label: 'Organisation Setup',
+    group: 'admin',
+    feature: null,
+    scopes: ['grants', 'roster', 'horse_care'],
+  },
+  {
     to: '/admin/volunteers',
     label: 'Volunteers',
     group: 'admin',
