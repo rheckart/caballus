@@ -112,11 +112,11 @@ Forty-six tables, with Short as four columns on `shifts` rather than a table of 
 
 Three things about signing in that are easy to get wrong twice. **A session cannot outlive 400 days** — RFC 6265bis caps the cookie and browsers enforce it — so "permanent" is a year, and the _row_ is refreshed on use while the cookie is not: `ApiResponse` deliberately cannot carry a header (ADR 0020), so nothing applies Better Auth's refresh cookie and a volunteer signs in again about once a year. That is a known gap, written down in `src/server/auth/auth.ts`, and closing it is a question about the response layer. **`requestCode` mints and sends the code itself** rather than letting Better Auth's `sendVerificationOTP` do it: that path swallows the sender's failure and answers `sent: true` for a message that never left, which with email as the only channel (ADR 0009) is a volunteer standing in a barn waiting. And **`actorForUser` is where membership is decided** — a revoked Account and a removed Volunteer are both refused there, because that is the read every request makes and it is what makes removal bite on the next request rather than whenever something forces a refresh.
 
-The stack is decided and is not open by default: TypeScript end to end, TanStack Start on Postgres 18 through Drizzle, deployed as one container (ADR 0007). Read `docs/adr/` before designing anything; the ADRs are decisions, not notes.
+The stack is decided and is not open by default: TypeScript end to end, TanStack Start on per-Organisation SQLite through Drizzle + Litestream v0.5, deployed as one app container with a Litestream sidecar (ADR 0007, ADR 0033). Read `docs/adr/` before designing anything; the ADRs are decisions, not notes.
 
 **The guardrails are armed, and they are not negotiable.** ADR 0016 puts seven invariants in `eslint.config.ts` — under **seven** exemptions covering ten paths as of #33, and both counts are asserted by `npm run lint:fixtures`, so widening one breaks the build — and seven more in the types of `src/server/api/route.ts` — a handler declares its authorization; every contract entry names the Feature it belongs to or `null` (ADR 0031); a write's payload and key come from the contract rather than from the call site (ADR 0021), so a keyless write is unwritable; a mutation answers with an `ApiResponse`, which only `src/server/api/answer.ts` builds — `json` and `noContent` for a handler, `rebuild` for the replay, so a stored answer comes back exactly rather than approximately; every path and answer shape is one `src/shared/api-contract.ts` declares, on the server and on the phone alike; a write's authorization names a person, so the Board's cannot be spelled on one (ADR 0022); and a read's is settled by the session alone, so Shift Authority — half of which is a join against the `shiftId` a _payload_ names — cannot be spelled on one, while a write that does declare it must accept a `shiftId` (#40). The seventh is ADR 0025's and is the first bought rather than hand-written: `better-tailwindcss/no-unknown-classes`, resolved against `src/styles/tailwind.css` so the `@theme` and its checker cannot drift, on `**/*.tsx` and with no exemption. It exists because Tailwind has no failure mode for a class it does not know — `text-brnad-500` renders nothing and tests green, and so does `bg-canvas-soft`, a real `app.css` token until #63 deleted the file. A `PostToolUse` hook runs the seven on every file write and blocks on a violation. There are no `eslint-disable` comments — `noInlineConfig` is on — and the only way to exempt code is a path override in `eslint.config.ts` with a reason. If a rule fires, the fix is the alternative its message names, never a way around it. The same hook also checks whatever file was just written, on any path, for a literal control byte — the one invariant that passes ADR 0016's test but is outside what an AST selector can see (#29); `npm run check:control-bytes` asserts the same repo-wide in `verify`.
 
-**The local gate matches ADR 0007's description of it, as of its #27 amendment, and CI is no longer aspirational.** Husky's pre-commit runs Prettier on staged files through lint-staged; pre-push runs `npm run verify`. Prettier and ESLint do not fight — `eslint-config-prettier` turns off any stylistic rule that would disagree, though nothing in this config sets one yet. **`.github/workflows/ci.yml` runs `verify` against a real Postgres 18 on every push and publishes an image to `ghcr.io/rheckart/caballus` from `main`; `deploy.yml` takes traffic and is dispatched by a person, never by a push**, because ADR 0007 makes migrations a deliberate step. CI runs on GitHub's hosted runners: the repository moved from the self-hosted Forgejo after its database lost ten days of records on 2026-09-12, which is amended into ADR 0007, and the VPS still only ever pulls. The whole of it, including what is deliberately still missing — 1Password rotation, SMTP, monitoring — is `docs/deploy.md`, and the stack the box runs is `deploy/`. **Backups are pushed from the VPS, never pulled home** (#73, ADR 0006): `deploy/backup.sh` under three systemd timers dumps to S4 every fifteen minutes, prunes past thirty days nightly and restores last night's into a scratch database; each success writes a stamp `/health` reads through `scripts/backup-freshness.mjs`, and a stale one is a 503 — which is why `deploy.sh` and the Dockerfile's healthcheck read `database` out of the body rather than the status, so a broken backup never rolls back a working image.
+**The local gate matches ADR 0007's description of it, as of its #27 amendment, and CI is no longer aspirational.** Husky's pre-commit runs Prettier on staged files through lint-staged; pre-push runs `npm run verify`. Prettier and ESLint do not fight — `eslint-config-prettier` turns off any stylistic rule that would disagree, though nothing in this config sets one yet. **`.github/workflows/ci.yml` runs `verify` on every push (including a Postgres 18 service during Phase 3 solely for the `db:export-pg` rehearsal) and publishes an image to `ghcr.io/rheckart/caballus` from `main`; `deploy.yml` takes traffic and is dispatched by a person, never by a push**, because ADR 0007 makes migrations a deliberate step. CI runs on GitHub's hosted runners: the repository moved from the self-hosted Forgejo after its database lost ten days of records on 2026-09-12, which is amended into ADR 0007, and the VPS still only ever pulls. The whole of it, including what is deliberately still missing — 1Password rotation, SMTP, monitoring — is `docs/deploy.md`, and the stack the box runs is `deploy/`. **Backups use a Litestream v0.5 sidecar continuously replicating `<DATA_DIR>/orgs/*.db` to MEGA S4** (ADR 0033): `deploy/backup.sh` under three systemd timers (`replication-check`, `restore-check`, `monthly-archive`) verifies remote LTX frames every fifteen minutes, cold-restores and checks every org database nightly (`scripts/verify-sqlite-restore.mjs`), and uploads monthly compressed archives; each success writes a stamp `/health` reads through `scripts/backup-freshness.mjs`, and a stale one is a 503 — which is why `deploy.sh` and the Dockerfile's healthcheck read `database` out of the body rather than the status, so a broken backup never rolls back a working image.
 
 ## Commands
 
@@ -124,30 +124,30 @@ The stack is decided and is not open by default: TypeScript end to end, TanStack
 npm run dev                  # the application on :3000
 npm run verify               # typecheck, lint, fixtures, tests, migration check — the one gate
 npm run format               # prettier --write .; pre-commit already runs it on staged files
-npm test                     # vitest
+npm test                     # vitest (isolated per-org SQLite databases under temp dirs)
 npx vitest run src/shared/scrub.test.ts   # a single test file
 npx vitest run -t 'day boundary'          # a single test by name
 npm run lint                 # eslint over the repo
 npm run lint:fixtures        # asserts the ADR 0016 rules still fire, with exact counts
 npm run build && npm start   # the production build, served on :3000
-npm run db:generate          # a migration from a schema change
-npm run db:migrate           # apply migrations (never at boot — ADR 0007)
+npm run db:generate          # a SQLite migration from a schema change
+npm run db:migrate           # apply SQLite migrations to <CABALLUS_DATA_DIR>/orgs/*.db (never at boot — ADR 0007, ADR 0033)
 npm run db:check             # migration consistency
+npm run db:export-pg -- --all --database-url <pg-url>   # export Postgres organisations to per-org SQLite with SHA-256 parity
 npm run bootstrap -- [--org <id>] [--barn <lat>,<lon>] [--shape rescue|farm] [--role president|owner] "<organisation>" <IANA/Zone> "<name>" <email>   # an Organisation and its first officer; prints its RESCUES entry
 ```
 
-The database tests need Postgres and skip themselves without it:
+Tests run against isolated per-Organisation SQLite databases (`src/test/org-db.ts`) with no Postgres container needed. For local Mailpit SMTP (plus optional Postgres 18 via the `pg-export` profile when rehearsing `db:export-pg`):
 
 ```
-docker compose up -d
-docker compose exec -T postgres psql -U caballus -d caballus \
-  -v app_password="caballus" -f - < scripts/provision-database.sql
-cp .env.example .env && npm run db:migrate
+docker compose up -d                                # Mailpit on :1025 / :8025
+cp .env.example .env                                # sets CABALLUS_DATA_DIR=./data
+# Optional Phase 3 PG export rehearsal:
+docker compose --profile pg-export up -d postgres   # Postgres 18 on :5433
+PG_EXPORT_TEST_URL=postgres://caballus:caballus@127.0.0.1:5433/caballus npx vitest run src/db/export-pg-to-sqlite.test.ts
 ```
 
-The auth tests additionally need `BETTER_AUTH_SECRET` set in `.env`; without it they skip with everything else. Nothing needs an SMTP server — the tests replace the transport and read the code out of the message the way a volunteer reads it out of an inbox.
-
-Postgres runs on **5433** on the host, because this box already has one on 5432. The application connects as `caballus_app`, a non-superuser, so that the row-level security policies apply to it; migrations connect as the owner through `ADMIN_DATABASE_URL`.
+For local tests (`src/server/auth/` and `src/server/api/me.test.ts`), `BETTER_AUTH_SECRET` is used for HMAC cookie signing (`createTestDataDir` sets one automatically in unit/API tests, and production keeps the same secret in `.env` so live sessions survive cutover). Nothing needs an SMTP server — the tests replace the transport and read the code out of the message the way a volunteer reads it out of an inbox.
 
 ## Product
 

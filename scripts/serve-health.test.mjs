@@ -5,7 +5,49 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { migrateOrgDatabase } from '../src/db/migrate.ts'
-import { checkSqliteHealth } from './sqlite-health.mjs'
+import { checkSqliteHealth, resolveDataDir } from './sqlite-health.mjs'
+
+describe('resolveDataDir', () => {
+  const originalCaballusDataDir = process.env.CABALLUS_DATA_DIR
+  const originalDataDir = process.env.DATA_DIR
+
+  afterEach(() => {
+    if (originalCaballusDataDir === undefined) {
+      delete process.env.CABALLUS_DATA_DIR
+    } else {
+      process.env.CABALLUS_DATA_DIR = originalCaballusDataDir
+    }
+    if (originalDataDir === undefined) {
+      delete process.env.DATA_DIR
+    } else {
+      process.env.DATA_DIR = originalDataDir
+    }
+  })
+
+  it('uses CABALLUS_DATA_DIR when set alone', () => {
+    process.env.CABALLUS_DATA_DIR = '/tmp/caballus-only'
+    delete process.env.DATA_DIR
+    expect(resolveDataDir()).toBe('/tmp/caballus-only')
+  })
+
+  it('falls back to DATA_DIR when CABALLUS_DATA_DIR is unset', () => {
+    delete process.env.CABALLUS_DATA_DIR
+    process.env.DATA_DIR = '/tmp/data-dir-only'
+    expect(resolveDataDir()).toBe('/tmp/data-dir-only')
+  })
+
+  it('prefers CABALLUS_DATA_DIR over DATA_DIR when both are set', () => {
+    process.env.CABALLUS_DATA_DIR = '/tmp/caballus-wins'
+    process.env.DATA_DIR = '/tmp/data-loses'
+    expect(resolveDataDir()).toBe('/tmp/caballus-wins')
+  })
+
+  it('ignores empty or whitespace-only values and defaults to <cwd>/data', () => {
+    process.env.CABALLUS_DATA_DIR = '   '
+    process.env.DATA_DIR = ''
+    expect(resolveDataDir()).toBe(join(process.cwd(), 'data'))
+  })
+})
 
 describe('sqlite /health probe', () => {
   /** @type {string[]} */

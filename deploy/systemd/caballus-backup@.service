@@ -1,11 +1,13 @@
-# One run of deploy/backup.sh. The instance is the mode: frequent, nightly or
-# restore-check. Started by the three timers beside this file, or by hand:
+# One run of deploy/backup.sh. The instance is the mode: replication-check,
+# restore-check or monthly-archive. Started by the three timers beside this
+# file, or by hand:
 #
-#   systemctl start caballus-backup@frequent.service
+#   systemctl start caballus-backup@replication-check.service
 #   journalctl -u 'caballus-backup@*' -n 50
 #
 # A failure here sends nothing. `/health` reads the stamp a success writes and
-# goes unhealthy when it ages, which is what the monitor watches (ADR 0006).
+# goes unhealthy when it ages, which is what the monitor watches (ADR 0006,
+# ADR 0033).
 [Unit]
 Description=Caballus backup (%i)
 Requires=docker.service

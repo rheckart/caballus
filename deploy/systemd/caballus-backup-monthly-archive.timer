@@ -1,0 +1,12 @@
+# Monthly immutable compressed SQLite snapshot to MEGA S4 for long-term legal
+# retention beyond rolling LTX compaction (ADR 0033).
+[Unit]
+Description=Caballus monthly immutable SQLite archive to S4
+
+[Timer]
+OnCalendar=*-*-01 04:20:00 America/New_York
+Persistent=true
+Unit=caballus-backup@monthly-archive.service
+
+[Install]
+WantedBy=timers.target

@@ -1,7 +1,8 @@
 /**
- * Whether the backups ADR 0006 counts on are actually happening, read off the
- * two stamps `deploy/backup.sh` writes after a job has **succeeded** — never
- * before, so a job that dies halfway leaves the previous stamp to age.
+ * Whether the backups ADR 0006 / ADR 0033 count on are actually happening,
+ * read off the two stamps `deploy/backup.sh` writes after a job has
+ * **succeeded** (`replication-check` and `restore-check`) — never before, so a
+ * job that dies halfway leaves the previous stamp to age.
  *
  * ADR 0006: _"a backup that has been silently failing for three weeks is worse
  * than no backup: it is a backup being counted on."_ So `/health` goes unhealthy
@@ -17,8 +18,8 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /**
- * RPO ≤ 1 hour (ADR 0006). Dumps land every fifteen minutes, so an hour is
- * three missed runs in a row rather than one slow one.
+ * RPO <= 1 hour (ADR 0006). Litestream replication checks run every fifteen
+ * minutes, so an hour is three missed runs in a row rather than one slow one.
  */
 export const BACKUP_STALE_AFTER_MINUTES = 60
 

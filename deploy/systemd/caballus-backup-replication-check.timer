@@ -1,0 +1,11 @@
+# Every fifteen minutes (ADR 0006, ADR 0033): forces Litestream sync and
+# verifies remote LTX frames in MEGA S4 so `/health` catches silent failures.
+[Unit]
+Description=Caballus Litestream replication check every fifteen minutes
+
+[Timer]
+OnCalendar=*:00/15
+Unit=caballus-backup@replication-check.service
+
+[Install]
+WantedBy=timers.target

@@ -44,8 +44,11 @@ let dataDirOverride: string | null = null
 
 export function dataDir(): string {
   if (dataDirOverride !== null) return dataDirOverride
-  const configured = process.env.CABALLUS_DATA_DIR
-  if (configured !== undefined && configured !== '') return resolve(configured)
+  for (const candidate of [process.env.CABALLUS_DATA_DIR, process.env.DATA_DIR]) {
+    if (candidate !== undefined && candidate.trim() !== '') {
+      return resolve(candidate)
+    }
+  }
   return resolve(process.cwd(), 'data')
 }
 
