@@ -65,6 +65,15 @@ import { sendEmail } from '../email'
 import { homePage } from '../home/page'
 import { shiftHistory } from '../shifts/history'
 import { changeSetting, settingsHere, settingsIn } from '../organisation/settings'
+import {
+  dismissSetup,
+  reopenSetup,
+  skipSetupStep,
+  unskipSetupStep,
+  type SetupRefusal,
+} from '../setup/actions'
+import { loadSetupPage } from '../setup/state'
+import { SETUP_CAPABLE_SCOPES } from '../../shared/setup'
 import { pipelineFor, pipelineHere } from '../composition'
 import { addItemByHand } from '../checklist/hand'
 import { notUsedSentence } from '../../shared/settings'
@@ -577,6 +586,12 @@ export function buildApi(
     return json({ error: because }, 409)
   }
 
+  function setupRefusal(because: SetupRefusal) {
+    if (because === 'organisation_not_found') return json({ error: because }, 503)
+    if (because === 'setup_step_not_found') return json({ error: because }, 404)
+    return json({ error: because }, 409)
+  }
+
   api.route('GET', '/day', readEverything(), async ({ context }) => {
     const [org] = await forOrg(context.orgId).run((db) =>
       db.select({ name: orgs.name, timeZone: orgs.timeZone }).from(orgs).limit(1),
@@ -736,6 +751,86 @@ export function buildApi(
   })
 
   /**
+   * Guided Organisation Setup state and audited dismissal / optional-step skips
+   * (ADR 0034). Strictly behind `grants`, `roster`, or `horse_care`: plain
+   * Workers receive 403 and never see `/setup` or setup chrome (ADR 0026).
+   */
+  const setupAuth = anyDomainScope(SETUP_CAPABLE_SCOPES)
+
+  api.route('GET', '/setup', setupAuth, async ({ context }) => {
+    const actor = actorOf(context)
+    return forOrg(context.orgId).run(async (db) => {
+      const clock = await clockHere(db)
+      const page = await loadSetupPage(db, context.orgId, actor.domainScopes, clock.today)
+      if (page === null) return json({ error: 'organisation_not_found' }, 503)
+      return json({
+        ...page,
+        activeFeatures: [...page.activeFeatures],
+        allowedWhiteboardPanels: [...page.allowedWhiteboardPanels],
+        allowedTaskSubjects: [...page.allowedTaskSubjects],
+        skippedSteps: [...page.skippedSteps],
+        remainingSteps: page.remainingSteps.map((step) => ({ ...step })),
+        starterShiftTypeSuggestions: page.starterShiftTypeSuggestions.map((item) => ({ ...item })),
+        environment: { ...page.environment },
+        stages: page.stages.map((stage) => ({
+          id: stage.id,
+          title: stage.title,
+          steps: stage.steps.map((step) => ({
+            ...step,
+            owners: [...step.owners],
+            requiredScopes: [...step.requiredScopes],
+            blockedReasons: [...step.blockedReasons],
+            dependsOn: step.dependsOn.map((dep) => ({ ...dep })),
+          })),
+        })),
+      })
+    })
+  })
+
+  api.mutation('/setup/dismiss', setupAuth, async (input, { context, db }) => {
+    const actor = actorOf(context)
+    const result = await dismissSetup(db, context.orgId, actor.volunteerId, input.reason)
+    if (!result.ok) return setupRefusal(result.because)
+    return json({ dismissedAt: result.value.dismissedAt })
+  })
+
+  api.mutation('/setup/reopen', setupAuth, async (input, { context, db }) => {
+    const actor = actorOf(context)
+    const result = await reopenSetup(db, context.orgId, actor.volunteerId, input.reason)
+    if (!result.ok) return setupRefusal(result.because)
+    return json({ dismissedAt: result.value.dismissedAt })
+  })
+
+  api.mutation('/setup/skip', setupAuth, async (input, { context, db }) => {
+    const actor = actorOf(context)
+    const clock = await clockHere(db)
+    const result = await skipSetupStep(
+      db,
+      context.orgId,
+      actor.volunteerId,
+      actor.domainScopes,
+      clock.today,
+      input.stepId,
+      input.reason,
+    )
+    if (!result.ok) return setupRefusal(result.because)
+    return json({ skippedSteps: [...result.value.skippedSteps] })
+  })
+
+  api.mutation('/setup/unskip', setupAuth, async (input, { context, db }) => {
+    const actor = actorOf(context)
+    const result = await unskipSetupStep(
+      db,
+      context.orgId,
+      actor.volunteerId,
+      input.stepId,
+      input.reason,
+    )
+    if (!result.ok) return setupRefusal(result.because)
+    return json({ skippedSteps: [...result.value.skippedSteps] })
+  })
+
+  /**
    * Home, composed by the server (#67).
    *
    * `readEverything()`, like `/me`: every section is a floor read filtered to
@@ -794,6 +889,7 @@ export function buildApi(
 
       const page = await homePage(
         db,
+        context.orgId,
         { volunteerId: actor.volunteerId, domainScopes: actor.domainScopes },
         clock.today,
         clock.timeZone,
@@ -813,6 +909,17 @@ export function buildApi(
         announcements: page.announcements.map((posted) => ({ ...posted })),
         cover: page.cover.map((shift) => ({ ...shift, gaps: [...shift.gaps] })),
         escalations: page.escalations.map((escalation) => ({ ...escalation })),
+        setup: {
+          orgStillSettingUp: page.setup.orgStillSettingUp,
+          hasAnyShift: page.setup.hasAnyShift,
+          officer:
+            page.setup.officer === null
+              ? null
+              : {
+                  ...page.setup.officer,
+                  remainingSteps: page.setup.officer.remainingSteps.map((step) => ({ ...step })),
+                },
+        },
       })
     })
   })
