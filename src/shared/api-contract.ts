@@ -43,6 +43,7 @@ import { PRODUCT_KINDS } from './products'
 import { ROLES } from './roles'
 import { ROSTER_GAPS } from './rostering'
 import { FEATURE_LIST, SETTINGS, type FeatureGate } from './settings'
+import { SETUP_STAGE_IDS } from './setup'
 import { HERD_KINDS, MOST_SPACES_AT_ONCE, SPACE_KINDS } from './spaces'
 import {
   MOST_IMAGE_BASE64_CHARS,
@@ -1688,6 +1689,122 @@ const escalationId = z.uuid()
  * There is no signed-out shape, exactly as `/me` has none: a signed-out request
  * gets `401 not_authorized` and the screen reads that back.
  */
+/**
+ * Guided Organisation Setup wire shapes (ADR 0034).
+ *
+ * Step completion is derived from live domain tables on every read; only
+ * post-readiness card dismissal and skipped optional step IDs persist on `orgs`.
+ */
+export const setupStageId = z.enum(SETUP_STAGE_IDS)
+
+export const setupStepOwner = z.union([z.literal('core'), z.enum(FEATURE_LIST)])
+
+export const setupStepMode = z.enum(['inline', 'deep_link'])
+
+export const setupStepStatus = z.enum(['complete', 'skipped', 'blocked', 'available'])
+
+export const setupStepDependency = z.object({
+  stepId: z.string(),
+  reason: z.string(),
+})
+
+export const setupStep = z.object({
+  id: z.string(),
+  stage: setupStageId,
+  title: z.string(),
+  description: z.string(),
+  owner: setupStepOwner,
+  owners: z.array(setupStepOwner),
+  requiredScopes: z.array(z.enum(DOMAIN_SCOPES)),
+  canAct: z.boolean(),
+  mode: setupStepMode,
+  to: z.string(),
+  skippable: z.boolean(),
+  requiredForReadiness: z.boolean(),
+  status: setupStepStatus,
+  completed: z.boolean(),
+  skipped: z.boolean(),
+  blocked: z.boolean(),
+  blockedReasons: z.array(z.string()),
+  dependsOn: z.array(setupStepDependency),
+  summary: z.string().nullable(),
+})
+
+export const setupStage = z.object({
+  id: setupStageId,
+  title: z.string(),
+  steps: z.array(setupStep),
+})
+
+export const setupRemainingStep = z.object({
+  id: z.string(),
+  title: z.string(),
+  stage: setupStageId,
+  to: z.string(),
+})
+
+export const starterShiftTypeSuggestion = z.object({
+  name: z.string(),
+  description: z.string(),
+})
+
+export const setupEnvironment = z.object({
+  hasBarnCoordinates: z.boolean(),
+  boardTokenConfigured: z.boolean(),
+  smsSenderConfigured: z.boolean(),
+  reachableWorkerCount: z.number().int().nonnegative(),
+  activeWorkerCount: z.number().int().nonnegative(),
+})
+
+export const setupPage = z.object({
+  today: dayOfTheOrganisation,
+  organisation: z.string(),
+  timeZone: z.string(),
+  settings: organisationSettings,
+  activeFeatures: z.array(z.enum(FEATURE_LIST)),
+  allowedWhiteboardPanels: z.array(z.enum(WHITEBOARD_PANELS)),
+  allowedTaskSubjects: z.array(z.enum(TASK_SUBJECT_KINDS)),
+  isOperationallyReady: z.boolean(),
+  shouldRedirectToSetup: z.boolean(),
+  showSetupCard: z.boolean(),
+  hasClosedShift: z.boolean(),
+  /** Epoch milliseconds, or null when not dismissed. */
+  dismissedAt: z.number().nullable(),
+  dismissedBy: z.string().nullable(),
+  skippedSteps: z.array(z.string()),
+  completedCount: z.number().int().nonnegative(),
+  skippedCount: z.number().int().nonnegative(),
+  totalCount: z.number().int().nonnegative(),
+  remainingSteps: z.array(setupRemainingStep),
+  nextUpcomingShiftId: z.string().nullable(),
+  starterShiftTypeSuggestions: z.array(starterShiftTypeSuggestion),
+  environment: setupEnvironment,
+  stages: z.array(setupStage),
+})
+
+/**
+ * Home's Organisation Setup summary (ADR 0034, honoring ADR 0026).
+ *
+ * `officer` is strictly `null` for plain Workers so no setup progress chrome or
+ * admin metadata crosses the wire to them; `orgStillSettingUp` carries the
+ * calm empty-state fact alone.
+ */
+export const homeSetupSummary = z.object({
+  orgStillSettingUp: z.boolean(),
+  hasAnyShift: z.boolean(),
+  officer: z
+    .object({
+      shouldRedirectToSetup: z.boolean(),
+      showSetupCard: z.boolean(),
+      isOperationallyReady: z.boolean(),
+      completedCount: z.number().int().nonnegative(),
+      totalCount: z.number().int().nonnegative(),
+      remainingSteps: z.array(setupRemainingStep),
+      dismissedAt: z.number().nullable(),
+    })
+    .nullable(),
+})
+
 export const homePage = z.object({
   today: dayOfTheOrganisation,
   shiftTypes: shiftTypeList,
@@ -1775,6 +1892,8 @@ export const homePage = z.object({
       comments: z.number(),
     }),
   ),
+  /** Guided Organisation Setup state for Home redirect, progress card, or calm Worker empty state (ADR 0034). */
+  setup: homeSetupSummary,
 })
 
 const reorderId = z.uuid()
@@ -1913,6 +2032,8 @@ export const contract = {
     '/shell': { feature: null, answers: shell },
     /** The barn's dashboard: what is happening today, composed by the server (#67). */
     '/home': { feature: null, answers: homePage },
+    /** Guided Organisation Setup state derived live from domain tables (ADR 0034). */
+    '/setup': { feature: null, answers: setupPage },
     '/volunteers': { feature: null, answers: people },
     /**
      * Who an Urgent Send would reach (#77). On the read-everything floor: it
@@ -2002,6 +2123,46 @@ export const contract = {
         reason: z.string().min(1).max(500),
       }),
       answers: z.object({ settings: organisationSettings }),
+      neverQueued: true,
+    },
+    /**
+     * Dismisses the post-readiness setup card on `/` (ADR 0034). Audited; the
+     * Organisation can always reopen `/setup` from Admin navigation later.
+     */
+    '/setup/dismiss': {
+      feature: null,
+      accepts: z.object({ reason: z.string().max(500).nullish() }),
+      answers: z.object({ dismissedAt: z.number() }),
+      neverQueued: true,
+    },
+    /** Reopens dismissed Organisation Setup state (ADR 0034). Audited. */
+    '/setup/reopen': {
+      feature: null,
+      accepts: z.object({ reason: z.string().max(500).nullish() }),
+      answers: z.object({ dismissedAt: z.null() }),
+      neverQueued: true,
+    },
+    /**
+     * Marks an optional Organisation Setup step "Not right now" (ADR 0034).
+     * Audited; prerequisite and readiness-required steps are refused (409).
+     */
+    '/setup/skip': {
+      feature: null,
+      accepts: z.object({
+        stepId: z.string().min(1).max(100),
+        reason: z.string().max(500).nullish(),
+      }),
+      answers: z.object({ skippedSteps: z.array(z.string()) }),
+      neverQueued: true,
+    },
+    /** Clears a previously skipped optional Organisation Setup step (ADR 0034). Audited. */
+    '/setup/unskip': {
+      feature: null,
+      accepts: z.object({
+        stepId: z.string().min(1).max(100),
+        reason: z.string().max(500).nullish(),
+      }),
+      answers: z.object({ skippedSteps: z.array(z.string()) }),
       neverQueued: true,
     },
     /**

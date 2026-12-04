@@ -415,4 +415,33 @@ describe('The home screen, through the API', () => {
       expect(read.body).toMatchObject({ error: 'not_authorized', wanted: 'read' })
     })
   })
+
+  describe('organisation setup summary (ADR 0034)', () => {
+    it('hides setup chrome from plain Workers and reports orgStillSettingUp until a Shift exists', async () => {
+      const beth = await volunteer('Beth Ann')
+      const emptyHome = await home(apiAs(beth, []))
+      expect(emptyHome.setup).toEqual({
+        orgStillSettingUp: true,
+        hasAnyShift: false,
+        officer: null,
+      })
+
+      await shiftOn(inDays(1))
+      const scheduledHome = await home(apiAs(beth, []))
+      expect(scheduledHome.setup).toEqual({
+        orgStillSettingUp: false,
+        hasAnyShift: true,
+        officer: null,
+      })
+    })
+
+    it('surfaces setup redirect/card summary to setup-capable Officers', async () => {
+      const coordinator = await volunteer('Coordinator Cate')
+      const initial = await home(apiAs(coordinator, ['roster']))
+      expect(initial.setup.officer).not.toBeNull()
+      expect(initial.setup.officer?.shouldRedirectToSetup).toBe(true)
+      expect(initial.setup.officer?.showSetupCard).toBe(false)
+      expect(initial.setup.officer?.totalCount).toBeGreaterThan(0)
+    })
+  })
 })

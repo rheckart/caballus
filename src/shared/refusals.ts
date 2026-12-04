@@ -145,6 +145,9 @@ const REFUSALS: Record<string, string> = {
   shift_type_not_found: 'That Shift type is not one this organisation has.',
   shift_type_retired: 'That Shift type is Retired. Use one still in use, or add a new one.',
   name_required: 'Give it a name.',
+  setup_step_not_found: 'That setup step is not active for this organisation.',
+  setup_step_not_skippable:
+    'This step is required or needed by another active step, so it cannot be skipped.',
 }
 
 /**

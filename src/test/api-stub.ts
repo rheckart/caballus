@@ -29,6 +29,27 @@ function withShiftTypes(path: string, init: RequestInit, body: unknown): unknown
   return { ...body, shiftTypes: RESCUE_TYPES }
 }
 
+/**
+ * Safe default for `GET /home`'s `setup` block (ADR 0034): an established
+ * Organisation with shifts already scheduled and no setup chrome unless the
+ * test overrides `setup` explicitly.
+ */
+function withHomeSetup(path: string, init: RequestInit, body: unknown): unknown {
+  const read = init.method === undefined || init.method === 'GET'
+  if (!read || path !== '/home') return body
+  if (typeof body !== 'object' || body === null || Array.isArray(body) || 'setup' in body) {
+    return body
+  }
+  return {
+    ...body,
+    setup: {
+      orgStillSettingUp: false,
+      hasAnyShift: true,
+      officer: null,
+    },
+  }
+}
+
 type Handler = unknown | ((init: RequestInit) => unknown)
 
 /**
@@ -86,7 +107,7 @@ export function stubApi(handlers: Readonly<Record<string, Handler>>): void {
       const body = typeof handler === 'function' ? handler(init) : handler
       if (body instanceof Response) return Promise.resolve(body)
       return Promise.resolve(
-        new Response(JSON.stringify(withShiftTypes(path, init, body)), {
+        new Response(JSON.stringify(withHomeSetup(path, init, withShiftTypes(path, init, body))), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         }),

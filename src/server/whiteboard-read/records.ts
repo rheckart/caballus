@@ -87,7 +87,8 @@ export interface Reader {
 }
 
 /** What every audit entry this act writes says, and the whole of the trail it leaves. */
-const REASON = 'read from the whiteboard photograph'
+export const WHITEBOARD_READ_REASON = 'read from the whiteboard photograph'
+const REASON = WHITEBOARD_READ_REASON
 
 export async function recordWhiteboardRead(
   db: OrgScopedDatabase,

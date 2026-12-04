@@ -22,10 +22,11 @@
  */
 import { and, gte, isNotNull } from 'drizzle-orm'
 
-import type { OrgScopedDatabase } from '../../db/for-org'
+import type { OrgId, OrgScopedDatabase } from '../../db/for-org'
 import { shifts } from '../../db/schema'
 import { currentAnnouncements, type Announcement } from '../announcements/list'
 import { escalationList } from '../observations/list'
+import { loadHomeSetupSummary, type HomeSetupSummary } from '../setup/state'
 import { gatesOf, mayCover } from '../shifts/gates'
 import { settingsHere } from '../organisation/settings'
 import type { Settings } from '../../shared/settings'
@@ -73,6 +74,7 @@ export interface HomePage {
   readonly announcements: readonly Announcement[]
   readonly cover: readonly CoverableShift[]
   readonly escalations: readonly OpenEscalation[]
+  readonly setup: HomeSetupSummary
 }
 
 /** Who is asking, as far as this module needs to know. */
@@ -83,26 +85,30 @@ export interface Reader {
 
 export async function homePage(
   db: OrgScopedDatabase,
+  orgId: OrgId,
   reader: Reader,
   today: DayString,
   timeZone: string,
 ): Promise<HomePage> {
   const held = new Set(reader.domainScopes)
 
-  const [schedule, closed, announcements, escalations, people, settings] = await Promise.all([
-    shiftList(db, today, timeZone),
-    closedShiftIds(db, today),
-    currentAnnouncements(db, today),
-    // Skipped entirely for a Volunteer holding no Scope, which is most of the
-    // sixty: *yours* means addressed to a Scope you hold, so their answer is
-    // provably empty — and `escalationList` is every Escalation ever recorded
-    // with every comment on it and a name lookup per author. Paying for that
-    // on the first screen opened cold in a barn, to filter it to nothing, is
-    // the cost this composed read exists to avoid.
-    held.size === 0 ? [] : escalationList(db),
-    gatesOf(db, today),
-    settingsHere(db),
-  ])
+  const [schedule, closed, announcements, escalations, people, settings, setup] = await Promise.all(
+    [
+      shiftList(db, today, timeZone),
+      closedShiftIds(db, today),
+      currentAnnouncements(db, today),
+      // Skipped entirely for a Volunteer holding no Scope, which is most of the
+      // sixty: *yours* means addressed to a Scope you hold, so their answer is
+      // provably empty — and `escalationList` is every Escalation ever recorded
+      // with every comment on it and a name lookup per author. Paying for that
+      // on the first screen opened cold in a barn, to filter it to nothing, is
+      // the cost this composed read exists to avoid.
+      held.size === 0 ? [] : escalationList(db),
+      gatesOf(db, today),
+      settingsHere(db),
+      loadHomeSetupSummary(db, orgId, reader.domainScopes, today),
+    ],
+  )
 
   // A closed Shift is over. `shiftList` carries no closed state — `/shifts`
   // has never needed one — so it is asked for here rather than threaded
@@ -125,6 +131,7 @@ export async function homePage(
         escalatedAt: escalation.escalatedAt,
         comments: escalation.comments.length,
       })),
+    setup,
   }
 }
 
