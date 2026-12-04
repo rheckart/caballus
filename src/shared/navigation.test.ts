@@ -105,6 +105,7 @@ describe('what a person is offered', () => {
     const admin = navigationFor(['roster'], RESCUE_SHAPE).find((group) => group.group === 'admin')
 
     expect(admin?.destinations.map((destination) => destination.to)).toEqual([
+      '/setup',
       '/admin/volunteers',
       '/admin/shift-patterns',
       '/admin/shift-types',

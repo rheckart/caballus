@@ -422,3 +422,126 @@ describe('Home’s posting form', () => {
     })
   })
 })
+
+describe('Home’s Organisation Setup behaviour (ADR 0034)', () => {
+  it('redirects a setup-capable Officer before operational readiness directly to /setup', async () => {
+    if (component === undefined) throw new Error('The route has no component.')
+    stubApi({
+      '/home': page({
+        me: me(['grants', 'roster', 'horse_care']),
+        setup: {
+          orgStillSettingUp: true,
+          hasAnyShift: false,
+          officer: {
+            shouldRedirectToSetup: true,
+            showSetupCard: false,
+            isOperationallyReady: false,
+            completedCount: 1,
+            totalCount: 7,
+            remainingSteps: [
+              {
+                id: 'shift_types',
+                title: 'Name your Shift Types',
+                stage: 'basics',
+                to: '/admin/shift-types',
+              },
+            ],
+            dismissedAt: null,
+          },
+        },
+      }),
+    })
+    renderRoutes(
+      [
+        { path: '/', component },
+        { path: '/setup', component: () => <h1>Organisation Setup destination</h1> },
+      ],
+      '/',
+    )
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Organisation Setup destination' }),
+    ).toBeTruthy()
+    expect(screen.queryByText('Post an announcement')).toBeNull()
+  })
+
+  it('shows a dismissible progress card once operationally ready with remaining steps, and never redirects established orgs', async () => {
+    if (component === undefined) throw new Error('The route has no component.')
+    let dismissedAt: number | null = null
+    const dismissCalls: unknown[] = []
+    stubApi({
+      '/home': () =>
+        page({
+          me: me(['roster']),
+          setup: {
+            orgStillSettingUp: false,
+            hasAnyShift: true,
+            officer: {
+              shouldRedirectToSetup: false,
+              showSetupCard: dismissedAt === null,
+              isOperationallyReady: true,
+              completedCount: 5,
+              totalCount: 7,
+              remainingSteps: [
+                {
+                  id: 'contacts_and_rules',
+                  title: 'Add Contacts & pin the Boss + Standing Rules',
+                  stage: 'basics',
+                  to: '/admin/contacts',
+                },
+              ],
+              dismissedAt,
+            },
+          },
+        }),
+      '/setup/dismiss': (init: RequestInit) => {
+        dismissCalls.push(JSON.parse(String(init.body)))
+        dismissedAt = 1_768_366_800_000
+        return { dismissedAt }
+      },
+    })
+    renderRoutes(
+      [
+        { path: '/', component },
+        { path: '/setup', component: () => <h1>Organisation Setup destination</h1> },
+      ],
+      '/',
+    )
+
+    expect(await screen.findByRole('heading', { level: 1, name: RESCUE })).toBeTruthy()
+    expect(screen.getByText('5 of 7 setup steps complete — Finish setup')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Finish setup' }).getAttribute('href')).toBe('/setup')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+
+    await waitFor(() => {
+      expect(dismissCalls).toHaveLength(1)
+    })
+    await waitFor(() => {
+      expect(screen.queryByText('5 of 7 setup steps complete — Finish setup')).toBeNull()
+    })
+  })
+
+  it('shows a plain Worker one calm sentence when the organisation has no shifts yet, with zero setup chrome', async () => {
+    stubApi({
+      '/home': page({
+        me: me([]),
+        setup: {
+          orgStillSettingUp: true,
+          hasAnyShift: false,
+          officer: null,
+        },
+      }),
+    })
+    renderHome()
+
+    expect(
+      await screen.findByText(
+        `${RESCUE} is still getting set up — your upcoming shifts will appear here once scheduled.`,
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByText(/Finish setup/i)).toBeNull()
+    expect(screen.queryByRole('link', { name: /setup/i })).toBeNull()
+    expect(screen.queryByText('Post an announcement')).toBeNull()
+  })
+})

@@ -12,7 +12,8 @@
  * by ADR 0026 — so _horse records cannot go off while the Board is on_ is read
  * before anybody tries it. The server refuses the same thing on its own.
  */
-import { createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
+import { ArrowRight } from 'lucide-react'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 
 import {
@@ -30,6 +31,7 @@ import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Textarea } from '../../components/ui/textarea'
 import { client } from '../../shared/api-client'
+import type { Answers, contract } from '../../shared/api-contract'
 import { refusalText } from '../../shared/refusals'
 import { SHELL_REFRESH_EVENT } from '../__root'
 import {
@@ -38,7 +40,10 @@ import {
   FEATURE_NAMES,
   FEATURES,
   featureNames,
+  featureOf,
+  isInUse,
   SETTING_TEXT,
+  type Feature,
   type Setting,
   type Settings,
 } from '../../shared/settings'
@@ -65,15 +70,30 @@ function capitalise(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
+type SetupPage = Answers<typeof contract, '/setup'>
+
+function incompleteFeatureSteps(setup: SetupPage | null, feature: Feature): number {
+  if (setup === null) return 0
+  return setup.stages
+    .flatMap((stage) => stage.steps)
+    .filter((step) => step.owners.includes(feature) && !step.completed && !step.skipped).length
+}
+
 function OrganisationSettings() {
   const [settings, setSettings] = useState<Settings | null>(null)
+  const [setup, setSetup] = useState<SetupPage | null>(null)
+  const [justEnabled, setJustEnabled] = useState<Feature | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [changing, setChanging] = useState<Setting | null>(null)
   const { pending, save } = useSaving()
 
   const load = useCallback(async () => {
-    const me = await client.get('/me')
+    const [me, setupState] = await Promise.all([
+      client.get('/me'),
+      client.get('/setup').catch(() => null),
+    ])
     setSettings(me.settings)
+    setSetup(setupState)
   }, [])
 
   useEffect(() => {
@@ -86,18 +106,25 @@ function OrganisationSettings() {
     event.preventDefault()
     if (changing === null || settings === null) return
     const data = new FormData(event.currentTarget)
+    const turningOn = !settings[changing]
+    const toggledFeature = featureOf(changing)
     setProblem(null)
     void save(() =>
       client
         .post('/organisation/settings', {
           setting: changing,
-          on: !settings[changing],
+          on: turningOn,
           reason: String(data.get('reason') ?? ''),
         })
-        .then((answered) => {
+        .then(async (answered) => {
           setSettings(answered.settings)
           setChanging(null)
           window.dispatchEvent(new CustomEvent(SHELL_REFRESH_EVENT))
+          const refreshedSetup = await client.get('/setup').catch(() => null)
+          setSetup(refreshedSetup)
+          setJustEnabled(
+            turningOn && isInUse(toggledFeature, answered.settings) ? toggledFeature : null,
+          )
         })
         .catch((error: unknown) => {
           setProblem(refusalText(error))
@@ -117,6 +144,23 @@ function OrganisationSettings() {
         </Alert>
       )}
 
+      {justEnabled !== null && incompleteFeatureSteps(setup, justEnabled) > 0 && (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/40 bg-accent px-4 py-3 text-sm text-accent-foreground"
+        >
+          <p className="m-0 font-medium">
+            {capitalise(FEATURE_NAMES[justEnabled])} is now on and has setup steps waiting.
+          </p>
+          <Button asChild size="sm">
+            <Link to="/setup" search={{ feature: justEnabled }}>
+              Set up {FEATURE_NAMES[justEnabled]}
+              <ArrowRight aria-hidden="true" />
+            </Link>
+          </Button>
+        </div>
+      )}
+
       <p className="mb-5 max-w-[68ch] text-base leading-relaxed text-muted-foreground">
         What this organisation uses. A Feature switched off takes its screens with it and stops
         gating the work it gated; nothing recorded under it is deleted. Switching a gate back on
@@ -128,52 +172,72 @@ function OrganisationSettings() {
         <Loading what="settings" />
       ) : (
         <div className="grid gap-4">
-          {FEATURE_LIST.map((feature) => (
-            <section
-              key={feature}
-              aria-labelledby={`feature-${feature}`}
-              className="rounded-md border border-border p-4"
-            >
-              <h2 id={`feature-${feature}`} className="m-0 mb-3 text-foreground">
-                {capitalise(FEATURE_NAMES[feature])}
-              </h2>
-              <ul className="m-0 grid list-none gap-3 p-0">
-                {FEATURES[feature].settings.map((setting) => {
-                  const blocked = blockedSentence(setting, settings)
-                  const on = settings[setting]
-                  return (
-                    <li key={setting} className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="max-w-[60ch]">
-                        <div className="flex items-center gap-2 font-medium text-foreground">
-                          {SETTING_TEXT[setting].name}
-                          <Badge variant={on ? 'green' : 'outline'}>{on ? 'On' : 'Off'}</Badge>
-                        </div>
-                        <p className="m-0 mt-1 text-sm text-muted-foreground">
-                          {SETTING_TEXT[setting].on}
-                        </p>
-                        {blocked !== null && (
-                          <p className="m-0 mt-1 text-sm text-foreground" id={`blocked-${setting}`}>
-                            {blocked}
-                          </p>
-                        )}
-                      </div>
-                      <Button
-                        variant="outline"
-                        disabled={blocked !== null}
-                        aria-describedby={blocked === null ? undefined : `blocked-${setting}`}
-                        onClick={() => {
-                          setProblem(null)
-                          setChanging(setting)
-                        }}
+          {FEATURE_LIST.map((feature) => {
+            const active = isInUse(feature, settings)
+            const incompleteCount = active ? incompleteFeatureSteps(setup, feature) : 0
+            return (
+              <section
+                key={feature}
+                aria-labelledby={`feature-${feature}`}
+                className="rounded-md border border-border p-4"
+              >
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h2 id={`feature-${feature}`} className="m-0 text-foreground">
+                    {capitalise(FEATURE_NAMES[feature])}
+                  </h2>
+                  {active && incompleteCount > 0 && (
+                    <Button asChild variant="outline" size="sm">
+                      <Link to="/setup" search={{ feature }}>
+                        Set up {FEATURE_NAMES[feature]}
+                        <ArrowRight aria-hidden="true" />
+                      </Link>
+                    </Button>
+                  )}
+                </div>
+                <ul className="m-0 grid list-none gap-3 p-0">
+                  {FEATURES[feature].settings.map((setting) => {
+                    const blocked = blockedSentence(setting, settings)
+                    const on = settings[setting]
+                    return (
+                      <li
+                        key={setting}
+                        className="flex flex-wrap items-start justify-between gap-3"
                       >
-                        {on ? 'Switch off' : 'Switch on'} {SETTING_TEXT[setting].name}
-                      </Button>
-                    </li>
-                  )
-                })}
-              </ul>
-            </section>
-          ))}
+                        <div className="max-w-[60ch]">
+                          <div className="flex items-center gap-2 font-medium text-foreground">
+                            {SETTING_TEXT[setting].name}
+                            <Badge variant={on ? 'green' : 'outline'}>{on ? 'On' : 'Off'}</Badge>
+                          </div>
+                          <p className="m-0 mt-1 text-sm text-muted-foreground">
+                            {SETTING_TEXT[setting].on}
+                          </p>
+                          {blocked !== null && (
+                            <p
+                              className="m-0 mt-1 text-sm text-foreground"
+                              id={`blocked-${setting}`}
+                            >
+                              {blocked}
+                            </p>
+                          )}
+                        </div>
+                        <Button
+                          variant="outline"
+                          disabled={blocked !== null}
+                          aria-describedby={blocked === null ? undefined : `blocked-${setting}`}
+                          onClick={() => {
+                            setProblem(null)
+                            setChanging(setting)
+                          }}
+                        >
+                          {on ? 'Switch off' : 'Switch on'} {SETTING_TEXT[setting].name}
+                        </Button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            )
+          })}
         </div>
       )}
 

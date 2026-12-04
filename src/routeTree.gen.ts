@@ -18,6 +18,7 @@ import { Route as HistoryRouteImport } from './routes/history'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MeRouteImport } from './routes/me'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as SetupRouteImport } from './routes/setup'
 import { Route as ShiftsRouteImport } from './routes/shifts'
 import { Route as SuppliesRouteImport } from './routes/supplies'
 import { Route as TermsRouteImport } from './routes/terms'
@@ -83,6 +84,11 @@ const MeRoute = MeRouteImport.update({
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SetupRoute = SetupRouteImport.update({
+  id: '/setup',
+  path: '/setup',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ShiftsRoute = ShiftsRouteImport.update({
@@ -201,6 +207,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/me': typeof MeRoute
   '/privacy': typeof PrivacyRoute
+  '/setup': typeof SetupRoute
   '/shifts': typeof ShiftsRouteWithChildren
   '/supplies': typeof SuppliesRoute
   '/terms': typeof TermsRoute
@@ -233,6 +240,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/me': typeof MeRoute
   '/privacy': typeof PrivacyRoute
+  '/setup': typeof SetupRoute
   '/shifts': typeof ShiftsRouteWithChildren
   '/supplies': typeof SuppliesRoute
   '/terms': typeof TermsRoute
@@ -266,6 +274,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/me': typeof MeRoute
   '/privacy': typeof PrivacyRoute
+  '/setup': typeof SetupRoute
   '/shifts': typeof ShiftsRouteWithChildren
   '/supplies': typeof SuppliesRoute
   '/terms': typeof TermsRoute
@@ -300,6 +309,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/me'
     | '/privacy'
+    | '/setup'
     | '/shifts'
     | '/supplies'
     | '/terms'
@@ -332,6 +342,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/me'
     | '/privacy'
+    | '/setup'
     | '/shifts'
     | '/supplies'
     | '/terms'
@@ -364,6 +375,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/me'
     | '/privacy'
+    | '/setup'
     | '/shifts'
     | '/supplies'
     | '/terms'
@@ -397,6 +409,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   MeRoute: typeof MeRoute
   PrivacyRoute: typeof PrivacyRoute
+  SetupRoute: typeof SetupRoute
   ShiftsRoute: typeof ShiftsRouteWithChildren
   SuppliesRoute: typeof SuppliesRoute
   TermsRoute: typeof TermsRoute
@@ -482,6 +495,13 @@ declare module '@tanstack/react-router' {
       path: '/privacy'
       fullPath: '/privacy'
       preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/setup': {
+      id: '/setup'
+      path: '/setup'
+      fullPath: '/setup'
+      preLoaderRoute: typeof SetupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/shifts': {
@@ -655,6 +675,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   MeRoute: MeRoute,
   PrivacyRoute: PrivacyRoute,
+  SetupRoute: SetupRoute,
   ShiftsRoute: ShiftsRouteWithChildren,
   SuppliesRoute: SuppliesRoute,
   TermsRoute: TermsRoute,
