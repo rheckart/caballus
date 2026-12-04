@@ -77,6 +77,12 @@ function isDateLike(value: unknown): value is DateLike {
   )
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value) as unknown
+  return proto === Object.prototype || proto === null
+}
+
 function escapeIdent(identifier: string): string {
   return `"${identifier.replaceAll('"', '""')}"`
 }
@@ -147,6 +153,7 @@ export function normalizeExportValue(value: unknown, affinity: SqliteColumnAffin
   if (typeof value === 'boolean') return value ? '1' : '0'
   if (typeof value === 'string') return value
   if (typeof value === 'number' || typeof value === 'bigint') return String(value)
+  if (Array.isArray(value) || isPlainObject(value)) return JSON.stringify(value)
   throw new Error(`Unsupported value type for TEXT column: ${typeof value}`)
 }
 
