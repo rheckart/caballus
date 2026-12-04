@@ -835,9 +835,9 @@ docker run --rm --user 1000:1000 --env-file backup.env \
   litestream/litestream:0.5 restore -config /etc/litestream-dr.yml -integrity-check full \
   -o /restore/${ORG_ID}.db /restore/${ORG_ID}.db
 
-# Verify against live before cutting over:
+# Verify against live before cutting over (scratch /work must be writable for WAL -shm):
 docker compose run --rm -T --no-deps --entrypoint node \
-  -v /docker/caballus/restore-work:/work:ro app \
+  -v /docker/caballus/restore-work:/work app \
   /app/scripts/verify-sqlite-restore.mjs /data/orgs/${ORG_ID}.db /work/${ORG_ID}.db
 ```
 

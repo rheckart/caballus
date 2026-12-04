@@ -164,8 +164,10 @@ verify_restored_db() {
     read -r -a verify_argv <<< "$VERIFY_CMD"
     "${verify_argv[@]}" "$live_path" "$restored_path"
   else
+    # SQLite requires scratch directory write access to create transient `-shm`
+    # files for a WAL-mode restored database even when opened read-only.
     docker compose run --rm -T --no-deps --entrypoint node \
-      -v "$WORK:/work:ro" app \
+      -v "$WORK:/work" app \
       /app/scripts/verify-sqlite-restore.mjs "/data/orgs/$org_file" "/work/$(basename "$restored_path")"
   fi
 }
