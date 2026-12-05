@@ -59,10 +59,10 @@ describe('the three things a carrier looks for', () => {
 })
 
 describe('the rest of what it has to say', () => {
-  it('names the operator and says there is no public sign-up', async () => {
+  it('identifies the application and says there is no public sign-up', async () => {
     await renderPrivacy()
 
-    expect(screen.getByText('Rob Heckart')).toBeTruthy()
+    expect(screen.getByText(/caballus\.tech/)).toBeTruthy()
     expect(screen.getByText(/There is no public sign-up/)).toBeTruthy()
   })
 

@@ -35,11 +35,10 @@ function Privacy() {
       title="Privacy policy"
       lead="What Caballus holds about you, who it is given to, and what you can do about it."
     >
-      <h2>Who this is about</h2>
       <section className={SECTION}>
+        <h2 className="mt-0">Who this is about</h2>
         <p className="m-0">
-          Caballus is operated by <strong>Rob Heckart</strong> and used by one horse rescue in
-          Maryland. This policy covers the application at caballus.tech and the text messages and
+          This policy covers the Caballus application at caballus.tech and the text messages and
           emails it sends.
         </p>
         <p className="m-0 mt-3">

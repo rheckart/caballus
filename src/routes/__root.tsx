@@ -46,6 +46,7 @@ import { CalendarDays, House, Package, PawPrint, Phone } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 
 import { Navigation } from '../components/navigation'
+import { BrandMark } from '../components/public'
 import { SetupReturnBar } from '../components/setup/return-bar'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '../components/ui/sidebar'
 import { ApiError, client } from '../shared/api-client'
@@ -95,21 +96,19 @@ export const Route = createRootRoute({
       { title: 'Caballus' },
       // The installable half of ADR 0004 (#48): a theme colour for the
       // browser chrome and the status bar of a standalone install alike.
-      // Field Signal's dark panel, which is what the app bar is.
-      { name: 'theme-color', content: '#101418' },
+      // Pasture & Limestone's Deep Hunter Pine surface.
+      { name: 'theme-color', content: '#0f2920' },
     ],
     links: [
       { rel: 'stylesheet', href: appCss },
-      // Field Signal's two faces. `display=swap` and a real fallback stack in
-      // `--font-sans`/`--font-mono` mean a barn with no signal gets the
-      // system faces and a laid-out screen rather than invisible text — the
-      // same bet `sw.js` makes about the shell (#48). Self-hosting these
-      // under `public/fonts/` would be better still and is not done here.
+      // Pasture & Limestone's two faces. `display=swap` and a real fallback
+      // stack mean a barn with no signal gets system faces and a laid-out
+      // screen rather than invisible text.
       { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
       { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossOrigin: 'anonymous' },
       {
         rel: 'stylesheet',
-        href: 'https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap',
+        href: 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=Instrument+Sans:wght@400;500;600;700&display=swap',
       },
       // The manifest and the icons it names are what turn "Add to Home
       // Screen" into a real icon opening standalone; installing stays
@@ -238,15 +237,10 @@ export function Shell() {
           <SidebarTrigger />
           <Link
             to="/"
-            className="flex min-h-11 items-center gap-2 px-1 text-base font-semibold tracking-[-0.2px] text-foreground hover:text-primary hover:no-underline"
+            className="flex min-h-11 items-center gap-2.5 px-1 font-display text-lg font-bold tracking-tight text-foreground hover:text-primary hover:no-underline"
             aria-label="Caballus home"
           >
-            <span
-              className="grid size-7 flex-none place-items-center rounded-md bg-brand-navy text-[15px] font-semibold text-on-dark"
-              aria-hidden="true"
-            >
-              C
-            </span>
+            <BrandMark />
             Caballus
           </Link>
         </header>

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Caballus Redesign Prototypes</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Instrument+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --surface-ground: #f2f4f2;
+        --surface-paper: #ffffff;
+        --surface-pine: #0f2920;
+        --ink: #111e19;
+        --ink-muted: #44564f;
+        --rule: #d3ddd8;
+        --accent: #1850b8;
+        --accent-hover: #123e91;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family:
+          'Instrument Sans',
+          -apple-system,
+          BlinkMacSystemFont,
+          sans-serif;
+        font-size: 16px;
+        line-height: 1.55;
+        color: var(--ink);
+        background: var(--surface-ground);
+      }
+
+      main {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 64px 24px;
+      }
+
+      h1 {
+        margin: 0 0 12px;
+        font-family: 'Bricolage Grotesque', sans-serif;
+        font-size: clamp(2rem, 4.5vw, 3rem);
+        letter-spacing: -0.035em;
+        line-height: 1.08;
+      }
+
+      p {
+        margin: 0 0 16px;
+        color: var(--ink-muted);
+        max-width: 60ch;
+      }
+
+      .list {
+        margin-top: 36px;
+        background: var(--surface-paper);
+        border: 1px solid var(--rule);
+        border-radius: 16px;
+        overflow: hidden;
+      }
+
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px 32px;
+        padding: 24px 28px;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .row:last-child {
+        border-bottom: 0;
+      }
+
+      .row h2 {
+        margin: 0 0 6px;
+        font-family: 'Bricolage Grotesque', sans-serif;
+        font-size: 1.25rem;
+        letter-spacing: -0.02em;
+      }
+
+      .row p {
+        margin: 0;
+        font-size: 0.9375rem;
+      }
+
+      .open-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0 20px;
+        border-radius: 10px;
+        background: var(--accent);
+        color: #ffffff;
+        text-decoration: none;
+        font-weight: 600;
+        white-space: nowrap;
+        transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .open-btn:hover {
+        background: var(--accent-hover);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Caballus Redesign Prototypes</h1>
+      <p>
+        Open any of the three interactive prototypes below at full desktop width or resize your
+        browser to 390px to inspect the mobile experience.
+      </p>
+
+      <div class="list">
+        <div class="row">
+          <div>
+            <h2>Caballus.tech (Company Homepage)</h2>
+            <p>Home, Products and pricing, AI and security consulting, and Contact pages.</p>
+          </div>
+          <a class="open-btn" href="./caballus-tech.html">Open Caballus.tech</a>
+        </div>
+
+        <div class="row">
+          <div>
+            <h2>Horse Rescue Public Site</h2>
+            <p>
+              Full-bleed photographic landing page, interactive SMS alert previews, 2-step Sign in,
+              Privacy, and Terms.
+            </p>
+          </div>
+          <a class="open-btn" href="./landing.html">Open Rescue Public Site</a>
+        </div>
+
+        <div class="row">
+          <div>
+            <h2>Horse Rescue Application (Signed In)</h2>
+            <p>
+              Home, Shifts, Shift checklist, Horses, Dawson's profile, always-light Feed board,
+              Supplies, Contacts, Organisation Setup, and Admin desk.
+            </p>
+          </div>
+          <a class="open-btn" href="./app.html">Open Rescue App</a>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

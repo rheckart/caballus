@@ -76,10 +76,10 @@ describe('the list a carrier looks for', () => {
 })
 
 describe('the rest of what it has to say', () => {
-  it('names the operator and says there is no public sign-up', async () => {
+  it('identifies the alert programme and says there is no public sign-up', async () => {
     await renderTerms()
 
-    expect(screen.getByText('Rob Heckart')).toBeTruthy()
+    expect(screen.getByText('Caballus Volunteer Alerts')).toBeTruthy()
     expect(
       screen.getByText(/no public sign-up and no way to join by texting a keyword/),
     ).toBeTruthy()

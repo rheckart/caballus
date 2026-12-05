@@ -1,51 +1,22 @@
 /**
- * The frame the three pages a visitor with no session can read are built from
- * (#75, #80, ADR 0028).
- *
- * There are three of them and there will not be a fourth without a reason: the
- * public page at `/`, the privacy policy at `/privacy`, and the terms at
- * `/terms`. All three exist because **a carrier reads them** — 10DLC campaign
- * vetting wants a public URL describing the messages, a privacy policy stating
- * that mobile numbers are not shared, and terms carrying the frequency, the
- * rates disclosure and the two keywords. None of it is decoration, and the
- * reader who matters is a reviewer comparing the three against the campaign's
- * sample messages.
- *
- * The constants live here rather than in `landing.tsx` because a second copy of
- * the maintainer's address is a second thing to get wrong on the day ADR 0028's
- * tripwire fires and the rescue registers its own brand: one address, one
- * effective date, one section style, changed once.
+ * Shared frame and verbatim 10DLC disclosures for the three public pages a
+ * visitor with no session can read (`/` Landing, `/privacy`, `/terms`; #75,
+ * #80, ADR 0028).
  */
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 
-/**
- * Who to write to. The maintainer's own address, because there is no support
- * alias and inventing one that reaches nobody is worse than a personal one
- * that does — the page has to give a reviewer somewhere to write.
- */
+/** Who to write to for questions about messages, records, or legal terms. */
 export const CONTACT = 'rob@heckart.me'
 
-/**
- * When these documents last changed, in words rather than a `Date`.
- *
- * A rendered `new Date()` would say *today* forever, which is the one thing a
- * policy's date must never do: a reviewer checking whether a document is
- * current would be told yes by a page that had not been edited in a year.
- * Editing this string is part of editing the documents.
- */
+/** When these documents last changed, in words rather than a live `Date`. */
 export const LAST_UPDATED = '28 August 2026'
 
-export const SECTION = 'mb-4 rounded-lg border border-border bg-background p-5 sm:p-6'
-export const LEAD = 'm-0 max-w-[52ch] text-base text-on-dark-muted'
+export const SECTION = 'mb-6 border-b border-border pb-6 last:border-b-0'
+export const LEAD = 'm-0 max-w-[54ch] text-base text-on-dark-muted'
 
 /**
- * The carrier's own required sentence about mobile numbers, and it is quoted
- * rather than paraphrased.
- *
- * Vetting looks for this wording. A plain-English restatement sits beside it on
- * the page, because a volunteer is the other reader and this sentence is not
- * written for them — but the restatement never replaces it.
+ * The carrier's own required sentence about mobile numbers, quoted verbatim.
  */
 export const NO_SHARING =
   'No mobile information will be shared with third parties or affiliates for marketing or promotional purposes. All other categories exclude text messaging originator opt-in data and consent; this information will not be shared with any third parties.'
@@ -54,37 +25,44 @@ export const NO_SHARING =
 export const RATES = 'Message and data rates may apply.'
 
 /**
- * **The exact words a volunteer agrees to, and the one string three places
- * carry** (#79, ADR 0028).
- *
- * Twilio's 30909 is the reviewer saying they cannot verify how anybody
- * consented, and its companion codes name what was missing: the disclosures
- * themselves (30924), and a flow they could not reach because it sits behind a
- * login (30921). Both are answered by the same move — one constant, quoted
- * verbatim in the three places that have to agree: the checkbox a Volunteer
- * Coordinator ticks in `src/routes/admin/volunteers.tsx`, the public page at
- * `/` where a reviewer with no session reads it, and the campaign's own opt-in
- * field, recorded in `docs/deploy.md`. A paraphrase in any one of them is the
- * drift the whole arrangement exists to make impossible.
- *
- * Every clause is load-bearing and none of them is taste. The brand name,
- * because a disclosure that does not say who is texting identifies nobody.
- * *Message frequency varies*, because a carrier asks for it by those words.
- * `RATES`, interpolated rather than retyped, so the sentence `/terms` carries
- * and the sentence a volunteer hears cannot come apart. Both keywords, because
- * `/terms` promises a HELP reply. And ADR 0029's separation last, because the
- * volunteer being asked is the one person for whom *does STOP lock me out* is
- * a real question.
+ * The exact words a volunteer agrees to, quoted verbatim across the Volunteer
+ * Coordinator form (`src/routes/admin/volunteers.tsx`), `/` (`landing.tsx`),
+ * and the campaign registration (`docs/deploy.md`).
  */
 export const SMS_CONSENT = `Caballus will text you when a shift you could work is short, or when there is rescue news that will not keep. Message frequency varies. ${RATES} Reply STOP to stop and HELP for help. Your sign-in codes are separate, and STOP never stops those.`
 
+/** Crisp horseshoe-arc brand glyph shared by the public header and app shell. */
+export function BrandMark({ inverted = false }: Readonly<{ inverted?: boolean }>) {
+  return (
+    <span
+      className={
+        inverted
+          ? 'grid size-7.5 flex-none place-items-center rounded-sm bg-on-dark text-brand-navy'
+          : 'grid size-7.5 flex-none place-items-center rounded-sm bg-brand-navy text-on-dark'
+      }
+      aria-hidden="true"
+    >
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M18 6a8 8 0 1 0 0 12" />
+        <path d="M15 9.5a3.5 3.5 0 1 0 0 5" />
+      </svg>
+    </span>
+  )
+}
+
 /**
- * A legal page: a heading, the date, the prose, and the way back.
- *
- * The footer cross-links the other two public pages, because a reviewer lands
- * on whichever URL was typed into the campaign form and has to be able to reach
- * the rest from it — and because a volunteer who followed a link out of the app
- * needs a door back.
+ * A legal document page: clean top bar, crisp editorial header with last-updated
+ * date, structured document sections, and a hunter-pine footer linking every
+ * public page.
  */
 export function LegalPage({
   title,
@@ -92,26 +70,71 @@ export function LegalPage({
   children,
 }: Readonly<{ title: string; lead: string; children: ReactNode }>) {
   return (
-    <main>
-      <div className="mb-5 rounded-lg bg-brand-navy px-5 py-8 min-[600px]:px-8 min-[600px]:py-10">
-        <h1 className="mb-3 text-3xl text-on-dark min-[600px]:text-4xl">{title}</h1>
-        <p className={LEAD}>{lead}</p>
-        <p className="m-0 mt-2 max-w-[52ch] text-sm text-on-dark-muted">
-          Last updated {LAST_UPDATED}.
-        </p>
-      </div>
+    <div className="min-h-dvh bg-card text-foreground">
+      <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-sm">
+        <div className="mx-auto flex h-17 max-w-[1180px] items-center justify-between gap-4 px-4 sm:px-6">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-2.5 font-display text-xl font-bold tracking-tight text-foreground hover:no-underline"
+          >
+            <BrandMark />
+            <span>Caballus</span>
+          </Link>
+          <nav className="flex items-center gap-1 sm:gap-2" aria-label="Public pages">
+            <Link
+              to="/privacy"
+              className="rounded-sm px-2.5 py-2 text-sm font-medium text-muted-foreground hover:bg-secondary hover:text-foreground hover:no-underline"
+            >
+              Privacy
+            </Link>
+            <Link
+              to="/terms"
+              className="rounded-sm px-2.5 py-2 text-sm font-medium text-muted-foreground hover:bg-secondary hover:text-foreground hover:no-underline"
+            >
+              Terms
+            </Link>
+            <Link
+              to="/login"
+              className="ml-1 inline-flex h-9 items-center rounded-sm bg-primary px-3.5 text-sm font-semibold text-primary-foreground hover:bg-primary-pressed hover:no-underline"
+            >
+              Sign in
+            </Link>
+          </nav>
+        </div>
+      </header>
 
-      {children}
+      <main className="mx-auto max-w-[820px] px-4 py-10 sm:px-6 sm:py-14">
+        <header className="mb-10 border-b border-border pb-7">
+          <h1 className="m-0 mb-3 text-3xl text-foreground sm:text-5xl">{title}</h1>
+          <p className="m-0 max-w-[58ch] text-base text-muted-foreground">{lead}</p>
+          <p className="m-0 mt-3 text-sm text-muted-foreground">Last updated {LAST_UPDATED}.</p>
+        </header>
 
-      <nav className={SECTION} aria-label="The rest of the public pages">
-        <p className="m-0 text-sm">
-          <Link to="/">About Caballus</Link> · <Link to="/privacy">Privacy policy</Link> ·{' '}
-          <Link to="/terms">Terms and conditions</Link>
-        </p>
-        <p className="m-0 mt-3 text-sm">
-          Questions about any of this: <a href={`mailto:${CONTACT}`}>{CONTACT}</a>
-        </p>
-      </nav>
-    </main>
+        <div className="space-y-2">{children}</div>
+      </main>
+
+      <footer className="bg-brand-navy-deep py-10 text-on-dark-muted">
+        <div className="mx-auto flex max-w-[1180px] flex-wrap items-center justify-between gap-4 px-4 text-sm sm:px-6">
+          <span className="font-display font-semibold text-on-dark">Caballus</span>
+          <nav
+            className="flex flex-wrap items-center gap-5"
+            aria-label="The rest of the public pages"
+          >
+            <Link to="/" className="text-on-dark-muted hover:text-on-dark">
+              About Caballus
+            </Link>
+            <Link to="/privacy" className="text-on-dark-muted hover:text-on-dark">
+              Privacy policy
+            </Link>
+            <Link to="/terms" className="text-on-dark-muted hover:text-on-dark">
+              Terms and conditions
+            </Link>
+            <a href={`mailto:${CONTACT}`} className="text-on-dark hover:underline">
+              {CONTACT}
+            </a>
+          </nav>
+        </div>
+      </footer>
+    </div>
   )
 }

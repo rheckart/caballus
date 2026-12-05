@@ -1,0 +1,1774 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Caballus · Public Site Prototype</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=Instrument+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --surface-ground: #f2f4f2;
+        --surface-paper: #ffffff;
+        --surface-tint: #e7ece9;
+        --surface-pine: #0f2920;
+        --surface-pine-deep: #091b15;
+        --surface-pine-mid: #1a3c30;
+
+        --ink: #111e19;
+        --ink-muted: #44564f;
+        --ink-on-pine: #f7faf8;
+        --ink-on-pine-muted: #c2d4cc;
+
+        --rule: #d3ddd8;
+        --rule-strong: #aebfb7;
+        --rule-on-pine: rgba(247, 250, 248, 0.16);
+
+        --accent: #1850b8;
+        --accent-hover: #123e91;
+        --accent-soft: #e7effb;
+
+        --status-danger: #b42318;
+        --status-danger-tint: #fdeceb;
+        --status-ok: #146c43;
+        --status-ok-tint: #e8f6ee;
+
+        --font-display: 'Bricolage Grotesque', -apple-system, BlinkMacSystemFont, sans-serif;
+        --font-body: 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+
+        /* Strict 3-size body scale below hero */
+        --text-heading: 1.5rem;
+        --text-body: 1rem;
+        --text-sm: 0.875rem;
+
+        --radius-sm: 8px;
+        --radius-md: 12px;
+        --radius-lg: 18px;
+        --measure: 1180px;
+        --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        -webkit-text-size-adjust: 100%;
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        font-family: var(--font-body);
+        font-size: var(--text-body);
+        line-height: 1.6;
+        color: var(--ink);
+        background: var(--surface-ground);
+        font-variant-numeric: tabular-nums;
+      }
+
+      img {
+        display: block;
+        max-width: 100%;
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+        font-weight: 500;
+        transition:
+          color 160ms var(--ease),
+          opacity 160ms var(--ease);
+      }
+
+      a:hover {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      button {
+        font-family: inherit;
+        cursor: pointer;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      /* Top navigation bar: single compact line, borderless over hero, clean surface on scroll */
+      .site-header {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 40;
+        transition:
+          background-color 200ms var(--ease),
+          border-color 200ms var(--ease),
+          color 200ms var(--ease);
+        border-bottom: 1px solid transparent;
+      }
+
+      .site-header.over-hero {
+        background: linear-gradient(180deg, rgba(9, 27, 21, 0.72) 0%, rgba(9, 27, 21, 0) 100%);
+        color: var(--ink-on-pine);
+      }
+
+      .site-header.solid,
+      .site-header.scrolled {
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border-bottom-color: var(--rule);
+        color: var(--ink);
+      }
+
+      .nav-inner {
+        max-width: var(--measure);
+        margin: 0 auto;
+        padding: 0 24px;
+        height: 68px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 11px;
+        font-family: var(--font-display);
+        font-size: 1.375rem;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        color: inherit;
+        background: none;
+        border: 0;
+        padding: 4px 0;
+        white-space: nowrap;
+      }
+
+      .brand-mark {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        display: grid;
+        place-items: center;
+        background: var(--surface-pine);
+        color: var(--ink-on-pine);
+        transition:
+          background-color 180ms var(--ease),
+          color 180ms var(--ease);
+      }
+
+      .site-header.over-hero:not(.scrolled) .brand-mark {
+        background: var(--ink-on-pine);
+        color: var(--surface-pine);
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+      }
+
+      .nav-link {
+        background: none;
+        border: 0;
+        padding: 8px 12px;
+        border-radius: var(--radius-sm);
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: inherit;
+        opacity: 0.88;
+        transition:
+          background-color 160ms var(--ease),
+          opacity 160ms var(--ease);
+      }
+
+      .nav-link:hover,
+      .nav-link[aria-current='page'] {
+        opacity: 1;
+        background: rgba(15, 41, 32, 0.08);
+      }
+
+      .site-header.over-hero:not(.scrolled) .nav-link:hover,
+      .site-header.over-hero:not(.scrolled) .nav-link[aria-current='page'] {
+        background: rgba(247, 250, 248, 0.14);
+      }
+
+      .nav-action {
+        margin-left: 6px;
+        padding: 9px 16px;
+        border-radius: var(--radius-sm);
+        border: 0;
+        font-size: var(--text-sm);
+        font-weight: 600;
+        background: var(--accent);
+        color: #ffffff;
+        transition:
+          background-color 160ms var(--ease),
+          transform 160ms var(--ease);
+      }
+
+      .nav-action:hover {
+        background: var(--accent-hover);
+      }
+
+      .nav-action:active {
+        transform: translateY(1px);
+      }
+
+      .view {
+        display: none;
+      }
+
+      .view.active {
+        display: block;
+      }
+
+      /* Full-bleed photographic hero bleeding to y = 0 */
+      .hero {
+        position: relative;
+        min-height: 760px;
+        display: flex;
+        align-items: flex-end;
+        overflow: hidden;
+        background: var(--surface-pine-deep);
+        color: var(--ink-on-pine);
+      }
+
+      .hero-media {
+        position: absolute;
+        inset: 0;
+      }
+
+      .hero-media img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: 62% 38%;
+      }
+
+      /* Sculpted left-and-bottom feather preserving the luminous pasture and bay horse */
+      .hero-media::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background:
+          linear-gradient(
+            90deg,
+            rgba(9, 27, 21, 0.9) 0%,
+            rgba(9, 27, 21, 0.64) 40%,
+            rgba(9, 27, 21, 0.12) 68%,
+            rgba(9, 27, 21, 0.04) 100%
+          ),
+          linear-gradient(
+            180deg,
+            rgba(9, 27, 21, 0.38) 0%,
+            rgba(9, 27, 21, 0) 32%,
+            rgba(9, 27, 21, 0.84) 100%
+          );
+      }
+
+      .hero-content {
+        position: relative;
+        z-index: 2;
+        width: 100%;
+        max-width: var(--measure);
+        margin: 0 auto;
+        padding: 132px 24px 72px;
+      }
+
+      .hero-title {
+        margin: 0;
+        max-width: 13ch;
+        font-family: var(--font-display);
+        font-size: clamp(2.85rem, 7vw, 5.75rem);
+        font-weight: 700;
+        line-height: 0.96;
+        letter-spacing: -0.04em;
+        color: var(--ink-on-pine);
+      }
+
+      .hero-copy {
+        margin: 22px 0 0;
+        max-width: 44ch;
+        font-size: var(--text-body);
+        line-height: 1.55;
+        color: var(--ink-on-pine-muted);
+      }
+
+      .hero-cta-row {
+        margin-top: 32px;
+      }
+
+      .hero .btn-primary {
+        background: #2363db;
+      }
+
+      .hero .btn-primary:hover {
+        background: #1a52bc;
+      }
+
+      .btn-primary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        min-height: 52px;
+        padding: 0 26px;
+        border-radius: var(--radius-md);
+        border: 0;
+        background: var(--accent);
+        color: #ffffff;
+        font-size: var(--text-body);
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        transition:
+          background-color 170ms var(--ease),
+          transform 170ms var(--ease);
+      }
+
+      .btn-primary:hover {
+        background: var(--accent-hover);
+        text-decoration: none;
+      }
+
+      .btn-primary:active {
+        transform: translateY(1px);
+      }
+
+      .btn-secondary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 46px;
+        padding: 0 20px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--rule-strong);
+        background: var(--surface-paper);
+        color: var(--ink);
+        font-size: var(--text-body);
+        font-weight: 500;
+        transition:
+          background-color 160ms var(--ease),
+          border-color 160ms var(--ease);
+      }
+
+      .btn-secondary:hover {
+        background: var(--surface-tint);
+        border-color: var(--ink-muted);
+      }
+
+      /* Container & section rhythm */
+      .band {
+        padding: 88px 24px;
+      }
+
+      .band-paper {
+        background: var(--surface-paper);
+      }
+
+      .band-pine {
+        background: var(--surface-pine);
+        color: var(--ink-on-pine);
+      }
+
+      .band-pine a {
+        color: #9ec0ff;
+      }
+
+      .container {
+        max-width: var(--measure);
+        margin: 0 auto;
+      }
+
+      h2 {
+        margin: 0 0 16px;
+        font-family: var(--font-display);
+        font-size: var(--text-heading);
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: -0.025em;
+      }
+
+      h3 {
+        margin: 0 0 6px;
+        font-family: var(--font-display);
+        font-size: var(--text-body);
+        font-weight: 600;
+        line-height: 1.35;
+        letter-spacing: -0.01em;
+      }
+
+      p {
+        margin: 0 0 16px;
+        max-width: 62ch;
+      }
+
+      p:last-child {
+        margin-bottom: 0;
+      }
+
+      .muted {
+        color: var(--ink-muted);
+      }
+
+      .band-pine .muted {
+        color: var(--ink-on-pine-muted);
+      }
+
+      .small {
+        font-size: var(--text-sm);
+      }
+
+      /* Section 1: Asymmetric architectural editorial overview */
+      .overview-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+        gap: 56px;
+        align-items: start;
+      }
+
+      .aisle-frame {
+        margin: 0;
+      }
+
+      .aisle-frame img {
+        width: 100%;
+        aspect-ratio: 3 / 2;
+        object-fit: cover;
+        border-radius: var(--radius-lg);
+      }
+
+      .aisle-caption {
+        margin-top: 14px;
+        font-size: var(--text-sm);
+        color: var(--ink-muted);
+        max-width: 54ch;
+      }
+
+      .record-list {
+        margin: 28px 0 0;
+        padding: 0;
+        list-style: none;
+        border-top: 1px solid var(--rule);
+      }
+
+      .record-list li {
+        padding: 18px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .record-list p {
+        font-size: var(--text-body);
+        color: var(--ink-muted);
+      }
+
+      /* Section 2: Full-bleed Hunter Pine consent stage */
+      .consent-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+        gap: 56px;
+        align-items: start;
+      }
+
+      .consent-quote {
+        margin: 0;
+        padding: 28px 32px;
+        border-radius: var(--radius-lg);
+        background: var(--surface-pine-mid);
+        border-left: 3px solid #7fb0ff;
+        color: var(--ink-on-pine);
+      }
+
+      .consent-quote p {
+        font-size: var(--text-body);
+        line-height: 1.65;
+        max-width: none;
+      }
+
+      .consent-note {
+        margin-top: 16px;
+        font-size: var(--text-sm);
+        color: var(--ink-on-pine-muted);
+      }
+
+      /* Section 3: Interactive SMS preview & strict two-case rule */
+      .sms-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr);
+        gap: 56px;
+        align-items: start;
+      }
+
+      .plain-list {
+        margin: 18px 0 22px;
+        padding: 0;
+        list-style: none;
+        border-top: 1px solid var(--rule);
+      }
+
+      .plain-list li {
+        padding: 14px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .segmented {
+        display: inline-grid;
+        grid-auto-flow: column;
+        grid-auto-columns: 1fr;
+        padding: 4px;
+        border-radius: var(--radius-md);
+        background: var(--surface-tint);
+        border: 1px solid var(--rule);
+        width: 100%;
+      }
+
+      .segmented button {
+        min-height: 40px;
+        padding: 0 14px;
+        border: 0;
+        border-radius: var(--radius-sm);
+        background: transparent;
+        color: var(--ink-muted);
+        font-size: var(--text-sm);
+        font-weight: 500;
+        transition:
+          background-color 160ms var(--ease),
+          color 160ms var(--ease);
+      }
+
+      .segmented button[aria-selected='true'] {
+        background: var(--surface-paper);
+        color: var(--ink);
+        font-weight: 600;
+        box-shadow: 0 1px 2px rgba(17, 30, 25, 0.08);
+      }
+
+      .phone-stage {
+        margin-top: 16px;
+        border-radius: var(--radius-lg);
+        background: var(--surface-ground);
+        border: 1px solid var(--rule);
+        padding: 24px;
+      }
+
+      .phone-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--rule);
+        font-size: var(--text-sm);
+      }
+
+      .phone-head strong {
+        font-weight: 600;
+      }
+
+      .sms-thread {
+        margin-top: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .sms-bubble {
+        max-width: 92%;
+        padding: 14px 16px;
+        border-radius: 14px 14px 14px 4px;
+        background: var(--surface-paper);
+        border: 1px solid var(--rule);
+        font-size: var(--text-body);
+        line-height: 1.5;
+      }
+
+      .sms-bubble.outgoing {
+        align-self: flex-end;
+        border-radius: 14px 14px 4px 14px;
+        background: var(--surface-pine);
+        border-color: var(--surface-pine);
+        color: var(--ink-on-pine);
+      }
+
+      .sms-meta {
+        margin-top: 16px;
+        padding-top: 14px;
+        border-top: 1px solid var(--rule);
+        font-size: var(--text-sm);
+        color: var(--ink-muted);
+      }
+
+      /* Stop & Contact two-column closing band */
+      .closing-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 56px;
+        padding-top: 12px;
+      }
+
+      /* Footer */
+      .site-footer {
+        background: var(--surface-pine-deep);
+        color: var(--ink-on-pine-muted);
+        padding: 40px 24px;
+      }
+
+      .footer-inner {
+        max-width: var(--measure);
+        margin: 0 auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px 32px;
+        font-size: var(--text-sm);
+      }
+
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 20px;
+      }
+
+      .footer-links button,
+      .footer-links a {
+        background: none;
+        border: 0;
+        padding: 0;
+        color: var(--ink-on-pine);
+        font-size: var(--text-sm);
+        font-weight: 500;
+      }
+
+      /* Sign-in view: architectural calm, glove-friendly controls */
+      .login-stage {
+        padding-top: 68px;
+        min-height: 720px;
+        display: grid;
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+        background: var(--surface-paper);
+      }
+
+      .login-photo {
+        position: relative;
+        overflow: hidden;
+        background: var(--surface-pine-deep);
+      }
+
+      .login-photo img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: center;
+      }
+
+      .login-photo::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(180deg, rgba(9, 27, 21, 0.14) 0%, rgba(9, 27, 21, 0.72) 100%);
+      }
+
+      .login-photo-caption {
+        position: absolute;
+        left: 36px;
+        right: 36px;
+        bottom: 36px;
+        z-index: 2;
+        color: var(--ink-on-pine);
+      }
+
+      .login-photo-caption p {
+        font-size: var(--text-sm);
+        color: var(--ink-on-pine-muted);
+        max-width: 44ch;
+      }
+
+      .login-pane {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        padding: 48px 56px;
+      }
+
+      .login-box {
+        width: 100%;
+        max-width: 420px;
+        margin: 0 auto;
+      }
+
+      .login-box h1 {
+        margin: 0 0 10px;
+        font-family: var(--font-display);
+        font-size: clamp(2rem, 3.2vw, 2.5rem);
+        font-weight: 700;
+        line-height: 1.1;
+        letter-spacing: -0.03em;
+      }
+
+      .field-label {
+        display: block;
+        margin: 24px 0 8px;
+        font-size: var(--text-sm);
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .text-input {
+        width: 100%;
+        min-height: 52px;
+        padding: 0 16px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--rule-strong);
+        background: var(--surface-paper);
+        color: var(--ink);
+        font-family: var(--font-body);
+        font-size: var(--text-body);
+        transition:
+          border-color 160ms var(--ease),
+          box-shadow 160ms var(--ease);
+      }
+
+      .text-input:focus {
+        outline: none;
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(24, 80, 184, 0.16);
+      }
+
+      .code-input {
+        font-size: 1.5rem;
+        font-weight: 600;
+        letter-spacing: 0.22em;
+        text-align: center;
+      }
+
+      .login-actions {
+        margin-top: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .login-actions .btn-primary,
+      .login-actions .btn-secondary {
+        width: 100%;
+      }
+
+      .login-status {
+        margin-top: 16px;
+        padding: 14px 16px;
+        border-radius: var(--radius-md);
+        font-size: var(--text-sm);
+        border-left: 3px solid var(--status-ok);
+        background: var(--status-ok-tint);
+        color: var(--ink);
+        display: none;
+      }
+
+      .login-status.show {
+        display: block;
+      }
+
+      .login-status.error {
+        border-left-color: var(--status-danger);
+        background: var(--status-danger-tint);
+      }
+
+      /* Legal document views (Privacy & Terms): crisp editorial document sheet */
+      .doc-shell {
+        padding: 104px 24px 80px;
+      }
+
+      .doc-header {
+        max-width: var(--measure);
+        margin: 0 auto 40px;
+        padding-bottom: 28px;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .doc-header h1 {
+        margin: 0 0 12px;
+        font-family: var(--font-display);
+        font-size: clamp(2.15rem, 4.5vw, 3.25rem);
+        font-weight: 700;
+        line-height: 1.08;
+        letter-spacing: -0.035em;
+      }
+
+      .doc-grid {
+        max-width: var(--measure);
+        margin: 0 auto;
+        display: grid;
+        grid-template-columns: 240px minmax(0, 1fr);
+        gap: 56px;
+        align-items: start;
+      }
+
+      .doc-toc {
+        position: sticky;
+        top: 96px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        font-size: var(--text-sm);
+      }
+
+      .doc-toc a {
+        color: var(--ink-muted);
+        font-weight: 500;
+        padding: 4px 0;
+      }
+
+      .doc-toc a:hover {
+        color: var(--ink);
+      }
+
+      .doc-body section {
+        padding: 28px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .doc-body section:first-child {
+        padding-top: 0;
+      }
+
+      .doc-body section:last-child {
+        border-bottom: 0;
+      }
+
+      .doc-body ul {
+        margin: 14px 0 0;
+        padding-left: 20px;
+      }
+
+      .doc-body li {
+        margin-bottom: 10px;
+        max-width: 62ch;
+      }
+
+      .callout {
+        padding: 20px 24px;
+        border-radius: var(--radius-md);
+        background: var(--surface-paper);
+        border: 1px solid var(--rule);
+        border-left: 3px solid var(--surface-pine);
+        margin: 0 0 16px;
+      }
+
+      @keyframes rise-in {
+        from {
+          opacity: 0;
+          transform: translateY(14px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @keyframes hero-settle {
+        from {
+          transform: scale(1.04);
+        }
+        to {
+          transform: scale(1.01);
+        }
+      }
+
+      @media (max-width: 900px) {
+        .overview-grid,
+        .consent-grid,
+        .sms-grid,
+        .closing-grid,
+        .doc-grid {
+          grid-template-columns: 1fr;
+          gap: 32px;
+        }
+
+        .doc-toc {
+          position: static;
+          flex-direction: row;
+          flex-wrap: wrap;
+          gap: 8px 16px;
+          padding-bottom: 20px;
+          border-bottom: 1px solid var(--rule);
+        }
+
+        .login-stage {
+          grid-template-columns: 1fr;
+        }
+
+        .login-photo {
+          min-height: 240px;
+        }
+
+        .login-pane {
+          padding: 36px 24px 56px;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .nav-inner {
+          padding: 0 16px;
+          gap: 8px;
+        }
+
+        .brand {
+          font-size: 1.1875rem;
+          gap: 8px;
+        }
+
+        .brand-mark {
+          width: 26px;
+          height: 26px;
+        }
+
+        .nav-links {
+          gap: 2px;
+        }
+
+        .nav-link {
+          padding: 6px 8px;
+        }
+
+        .nav-link.hide-xs {
+          display: none;
+        }
+
+        .nav-action {
+          margin-left: 4px;
+          padding: 8px 12px;
+        }
+
+        .hero {
+          min-height: 540px;
+        }
+
+        .hero-media::after {
+          background: linear-gradient(
+            180deg,
+            rgba(9, 27, 21, 0.56) 0%,
+            rgba(9, 27, 21, 0.28) 34%,
+            rgba(9, 27, 21, 0.9) 100%
+          );
+        }
+
+        .hero-content {
+          padding: 112px 16px 48px;
+        }
+
+        .band {
+          padding: 56px 16px;
+        }
+
+        .consent-quote {
+          padding: 22px 20px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation: none !important;
+          transition: none !important;
+          scroll-behavior: auto !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="site-header over-hero" id="siteHeader">
+      <div class="nav-inner">
+        <button class="brand" type="button" data-route="landing" aria-label="Caballus home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M18 6a8 8 0 1 0 0 12" />
+              <path d="M15 9.5a3.5 3.5 0 1 0 0 5" />
+            </svg>
+          </span>
+          <span>Caballus</span>
+        </button>
+
+        <nav class="nav-links" aria-label="Public pages">
+          <button class="nav-link hide-xs" type="button" data-route="landing" aria-current="page">
+            About
+          </button>
+          <button class="nav-link" type="button" data-route="privacy">Privacy</button>
+          <button class="nav-link" type="button" data-route="terms">Terms</button>
+          <button class="nav-action" type="button" data-route="login">Sign in</button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- VIEW 1: LANDING (/) -->
+    <div class="view active" id="view-landing">
+      <main>
+        <section class="hero" aria-label="Caballus">
+          <div class="hero-media">
+            <img
+              src="./images/hero-barn.jpg"
+              alt="A dark bay horse looking over a weathered green stall half-door toward misty pasture"
+            />
+          </div>
+          <div class="hero-content">
+            <h1 class="hero-title">Daily care for every horse in the barn.</h1>
+            <p class="hero-copy">
+              Operations for a horse rescue. Built for a volunteer working a shift in a barn, on a
+              phone, outdoors, on poor signal.
+            </p>
+            <div class="hero-cta-row">
+              <button class="btn-primary" type="button" data-route="login">
+                Sign in with your code
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5 12h14" />
+                  <path d="m13 6 6 6-6 6" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="band band-paper" id="what-it-is">
+          <div class="container overview-grid">
+            <div>
+              <h2>Everything a shift relies on, in one place</h2>
+              <p>Caballus holds a rescue's horses and its shift roster together.</p>
+
+              <ul class="record-list">
+                <li>
+                  <h3>Horse care and feeding</h3>
+                  <p>
+                    Each horse's standing alerts, current feed schedule, medications, and history
+                    stay beside their stall and pasture.
+                  </p>
+                </li>
+                <li>
+                  <h3>Shift checklists that work on poor signal</h3>
+                  <p>
+                    Volunteers tick off feeding, medication, and barn tasks in stall order, even
+                    when mobile reception drops inside the aisle.
+                  </p>
+                </li>
+                <li>
+                  <h3>Roster, attendance, and officer reports</h3>
+                  <p>
+                    See who was on shift and for how long, pick up open shifts that need cover, and
+                    raise reports directly to the right officer.
+                  </p>
+                </li>
+              </ul>
+            </div>
+
+            <figure class="aisle-frame">
+              <img
+                src="./images/barn-aisle.jpg"
+                alt="A clean horse rescue barn aisle with dark green stall doors, blue buckets, and morning light from the pasture"
+              />
+              <figcaption class="aisle-caption">
+                Designed to read clearly in morning glare, with controls sized for work gloves on a
+                phone screen.
+              </figcaption>
+            </figure>
+          </div>
+        </section>
+
+        <section class="band band-pine" id="joining">
+          <div class="container consent-grid">
+            <div>
+              <h2>You cannot sign yourself up</h2>
+              <p class="muted">
+                There is no public sign-up, and there never has been. A
+                <strong style="color: var(--ink-on-pine)">Volunteer Coordinator</strong> at the
+                rescue creates your record from your name, your email address, and (if you give one)
+                your mobile number.
+              </p>
+              <p class="muted">
+                That is the moment you are asked whether Caballus may text you. Nothing is agreed on
+                your behalf: the box beside those words starts empty, a coordinator ticks it only if
+                you say yes, and a no is recorded as readily as a yes.
+              </p>
+              <p class="muted">
+                You then sign in with a six-digit code sent to you. Nobody without a record can get
+                in. Read the <a href="#privacy" data-route="privacy">privacy policy</a> and the
+                <a href="#terms" data-route="terms">terms and conditions</a>.
+              </p>
+            </div>
+
+            <div>
+              <blockquote class="consent-quote">
+                <p>
+                  Caballus will text you when a shift you could work is short, or when there is
+                  rescue news that will not keep. Message frequency varies. Message and data rates
+                  may apply. Reply STOP to stop and HELP for help. Your sign-in codes are separate,
+                  and STOP never stops those.
+                </p>
+                <p class="consent-note">
+                  These exact words are read aloud when your record is created, and your answer is
+                  stored against your record with the date you gave it.
+                </p>
+              </blockquote>
+            </div>
+          </div>
+        </section>
+
+        <section class="band band-paper" id="text-alerts">
+          <div class="container sms-grid">
+            <div>
+              <h2>What we send by text</h2>
+              <p>Two things, and nothing else, ever:</p>
+              <ul class="plain-list">
+                <li>
+                  <strong>A shift you could work is short of people</strong>, so that somebody who
+                  is free can pick it up.
+                </li>
+                <li>
+                  <strong>Rescue news that will not keep</strong> until you next open the app.
+                </li>
+              </ul>
+              <p class="small muted">
+                Everything else the app has to say (the daily staffing summary, reports raised on a
+                shift, and your sign-in code) goes by email. A real emergency is a phone call, and
+                this is not one.
+              </p>
+              <p class="small muted">
+                Message frequency varies and is low; there is a hard limit on how many the app will
+                send in a day. Message and data rates may apply.
+              </p>
+            </div>
+
+            <div>
+              <div class="segmented" role="tablist" aria-label="Sample text messages">
+                <button type="button" role="tab" aria-selected="true" data-sms="short">
+                  Short shift
+                </button>
+                <button type="button" role="tab" aria-selected="false" data-sms="news">
+                  Rescue news
+                </button>
+                <button type="button" role="tab" aria-selected="false" data-sms="stop">
+                  Reply STOP
+                </button>
+              </div>
+
+              <div class="phone-stage" aria-live="polite">
+                <div class="phone-head">
+                  <strong>Caballus Volunteer Alerts</strong>
+                  <span class="muted">SMS</span>
+                </div>
+                <div class="sms-thread" id="smsThread">
+                  <div class="sms-bubble">
+                    Caballus: Tomorrow PM Feed at 16:00 still needs a Lead and 1 volunteer. Open
+                    Caballus to cover. Reply STOP to stop.
+                  </div>
+                </div>
+                <div class="sms-meta" id="smsMeta">
+                  Sent only to volunteers whose record allows them to cover this shift.
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="band">
+          <div class="container closing-grid">
+            <div>
+              <h2>How to stop</h2>
+              <p>
+                Reply <strong>STOP</strong> to any text from us and the texts stop. Signing in still
+                works: your sign-in code is not part of this, so stopping the texts never locks you
+                out of the app.
+              </p>
+              <p class="muted">
+                A Volunteer Coordinator can also take your number off your record, and you can
+                change or remove it yourself once you are signed in.
+              </p>
+            </div>
+
+            <div>
+              <h2>Getting in touch</h2>
+              <p>
+                Write to <a href="mailto:rob@heckart.me">rob@heckart.me</a> about the messages,
+                about your record, or about anything else here.
+              </p>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- VIEW 2: LOGIN (/login) -->
+    <div class="view" id="view-login">
+      <main class="login-stage">
+        <div class="login-photo">
+          <img src="./images/barn-aisle.jpg" alt="Early morning light inside the barn aisle" />
+          <div class="login-photo-caption">
+            <h2 style="color: var(--ink-on-pine); margin-bottom: 8px">Built for the barn aisle</h2>
+            <p>
+              Sign in with the email address or mobile number your Volunteer Coordinator placed on
+              your record. No password to remember.
+            </p>
+          </div>
+        </div>
+
+        <div class="login-pane">
+          <div class="login-box">
+            <h1>Sign in to Caballus</h1>
+            <p class="muted" id="loginLead">
+              Enter your email address or mobile number and we will send a six-digit sign-in code.
+            </p>
+
+            <form id="loginAddressForm">
+              <label class="field-label" for="identifier"
+                >Your email address or mobile number</label
+              >
+              <input
+                class="text-input"
+                id="identifier"
+                name="identifier"
+                type="text"
+                autocomplete="username"
+                placeholder="beth@rescue.org or (301) 555-0142"
+                required
+              />
+              <div class="login-actions">
+                <button class="btn-primary" type="submit">Send me a code</button>
+              </div>
+            </form>
+
+            <form id="loginCodeForm" style="display: none">
+              <label class="field-label" for="code">Six-digit code</label>
+              <input
+                class="text-input code-input"
+                id="code"
+                name="code"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="6"
+                placeholder="482910"
+                required
+              />
+              <div class="login-actions">
+                <button class="btn-primary" type="submit">Sign in</button>
+                <button class="btn-secondary" type="button" id="backToAddress">
+                  Use something else
+                </button>
+              </div>
+            </form>
+
+            <div class="login-status" id="loginStatus" role="status"></div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- VIEW 3: PRIVACY (/privacy) -->
+    <div class="view" id="view-privacy">
+      <main class="doc-shell">
+        <header class="doc-header">
+          <h1>Privacy policy</h1>
+          <p class="muted">
+            What Caballus holds about you, who it is given to, and what you can do about it. Last
+            updated 28 August 2026.
+          </p>
+        </header>
+
+        <div class="doc-grid">
+          <nav class="doc-toc" aria-label="Privacy policy sections">
+            <a href="#priv-who">Who this is about</a>
+            <a href="#priv-mobile">Mobile number policy</a>
+            <a href="#priv-frequency">Frequency and cost</a>
+            <a href="#priv-hold">What we hold</a>
+            <a href="#priv-sees">Who else sees it</a>
+            <a href="#priv-kept">How long it is kept</a>
+            <a href="#priv-rights">What you can do</a>
+            <a href="#priv-minor">Under 18</a>
+          </nav>
+
+          <div class="doc-body">
+            <section id="priv-who">
+              <h2>Who this is about</h2>
+              <p>
+                This policy covers the Caballus application at caballus.tech and the text messages
+                and emails it sends.
+              </p>
+              <p>
+                There is no public sign-up. A <strong>Volunteer Coordinator</strong> at the rescue
+                creates your record, so everything here starts with somebody at the rescue entering
+                your details rather than with you filling in a form.
+              </p>
+            </section>
+
+            <section id="priv-mobile">
+              <h2>Your mobile number is never shared</h2>
+              <div class="callout">
+                <p>
+                  <strong
+                    >No mobile information will be shared with third parties or affiliates for
+                    marketing or promotional purposes. All other categories exclude text messaging
+                    originator opt-in data and consent; this information will not be shared with any
+                    third parties.</strong
+                  >
+                </p>
+              </div>
+              <p>
+                In plain words: your mobile number and your agreement to be texted are not sold, not
+                rented, not passed to anybody else's marketing, and not shared outside the rescue
+                and the company that puts the message on the network for us. There is no advertising
+                in Caballus and there never has been.
+              </p>
+            </section>
+
+            <section id="priv-frequency">
+              <h2>How often we text, and what it costs</h2>
+              <p>
+                <strong>Message frequency varies and is low.</strong> A text goes out only when a
+                shift you could work is short of people, or when there is rescue news that will not
+                keep. In a normal month that is a handful of messages or none at all, and the
+                application refuses to send more than 120 in any twenty-four hours across the whole
+                roster.
+              </p>
+              <p>
+                <strong>Message and data rates may apply.</strong> Caballus charges you nothing;
+                your own mobile plan is between you and your carrier.
+              </p>
+              <p>
+                Your sign-in code is separate from all of this. It is not part of the alerts, and
+                stopping the alerts never stops you signing in.
+              </p>
+            </section>
+
+            <section id="priv-hold">
+              <h2>What we hold</h2>
+              <ul>
+                <li>
+                  <strong>Your record:</strong> your name, your email address, your mobile number if
+                  you gave one, whether you agreed to be texted and the date you agreed, the roles
+                  you hold, and the orientation, release and (if you are under 18) parental consent
+                  that let you be put on a roster.
+                </li>
+                <li>
+                  <strong>Your date of birth</strong>, where the rescue has it. The day and month
+                  are shown to volunteers because the rescue has a party; the year and your age are
+                  not, and being under 18 is shown as a fact rather than as a number.
+                </li>
+                <li>
+                  <strong>What you did:</strong> the shifts you were rostered on, when you arrived
+                  and left, the checklist items you ticked, the notes and reports you wrote, and who
+                  recorded each of those.
+                </li>
+                <li>
+                  <strong>An audit trail</strong> of changes to records, carrying who made the
+                  change and when. Care records are a history rather than a current value, so an
+                  entry is added rather than an old one erased.
+                </li>
+                <li>
+                  <strong>Sessions:</strong> a row saying you are signed in on a device. Signing out
+                  deletes it.
+                </li>
+              </ul>
+              <p class="small muted" style="margin-top: 14px">
+                Caballus carries no message between two people. There is no chat, no inbox and no
+                read receipt, and nothing tracks where you are.
+              </p>
+            </section>
+
+            <section id="priv-sees">
+              <h2>Who else sees it</h2>
+              <p>
+                Inside the rescue: other volunteers see the barn's working information (the horses,
+                the roster, who is on a shift). Your contact details, your age and the hours you
+                worked are behind an officer's permission rather than open to everyone.
+              </p>
+              <p>Outside the rescue, only the companies that run the plumbing:</p>
+              <ul>
+                <li>
+                  <strong>Twilio</strong> delivers the text messages and the sign-in codes sent to a
+                  mobile. It receives your number and the message.
+                </li>
+                <li>
+                  <strong>Our mail provider</strong> delivers sign-in codes, the evening staffing
+                  summary and report notices. It receives your email address and the message.
+                </li>
+                <li>
+                  <strong>Our hosting provider</strong> runs the server and the database the records
+                  sit in.
+                </li>
+                <li>
+                  <strong>Anthropic, through OpenRouter</strong>, reads a photograph of the barn's
+                  whiteboard when somebody at the desk asks it to. The photograph is not stored
+                  anywhere, and it is a picture of a board about horses.
+                </li>
+                <li>
+                  <strong>A weather service</strong> receives the barn's coordinates and nothing
+                  about any person.
+                </li>
+              </ul>
+            </section>
+
+            <section id="priv-kept">
+              <h2>How long it is kept</h2>
+              <p>
+                The care record of a horse is kept for as long as the rescue exists, including after
+                the horse has left. What you did on a shift is part of that record. Sessions last
+                about a year and are deleted when you sign out.
+              </p>
+            </section>
+
+            <section id="priv-rights">
+              <h2>What you can do</h2>
+              <ul>
+                <li>
+                  <strong>Stop the texts.</strong> Reply <strong>STOP</strong> to any text from us.
+                  You can still sign in afterwards.
+                </li>
+                <li>
+                  <strong>Change or remove your number and email</strong> yourself, once signed in,
+                  under your own details.
+                </li>
+                <li>
+                  <strong>Ask what we hold, or ask us to correct or delete it.</strong> Write to
+                  <a href="mailto:rob@heckart.me">rob@heckart.me</a> and we will answer.
+                </li>
+              </ul>
+            </section>
+
+            <section id="priv-minor">
+              <h2>Under 18</h2>
+              <p>
+                Volunteers under 18 are on the roster only with a parent or guardian's signed
+                consent, held by the rescue. A parent or guardian may write to us about their
+                child's record at the address above.
+              </p>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- VIEW 4: TERMS (/terms) -->
+    <div class="view" id="view-terms">
+      <main class="doc-shell">
+        <header class="doc-header">
+          <h1>Terms and conditions</h1>
+          <p class="muted">
+            The rules for the Caballus text alerts, and for the application they come from. Last
+            updated 28 August 2026.
+          </p>
+        </header>
+
+        <div class="doc-grid">
+          <nav class="doc-toc" aria-label="Terms sections">
+            <a href="#terms-prog">The message programme</a>
+            <a href="#terms-who">Who can be on it</a>
+            <a href="#terms-freq">Frequency, cost, help</a>
+            <a href="#terms-deliv">Delivery</a>
+            <a href="#terms-use">Using the application</a>
+            <a href="#terms-warranty">No warranty</a>
+          </nav>
+
+          <div class="doc-body">
+            <section id="terms-prog">
+              <h2>The message programme</h2>
+              <p>
+                <strong>Caballus Volunteer Alerts</strong> sends a text message in two situations,
+                and no others, ever:
+              </p>
+              <ul>
+                <li>
+                  a <strong>shift you could work is short of people</strong>, so somebody free can
+                  pick it up; and
+                </li>
+                <li>
+                  <strong>rescue news that will not keep</strong> until you next open the
+                  application.
+                </li>
+              </ul>
+              <p style="margin-top: 14px">
+                Everything else (your sign-in code, the evening staffing summary, and reports raised
+                on a shift) goes by email.
+                <strong>A real emergency is a phone call, not a text.</strong>
+              </p>
+            </section>
+
+            <section id="terms-who">
+              <h2>Who can be on it, and how you got on it</h2>
+              <p>
+                There is no public sign-up and no way to join by texting a keyword. A
+                <strong>Volunteer Coordinator</strong> at the rescue creates your record from your
+                name, your email address and (if you give one) your mobile number, and asks you at
+                that moment whether Caballus may text you.
+              </p>
+              <p>
+                You must be a volunteer at the rescue to use Caballus. When you stop being one, your
+                account is revoked and the texts stop with it.
+              </p>
+            </section>
+
+            <section id="terms-freq">
+              <h2>Frequency, cost, help and stopping</h2>
+              <ul>
+                <li>
+                  <strong>Frequency.</strong> Message frequency varies and is low: a handful in a
+                  normal month, and often none. The application will not send more than 120 messages
+                  in any twenty-four hours across the whole roster.
+                </li>
+                <li>
+                  <strong>Cost.</strong> Message and data rates may apply. Caballus charges you
+                  nothing for them.
+                </li>
+                <li>
+                  <strong>Help.</strong> Reply <strong>HELP</strong> to any message, or write to
+                  <a href="mailto:rob@heckart.me">rob@heckart.me</a>.
+                </li>
+                <li>
+                  <strong>Stopping.</strong> Reply <strong>STOP</strong> to any message and the
+                  texts stop. <strong>Signing in still works</strong>: your sign-in code is not part
+                  of this programme, so stopping the texts never locks you out of the application.
+                </li>
+                <li>
+                  <strong>Starting again.</strong> Text START to the same number, then ask a
+                  Volunteer Coordinator, or clear it yourself under your own details once signed in.
+                </li>
+              </ul>
+            </section>
+
+            <section id="terms-deliv">
+              <h2>Delivery is not guaranteed</h2>
+              <div class="callout">
+                <p>
+                  <strong
+                    >Carriers are not liable for delayed or undelivered messages, and neither are
+                    we.</strong
+                  >
+                  Delivery depends on your carrier, your handset and your signal, and none of the
+                  three is ours.
+                </p>
+              </div>
+              <p>
+                Do not rely on a text arriving: the shift roster, the announcements and everything
+                else a text mentions are in the application, which is where they stay true.
+              </p>
+            </section>
+
+            <section id="terms-use">
+              <h2>Using the application</h2>
+              <ul>
+                <li>
+                  Your sign-in code is yours. Do not pass it on, and do not let somebody else use
+                  your account.
+                </li>
+                <li>
+                  What you write about a horse or a shift is a record the rescue keeps. Records are
+                  added to rather than erased, and changes carry your name.
+                </li>
+                <li>
+                  Record what actually happened. A checklist ticked for work nobody did is worse
+                  than an empty one, because a horse is on the other end of it.
+                </li>
+              </ul>
+            </section>
+
+            <section id="terms-warranty">
+              <h2>No warranty</h2>
+              <p>
+                Caballus is provided as it is, with no warranty of any kind, and it can be
+                unavailable, wrong or interrupted. It is not a substitute for a vet, and it is not
+                an emergency service. What we do with your details is in the
+                <a href="#privacy" data-route="privacy">privacy policy</a>.
+              </p>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <footer class="site-footer" id="siteFooter">
+      <div class="footer-inner">
+        <span>Caballus</span>
+        <nav class="footer-links" aria-label="Footer">
+          <button type="button" data-route="landing">About Caballus</button>
+          <button type="button" data-route="privacy">Privacy policy</button>
+          <button type="button" data-route="terms">Terms and conditions</button>
+          <a href="mailto:rob@heckart.me">rob@heckart.me</a>
+        </nav>
+      </div>
+    </footer>
+
+    <script>
+      const header = document.getElementById('siteHeader')
+      const footer = document.getElementById('siteFooter')
+      const views = {
+        landing: document.getElementById('view-landing'),
+        login: document.getElementById('view-login'),
+        privacy: document.getElementById('view-privacy'),
+        terms: document.getElementById('view-terms'),
+      }
+
+      let currentRoute = 'landing'
+
+      function updateHeaderStyle() {
+        if (currentRoute === 'landing') {
+          header.classList.add('over-hero')
+          header.classList.remove('solid')
+          header.classList.toggle('scrolled', window.scrollY > 40)
+        } else {
+          header.classList.remove('over-hero', 'scrolled')
+          header.classList.add('solid')
+        }
+      }
+
+      function setRoute(route) {
+        if (!views[route]) return
+        currentRoute = route
+        Object.entries(views).forEach(([key, el]) => {
+          el.classList.toggle('active', key === route)
+        })
+        document.querySelectorAll('.nav-link[data-route]').forEach((btn) => {
+          if (btn.dataset.route === route) {
+            btn.setAttribute('aria-current', 'page')
+          } else {
+            btn.removeAttribute('aria-current')
+          }
+        })
+        footer.style.display = route === 'login' ? 'none' : 'block'
+        window.scrollTo({ top: 0, behavior: 'instant' })
+        updateHeaderStyle()
+      }
+
+      document.addEventListener('click', (event) => {
+        const trigger = event.target.closest('[data-route]')
+        if (!trigger) return
+        event.preventDefault()
+        setRoute(trigger.dataset.route)
+      })
+
+      window.addEventListener('scroll', updateHeaderStyle, { passive: true })
+
+      // Interactive SMS preview samples
+      const smsSamples = {
+        short: {
+          messages: [
+            {
+              out: false,
+              text: 'Caballus: Tomorrow PM Feed at 16:00 still needs a Lead and 1 volunteer. Open Caballus to cover. Reply STOP to stop.',
+            },
+          ],
+          meta: 'Sent only to volunteers whose record allows them to cover this shift.',
+        },
+        news: {
+          messages: [
+            {
+              out: false,
+              text: 'Caballus: Water is shut off in the Small Barn until 14:00 today. Fill buckets from the main hydrant by Stall 1. Reply STOP to stop.',
+            },
+          ],
+          meta: 'Sent only when an officer explicitly triggers an urgent notice that will not keep.',
+        },
+        stop: {
+          messages: [
+            { out: true, text: 'STOP' },
+            {
+              out: false,
+              text: 'You have been unsubscribed from Caballus Volunteer Alerts and will receive no further alert texts. Your sign-in codes still work.',
+            },
+          ],
+          meta: 'Stopping alerts never locks you out of signing in with a six-digit code.',
+        },
+      }
+
+      const smsThread = document.getElementById('smsThread')
+      const smsMeta = document.getElementById('smsMeta')
+
+      document.querySelectorAll('[data-sms]').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const key = tab.dataset.sms
+          const sample = smsSamples[key]
+          if (!sample) return
+          document.querySelectorAll('[data-sms]').forEach((t) => {
+            t.setAttribute('aria-selected', t === tab ? 'true' : 'false')
+          })
+          smsThread.innerHTML = sample.messages
+            .map((m) => `<div class="sms-bubble${m.out ? ' outgoing' : ''}">${m.text}</div>`)
+            .join('')
+          smsMeta.textContent = sample.meta
+        })
+      })
+
+      // Interactive 2-step sign-in prototype
+      const addrForm = document.getElementById('loginAddressForm')
+      const codeForm = document.getElementById('loginCodeForm')
+      const loginLead = document.getElementById('loginLead')
+      const loginStatus = document.getElementById('loginStatus')
+      let activeIdentifier = ''
+
+      addrForm.addEventListener('submit', (e) => {
+        e.preventDefault()
+        activeIdentifier = document.getElementById('identifier').value.trim()
+        if (!activeIdentifier) return
+        const byText = /^\+?[0-9()\-\s]{7,}$/.test(activeIdentifier)
+        addrForm.style.display = 'none'
+        codeForm.style.display = 'block'
+        loginLead.textContent = `We ${byText ? 'texted' : 'sent'} a six-digit code to ${activeIdentifier}. It works for a few minutes.`
+        loginStatus.className = 'login-status'
+        document.getElementById('code').focus()
+      })
+
+      document.getElementById('backToAddress').addEventListener('click', () => {
+        codeForm.style.display = 'none'
+        addrForm.style.display = 'block'
+        loginLead.textContent =
+          'Enter your email address or mobile number and we will send a six-digit sign-in code.'
+        loginStatus.className = 'login-status'
+      })
+
+      codeForm.addEventListener('submit', (e) => {
+        e.preventDefault()
+        const code = document.getElementById('code').value.trim()
+        if (code.length < 6) {
+          loginStatus.textContent = 'Enter all six digits from your message.'
+          loginStatus.className = 'login-status error show'
+          return
+        }
+        loginStatus.textContent = `Signed in as ${activeIdentifier}. In the live app this opens your rescue dashboard.`
+        loginStatus.className = 'login-status show'
+      })
+
+      // Allow hash routing (#login, #privacy, #terms) for direct previewing
+      const hashRoute = window.location.hash.replace('#', '')
+      if (views[hashRoute]) setRoute(hashRoute)
+    </script>
+  </body>
+</html>

@@ -32,12 +32,11 @@ function Terms() {
       title="Terms and conditions"
       lead="The rules for the Caballus text alerts, and for the application they come from."
     >
-      <h2>The message programme</h2>
       <section className={SECTION}>
+        <h2 className="mt-0">The message programme</h2>
         <p className="m-0">
-          <strong>Caballus Volunteer Alerts</strong> is operated by <strong>Rob Heckart</strong> for
-          one horse rescue in Maryland. It sends a text message in two situations, and no others,
-          ever:
+          <strong>Caballus Volunteer Alerts</strong> sends a text message in two situations, and no
+          others, ever:
         </p>
         <ul className="m-0 mt-3 list-disc pl-5">
           <li className="mb-2">
@@ -131,12 +130,12 @@ function Terms() {
         </ul>
       </section>
 
-      <h2>No warranty</h2>
       <section className={SECTION}>
+        <h2 className="mt-0">No warranty</h2>
         <p className="m-0">
-          Caballus is provided as it is, with no warranty of any kind. It is a small project run by
-          one person for one rescue, and it can be unavailable, wrong or interrupted. It is not a
-          substitute for a vet, and it is not an emergency service.
+          Caballus is provided as it is, with no warranty of any kind, and it can be unavailable,
+          wrong or interrupted. It is not a substitute for a vet, and it is not an emergency
+          service.
         </p>
         <p className="m-0 mt-3">
           To the extent the law allows, the operator is not liable for any loss arising from using
