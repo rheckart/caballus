@@ -260,7 +260,7 @@ function SidebarGroupLabel({ className, ...props }: ComponentProps<'div'>) {
     <div
       data-slot="sidebar-group-label"
       className={cn(
-        'px-2 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground',
+        'px-2 py-1.5 text-sm font-semibold text-muted-foreground',
         collapsed && 'sr-only',
         className,
       )}
@@ -311,7 +311,7 @@ function SidebarMenuButton({
         'flex min-h-11 w-full items-center gap-3 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors',
         'hover:bg-secondary hover:text-foreground hover:no-underline',
         'outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        'data-[active=true]:bg-secondary data-[active=true]:text-foreground',
+        'data-[active=true]:bg-brand-navy data-[active=true]:font-semibold data-[active=true]:text-on-dark',
         '[&_svg]:size-5 [&_svg]:shrink-0 [&>span]:truncate',
         collapsed && 'justify-center px-0 [&>span]:sr-only',
         className,

@@ -1,24 +1,16 @@
 /*
- * The styling system (ADR 0025, #61–#63), carrying **Field Signal** since the
- * redesign: the direction drawn on the canvas in `design/` and picked out of
- * three. Space Grotesk with DM Mono for anything countable, signal orange as
- * the one primary action and the one warning, teal as the second action and
- * every link, on a light grey ground with white panels.
+ * The styling system (ADR 0025, #61–#63), carrying **Pasture & Limestone**:
+ * Deep Hunter Pine (`#0f2920`) for dark surfaces, Architectural Stone
+ * (`#f2f4f2`) ground with Gallery White (`#ffffff`) panels, Weather Slate
+ * (`#44564f`) muted ink, and Tack Cobalt (`#1850b8`) as the single deliberate
+ * action accent. Bricolage Grotesque carries display headings and wordmarks;
+ * Instrument Sans carries body copy, controls, and tabular figures
+ * (`tabular-nums`) without a third monospace font.
  *
  * **The token names did not change and the values did.** Every screen already
- * reads these by role — `bg-primary`, `text-muted-foreground`, `bg-card-tint-
- * peach` — so re-pointing the values here is what restyles twenty-eight
- * screens without touching a class name. A rename would have been a
- * twenty-eight-file diff for no visual difference, and the names that read
- * oddly now (`card-tint-lavender` is a teal tint) are named for the *role*
- * they hold on the screen that uses them, which is the thing that did not
- * move.
- *
- * **`--background` is a panel and `--card` is the page.** That inversion was
- * already here — `body` reads `--card`, and every screen's panel is
- * `bg-background` — and it is kept deliberately rather than corrected,
- * because correcting it means editing every panel on every screen to say the
- * opposite thing and the screens would look identical afterwards.
+ * reads these by role — `bg-primary`, `text-muted-foreground`, `bg-brand-navy`,
+ * `bg-card-tint-peach` — so re-pointing the values here restyles every screen
+ * in the application cleanly while keeping dark mode and `/board` pinned light.
  */
 @import 'tailwindcss';
 @import 'tw-animate-css';
@@ -28,74 +20,55 @@
    the choice is System / Light / Dark and `/board` is pinned light. */
 @custom-variant dark (&:is(.dark *));
 
-/*
- * The dozen semantic tokens shadcn's components read, mapped from Field
- * Signal **by role and never by name**: `--muted` is a background, `--border`
- * is the hairline, `--ring` is the signal orange the primary action is.
- *
- * Only these get a dark twin. The brand colours and the nine tints keep one
- * value in both themes — a tint on a dark background is spent as an accent (a
- * border, an icon, a badge), never as a panel fill.
- */
 :root {
-  --background: #ffffff; /* a panel: white, on the grey page below */
-  --foreground: #101418; /* --ink */
-  --card: #eef2f5; /* the page ground, which `body` reads */
-  --card-foreground: #101418;
+  --background: #ffffff; /* gallery white panel */
+  --foreground: #111e19; /* ink pine */
+  --card: #f2f4f2; /* architectural stone page ground, which `body` reads */
+  --card-foreground: #111e19;
   --popover: #ffffff;
-  --popover-foreground: #101418;
-  --primary: #ff5a1f; /* signal orange: the one primary action */
-  --primary-foreground: #ffffff; /* --on-primary */
-  --secondary: #e6edf1;
-  --secondary-foreground: #1c242b; /* --charcoal */
-  --muted: #f7f9fa; /* a background, never the old text colour */
-  --muted-foreground: #5b6b76; /* --steel */
-  --accent: #dbeeed; /* the teal tint */
-  --accent-foreground: #0a5f5e;
-  --destructive: #c8321a; /* --error */
+  --popover-foreground: #111e19;
+  --primary: #1850b8; /* tack cobalt: the one deliberate action accent */
+  --primary-foreground: #ffffff;
+  --secondary: #e7ece9; /* morning mist tint */
+  --secondary-foreground: #111e19;
+  --muted: #e7ece9;
+  --muted-foreground: #44564f; /* weather slate: >= 6.7:1 contrast */
+  --accent: #e7effb; /* soft cobalt tint */
+  --accent-foreground: #123e91;
+  --destructive: #b42318; /* medication / prohibition crimson */
   --destructive-foreground: #ffffff;
-  --border: #dce3e8; /* --hairline */
-  --input: #dce3e8; /* --hairline */
-  --ring: #ff5a1f; /* --primary */
-  /* Teal for inline text links, never the orange: the orange is the primary
-     action's alone, and a paragraph full of primary actions is a paragraph
-     with no primary action in it. */
-  --link: #0e7c7b;
-  --link-pressed: #0a5f5e;
+  --border: #d3ddd8; /* limestone hairline */
+  --input: #aebfb7; /* crisp control border */
+  --ring: #1850b8;
+  --link: #1850b8;
+  --link-pressed: #123e91;
 }
 
-/* The dark twin: the same grey family as the light palette, cooled. The
-   signal orange stays itself because it is the one thing that must be found
-   at a glance; the destructive red and the ring lighten because they are read
-   against dark. */
 .dark {
-  --background: #171d23; /* a panel */
-  --foreground: #eef2f5;
-  --card: #101418; /* the page ground */
-  --card-foreground: #eef2f5;
-  --popover: #171d23;
-  --popover-foreground: #eef2f5;
-  --primary: #ff5a1f;
+  --background: #11221c; /* dark pine panel */
+  --foreground: #eef3f0;
+  --card: #0b1713; /* deep pine ground */
+  --card-foreground: #eef3f0;
+  --popover: #11221c;
+  --popover-foreground: #eef3f0;
+  --primary: #4e86f0; /* bright cobalt on deep pine */
   --primary-foreground: #ffffff;
-  --secondary: #1e262d;
-  --secondary-foreground: #eef2f5;
-  --muted: #1e262d;
-  --muted-foreground: #94a3ad;
-  --accent: #1b2b2c;
-  --accent-foreground: #7cc9c5;
-  --destructive: #f0704f;
+  --secondary: #182f27;
+  --secondary-foreground: #eef3f0;
+  --muted: #182f27;
+  --muted-foreground: #9eb3aa;
+  --accent: #172b47;
+  --accent-foreground: #9ec0ff;
+  --destructive: #f4766b;
   --destructive-foreground: #ffffff;
-  --border: #2a333b;
-  --input: #333e47;
-  --ring: #ff7a48;
-  --link: #45b8b3;
-  --link-pressed: #7cc9c5;
+  --border: #233b32;
+  --input: #355449;
+  --ring: #6c9cf5;
+  --link: #7ca8f8;
+  --link-pressed: #a6c4fa;
 }
 
 @theme inline {
-  /* The semantic tokens, exposed as utilities (bg-background, text-foreground,
-     border-border, …). `inline` so the utilities read the `:root`/`.dark`
-     custom properties above and flip with the class. */
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -120,71 +93,59 @@
 }
 
 @theme {
-  /*
-   * The brand palette. These are single-valued in both themes, deliberately.
-   *
-   * The names are the roles the screens already gave them and the values are
-   * Field Signal's: `brand-navy` is the dark panel a hero sits on, the three
-   * `link-blue` entries are the teal every link is, and the tints are the
-   * five soft grounds a callout is drawn on.
-   */
-  --color-primary-pressed: #e04a12;
-  --color-primary-deep: #b8380a;
-  --color-brand-navy: #101418;
-  --color-brand-navy-deep: #0a0d10;
-  --color-brand-navy-mid: #1e262d;
-  --color-link-blue: #0e7c7b;
-  --color-link-blue-pressed: #0a5f5e;
-  --color-brand-orange: #ff5a1f;
-  --color-brand-orange-deep: #a8320a;
-  --color-brand-pink: #d94f7d;
-  --color-brand-pink-deep: #8f2f4f;
-  --color-brand-purple: #0e7c7b;
-  --color-brand-purple-300: #7cc9c5;
-  --color-brand-purple-800: #0a5f5e;
-  --color-brand-teal: #0e7c7b;
-  --color-brand-green: #1f7a4d;
-  --color-brand-yellow: #d9a520;
-  --color-brand-brown: #6b4a2f;
-  --color-card-tint-peach: #ffe4d9;
-  --color-card-tint-rose: #ffe0da;
-  --color-card-tint-mint: #dcefe4;
-  --color-card-tint-lavender: #dbeeed;
-  --color-card-tint-sky: #dbeeed;
-  --color-card-tint-yellow: #fff2e0;
-  --color-card-tint-yellow-bold: #ffe4d9;
-  --color-card-tint-cream: #f7f9fa;
-  --color-card-tint-gray: #e6edf1;
-  --color-success: #1f7a4d;
-  --color-warning: #a8320a;
-  --color-error: #c8321a;
+  /* Brand palette: single-valued in both themes. `brand-navy` carries Deep
+     Hunter Pine (`#0f2920`), and semantic colours remain unmistakable on
+     light barn walls and dark screens alike. */
+  --color-primary-pressed: #123e91;
+  --color-primary-deep: #0d3072;
+  --color-brand-navy: #0f2920;
+  --color-brand-navy-deep: #091b15;
+  --color-brand-navy-mid: #17372c;
+  --color-link-blue: #1850b8;
+  --color-link-blue-pressed: #123e91;
+  --color-brand-orange: #9a5706;
+  --color-brand-orange-deep: #784203;
+  --color-brand-pink: #b42318;
+  --color-brand-pink-deep: #8a1a12;
+  --color-brand-purple: #1850b8;
+  --color-brand-purple-300: #9ec0ff;
+  --color-brand-purple-800: #123e91;
+  --color-brand-teal: #146c43;
+  --color-brand-green: #146c43;
+  --color-brand-yellow: #c48a14;
+  --color-brand-brown: #6b4829;
+  --color-card-tint-peach: #fdf4e3;
+  --color-card-tint-rose: #fdeceb;
+  --color-card-tint-mint: #e8f6ee;
+  --color-card-tint-lavender: #e7effb;
+  --color-card-tint-sky: #e7effb;
+  --color-card-tint-yellow: #fdf4e3;
+  --color-card-tint-yellow-bold: #f9e6be;
+  --color-card-tint-cream: #f7faf8;
+  --color-card-tint-gray: #e7ece9;
+  --color-success: #146c43;
+  --color-warning: #9a5706;
+  --color-error: #b42318;
 
-  /* The surfaces and the grey ramp, single-valued: a screen prefers the
-     semantic tokens above (which flip in dark); these carry the places the
-     exact light value is the point — the dark panel's own ink, a tint's
-     ink — and the palette's completeness. */
+  /* Surfaces and pine-tinted neutral ramp */
   --color-canvas: #ffffff;
-  --color-surface: #e6edf1;
-  --color-surface-soft: #f7f9fa;
-  --color-hairline: #dce3e8;
-  --color-hairline-soft: #e6edf1;
-  --color-hairline-strong: #b9c4cc;
-  --color-ink-deep: #000000;
-  --color-ink: #101418;
-  --color-charcoal: #1c242b;
-  --color-slate: #41505a;
-  --color-steel: #5b6b76;
-  --color-stone: #8b99a3;
-  --color-muted-ink: #b0bcc4;
+  --color-surface: #e7ece9;
+  --color-surface-soft: #f2f4f2;
+  --color-hairline: #d3ddd8;
+  --color-hairline-soft: #e7ece9;
+  --color-hairline-strong: #aebfb7;
+  --color-ink-deep: #091b15;
+  --color-ink: #111e19;
+  --color-charcoal: #1e2e28;
+  --color-slate: #354740;
+  --color-steel: #44564f;
+  --color-stone: #6f827a;
+  --color-muted-ink: #9eb3aa;
   --color-on-primary: #ffffff;
-  --color-on-dark: #ffffff;
-  --color-on-dark-muted: #b7c2ca;
+  --color-on-dark: #f7faf8;
+  --color-on-dark-muted: #bfd2ca;
 
-  /*
-   * Field Signal's radii, which are rounder than the scale they replace: a
-   * button is `rounded-md` and a panel `rounded-lg`, so those two are the 12
-   * and the 16 the canvas draws. Everything else follows from them.
-   */
+  /* Crisp architectural radii */
   --radius-xs: 6px;
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -193,19 +154,12 @@
   --radius-2xl: 24px;
   --radius-3xl: 28px;
 
-  /* The spacing scale is a straight 4px grid, which is Tailwind's own default
-     — p-1 is 4px, p-30 is 120px — so it needs no custom tokens. */
-
-  /*
-   * Two faces, and the second one is load-bearing rather than decoration.
-   * Space Grotesk carries everything a person reads; **DM Mono carries
-   * anything countable** — a time, a weight, a count of days, a stall number
-   * — because a barn's screens are read at a glance and a figure set in the
-   * text face has to be found before it can be read. Both are loaded in
-   * `src/routes/__root.tsx`, with a real fallback stack behind each.
-   */
-  --font-sans: 'Space Grotesk', -apple-system, system-ui, 'Segoe UI', Helvetica, sans-serif;
-  --font-mono: 'DM Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, monospace;
+  /* Two font families across the entire app: Bricolage Grotesque for display
+     and headings; Instrument Sans with tabular-nums for body, UI controls, and
+     every countable figure (no third monospace font). */
+  --font-display: 'Bricolage Grotesque', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-sans: 'Instrument Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: 'Instrument Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 
 /* The shell's measurements: plain custom properties, read with var() — they
@@ -213,7 +167,7 @@
 :root {
   --shell-top: 56px;
   --shell-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
-  --measure: 1100px;
+  --measure: 1080px;
 }
 
 @layer base {
@@ -227,26 +181,19 @@
     color: var(--color-foreground);
     /* 16px, or iOS zooms the page on focus. */
     font-size: 16px;
-    line-height: 1.5;
+    line-height: 1.55;
+    font-variant-numeric: tabular-nums;
   }
 
-  /*
-   * The element typography (#63): every screen is already plain semantic HTML
-   * — a <main>, an <h2>, a <p> — and giving the elements their sizes here is
-   * what keeps twenty-eight screens consistent by default rather than by
-   * remembering. Everything reads the semantic tokens, so it is dark-correct
-   * for free.
-   *
-   * Field Signal's headings are heavier and tighter than the ones they
-   * replace: 700 rather than 600, and negative tracking that grows with the
-   * size, which is what makes a heading read as a heading on a phone held at
-   * arm's length in sunlight.
-   */
+  /* Strict 3-size body discipline below hero: 24px h2, 16px body/h3/controls,
+     14px secondary metadata. Headings use Bricolage Grotesque with tight display
+     tracking so hierarchy stays unmistakable in outdoor daylight. */
   h1,
   h2,
   h3,
   h4,
   h5 {
+    font-family: var(--font-display);
     margin: 0 0 12px;
     font-weight: 700;
     color: var(--color-foreground);
@@ -254,28 +201,30 @@
   }
 
   h1 {
-    font-size: 27px;
-    line-height: 1.15;
-    letter-spacing: -0.7px;
+    font-size: 28px;
+    line-height: 1.12;
+    letter-spacing: -0.03em;
   }
 
   h2 {
-    font-size: 20px;
-    line-height: 1.25;
-    letter-spacing: -0.4px;
-    margin-top: 24px;
+    font-size: 24px;
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+    margin-top: 28px;
   }
 
   h3 {
-    font-size: 17px;
-    line-height: 1.3;
-    letter-spacing: -0.3px;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
     margin-top: 20px;
   }
 
   h4,
   h5 {
-    font-size: 15px;
+    font-size: 16px;
+    font-weight: 600;
     line-height: 1.4;
     margin-top: 16px;
   }
@@ -286,8 +235,8 @@
 
   small,
   figcaption {
-    font-size: 13px;
-    line-height: 1.4;
+    font-size: 14px;
+    line-height: 1.45;
     color: var(--color-muted-foreground);
   }
 
@@ -298,8 +247,10 @@
   }
 
   code {
-    font-family: var(--font-mono);
-    font-size: 13px;
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    font-size: 14px;
+    font-weight: 500;
     background: var(--color-secondary);
     border-radius: var(--radius-xs);
     padding: 2px 6px;
@@ -313,6 +264,7 @@
 
   a:hover {
     text-decoration: underline;
+    text-underline-offset: 3px;
   }
 
   a:active {
@@ -324,10 +276,9 @@
     outline-offset: 2px;
   }
 
-  /*
-   * Every screen in this application is a <main>, so <main> is the page
-   * frame: the bottom padding clears the phone's tab bar, which is fixed.
-   */
+  /* Every internal screen sits cleanly inside `<main>` with bottom clearance
+     for the phone's fixed tab bar. Full-bleed public routes override padding
+     and max-width explicitly. */
   main {
     display: block;
     max-width: var(--measure);
@@ -337,22 +288,22 @@
 
   @media (min-width: 600px) {
     main {
-      padding: 24px 20px 32px;
+      padding: 24px 24px 36px;
     }
 
     h1 {
-      font-size: 31px;
+      font-size: 32px;
     }
   }
 
   @media (min-width: 900px) {
     main {
-      padding-bottom: 64px;
+      padding: 32px 36px 64px;
     }
 
     h1 {
-      font-size: 34px;
-      letter-spacing: -0.9px;
+      font-size: 36px;
+      letter-spacing: -0.03em;
     }
   }
 

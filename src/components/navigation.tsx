@@ -44,6 +44,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState, type ComponentType } from 'react'
 
+import { BrandMark } from './public'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
 import {
   DropdownMenu,
@@ -183,15 +184,10 @@ function Wordmark() {
   return (
     <Link
       to="/"
-      className="flex min-h-11 items-center gap-2 rounded-md px-2 text-base font-semibold tracking-[-0.2px] text-foreground hover:text-primary hover:no-underline"
+      className="flex min-h-11 items-center gap-2.5 rounded-md px-2 font-display text-lg font-bold tracking-tight text-foreground hover:text-primary hover:no-underline"
       aria-label="Caballus home"
     >
-      <span
-        className="grid size-7 flex-none place-items-center rounded-md bg-brand-navy text-[15px] font-semibold text-on-dark"
-        aria-hidden="true"
-      >
-        C
-      </span>
+      <BrandMark />
       {!collapsed && 'Caballus'}
     </Link>
   )
@@ -280,7 +276,7 @@ export function Navigation({ me, path }: { me: Me | null; path: string }) {
         {admin !== undefined && (
           <Collapsible defaultOpen className="group/admin">
             <SidebarGroup>
-              <CollapsibleTrigger className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:bg-secondary hover:text-foreground">
+              <CollapsibleTrigger className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-sm font-semibold text-muted-foreground hover:bg-secondary hover:text-foreground">
                 {admin.name}
                 <ChevronDown
                   aria-hidden="true"

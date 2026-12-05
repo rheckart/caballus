@@ -1,0 +1,2431 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Caballus · Inside-the-App Prototype</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=Instrument+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --surface-ground: #f2f4f2;
+        --surface-paper: #ffffff;
+        --surface-tint: #e7ece9;
+        --surface-pine: #0f2920;
+        --surface-pine-deep: #091b15;
+        --surface-pine-mid: #1a3c30;
+
+        --ink: #111e19;
+        --ink-muted: #44564f;
+        --ink-on-pine: #f7faf8;
+        --ink-on-pine-muted: #c2d4cc;
+
+        --rule: #d3ddd8;
+        --rule-strong: #aebfb7;
+
+        --accent: #1850b8;
+        --accent-hover: #123e91;
+        --accent-soft: #e7effb;
+
+        --status-danger: #b42318;
+        --status-danger-tint: #fdeceb;
+        --status-warn: #9a5706;
+        --status-warn-tint: #fdf4e3;
+        --status-ok: #146c43;
+        --status-ok-tint: #e8f6ee;
+        --status-topical: #6b4829;
+
+        --font-display: 'Bricolage Grotesque', -apple-system, BlinkMacSystemFont, sans-serif;
+        --font-body: 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+
+        /* Strict 3-size body scale + 4th compact table step only for dense data tables */
+        --text-heading: 1.5rem;
+        --text-body: 1rem;
+        --text-sm: 0.875rem;
+        --text-table: 0.8125rem;
+
+        --radius-sm: 8px;
+        --radius-md: 12px;
+        --radius-lg: 16px;
+        --ease: cubic-bezier(0.22, 1, 0.36, 1);
+        --sidebar-w: 244px;
+      }
+
+      html.dark:not(.board-light) {
+        --surface-ground: #0b1713;
+        --surface-paper: #11221c;
+        --surface-tint: #182f27;
+        --ink: #eef3f0;
+        --ink-muted: #9eb3aa;
+        --rule: #233b32;
+        --rule-strong: #355449;
+        --accent: #4e86f0;
+        --accent-hover: #6c9cf5;
+        --accent-soft: #172b47;
+        --status-danger: #f4766b;
+        --status-danger-tint: rgba(180, 35, 24, 0.18);
+        --status-warn: #f1b157;
+        --status-warn-tint: rgba(154, 87, 6, 0.2);
+        --status-ok: #4cc38a;
+        --status-ok-tint: rgba(20, 108, 67, 0.2);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: var(--font-body);
+        font-size: var(--text-body);
+        line-height: 1.55;
+        color: var(--ink);
+        background: var(--surface-ground);
+        font-variant-numeric: tabular-nums;
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+        font-weight: 500;
+      }
+
+      a:hover {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      button {
+        font-family: inherit;
+        cursor: pointer;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      /* Application Shell */
+      .app-shell {
+        display: grid;
+        grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+        min-height: 740px;
+      }
+
+      .app-shell.board-mode {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .sidebar {
+        background: var(--surface-paper);
+        border-right: 1px solid var(--rule);
+        display: flex;
+        flex-direction: column;
+        padding: 16px 12px;
+      }
+
+      .app-shell.board-mode .sidebar,
+      .app-shell.board-mode .mobile-header,
+      .app-shell.board-mode .mobile-tabs {
+        display: none;
+      }
+
+      .wordmark {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 10px 16px;
+        font-family: var(--font-display);
+        font-size: 1.25rem;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        color: var(--ink);
+        background: none;
+        border: 0;
+        text-align: left;
+      }
+
+      .wordmark-mark {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        display: grid;
+        place-items: center;
+        background: var(--surface-pine);
+        color: var(--ink-on-pine);
+        flex: none;
+      }
+
+      .nav-section-label {
+        margin: 14px 10px 6px;
+        font-size: var(--text-sm);
+        font-weight: 600;
+        color: var(--ink-muted);
+      }
+
+      .nav-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .nav-btn {
+        width: 100%;
+        min-height: 40px;
+        padding: 0 10px;
+        border: 0;
+        border-radius: var(--radius-sm);
+        background: transparent;
+        color: var(--ink-muted);
+        font-size: var(--text-sm);
+        font-weight: 500;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        text-align: left;
+        transition:
+          background-color 150ms var(--ease),
+          color 150ms var(--ease);
+      }
+
+      .nav-btn:hover {
+        background: var(--surface-tint);
+        color: var(--ink);
+      }
+
+      .nav-btn[aria-current='page'] {
+        background: var(--surface-pine);
+        color: var(--ink-on-pine);
+        font-weight: 600;
+      }
+
+      .sidebar-footer {
+        margin-top: auto;
+        padding-top: 14px;
+        border-top: 1px solid var(--rule);
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .account-row {
+        padding: 6px 10px;
+        font-size: var(--text-sm);
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .account-sub {
+        display: block;
+        font-weight: 400;
+        color: var(--ink-muted);
+      }
+
+      /* Mobile top bar & thumb-height bottom tab bar */
+      .mobile-header {
+        display: none;
+        position: sticky;
+        top: 0;
+        z-index: 25;
+        height: 56px;
+        padding: 0 14px;
+        background: var(--surface-paper);
+        border-bottom: 1px solid var(--rule);
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .mobile-tabs {
+        display: none;
+        background: var(--surface-paper);
+        border-top: 1px solid var(--rule);
+        grid-template-columns: repeat(5, 1fr);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+      }
+
+      .tab-btn {
+        min-height: 60px;
+        border: 0;
+        background: transparent;
+        color: var(--ink-muted);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        font-size: 0.75rem;
+        font-weight: 500;
+      }
+
+      .tab-btn[aria-current='page'] {
+        color: var(--accent);
+        font-weight: 600;
+      }
+
+      /* Main workspace stage */
+      .workspace {
+        min-width: 0;
+        padding: 32px 36px 72px;
+      }
+
+      .stage {
+        max-width: 1020px;
+        margin: 0 auto;
+      }
+
+      .app-shell.board-mode .workspace {
+        padding: 20px 24px 32px;
+      }
+
+      .app-shell.board-mode .stage {
+        max-width: 1440px;
+      }
+
+      .screen {
+        display: none;
+      }
+
+      .screen.active {
+        display: block;
+      }
+
+      /* Page header — opens directly into live operational content */
+      .page-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px 24px;
+        margin-bottom: 24px;
+      }
+
+      .page-head h1 {
+        margin: 0;
+        font-family: var(--font-display);
+        font-size: clamp(1.75rem, 3vw, 2.25rem);
+        font-weight: 700;
+        line-height: 1.12;
+        letter-spacing: -0.03em;
+      }
+
+      .page-date {
+        font-size: var(--text-sm);
+        color: var(--ink-muted);
+        font-weight: 500;
+      }
+
+      h2 {
+        margin: 32px 0 12px;
+        font-family: var(--font-display);
+        font-size: var(--text-heading);
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: -0.025em;
+      }
+
+      h3 {
+        margin: 0 0 4px;
+        font-family: var(--font-display);
+        font-size: var(--text-body);
+        font-weight: 600;
+        line-height: 1.35;
+      }
+
+      p {
+        margin: 0 0 12px;
+        max-width: 65ch;
+      }
+
+      p:last-child {
+        margin-bottom: 0;
+      }
+
+      .muted {
+        color: var(--ink-muted);
+      }
+
+      .small {
+        font-size: var(--text-sm);
+      }
+
+      /* Surface panels — clean 1px hairlines, zero nested card cages */
+      .panel {
+        background: var(--surface-paper);
+        border: 1px solid var(--rule);
+        border-radius: var(--radius-lg);
+        padding: 22px 24px;
+        margin-bottom: 20px;
+      }
+
+      .pine-command {
+        background: var(--surface-pine);
+        color: var(--ink-on-pine);
+        border-radius: var(--radius-lg);
+        padding: 28px;
+        margin-bottom: 24px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px 32px;
+      }
+
+      .pine-command h2 {
+        margin: 0 0 6px;
+        color: var(--ink-on-pine);
+        font-size: clamp(1.5rem, 2.5vw, 1.875rem);
+      }
+
+      .pine-command .pine-meta {
+        font-size: var(--text-sm);
+        color: var(--ink-on-pine-muted);
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 0 18px;
+        border-radius: var(--radius-md);
+        border: 1px solid transparent;
+        font-size: var(--text-body);
+        font-weight: 600;
+        transition:
+          background-color 160ms var(--ease),
+          border-color 160ms var(--ease),
+          color 160ms var(--ease),
+          transform 160ms var(--ease);
+      }
+
+      .btn:active {
+        transform: translateY(1px);
+      }
+
+      .btn-primary {
+        background: var(--accent);
+        color: #ffffff;
+      }
+
+      .btn-primary:hover {
+        background: var(--accent-hover);
+      }
+
+      .btn-lg {
+        min-height: 52px;
+        padding: 0 24px;
+      }
+
+      .btn-outline {
+        background: var(--surface-paper);
+        border-color: var(--rule-strong);
+        color: var(--ink);
+        font-weight: 500;
+      }
+
+      .btn-outline:hover {
+        background: var(--surface-tint);
+      }
+
+      .btn-sm {
+        min-height: 38px;
+        padding: 0 14px;
+        font-size: var(--text-sm);
+      }
+
+      .row-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+
+      .row-item {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px 20px;
+        padding: 16px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .row-item:first-child {
+        padding-top: 0;
+      }
+
+      .row-item:last-child {
+        padding-bottom: 0;
+        border-bottom: 0;
+      }
+
+      .split-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px;
+      }
+
+      /* Segmented control (non-button selector) */
+      .segmented {
+        display: inline-grid;
+        grid-auto-flow: column;
+        grid-auto-columns: 1fr;
+        padding: 4px;
+        border-radius: var(--radius-md);
+        background: var(--surface-tint);
+        border: 1px solid var(--rule);
+        margin-bottom: 20px;
+      }
+
+      .segmented button {
+        min-height: 40px;
+        padding: 0 18px;
+        border: 0;
+        border-radius: var(--radius-sm);
+        background: transparent;
+        color: var(--ink-muted);
+        font-size: var(--text-sm);
+        font-weight: 500;
+        transition:
+          background-color 150ms var(--ease),
+          color 150ms var(--ease);
+      }
+
+      .segmented button[aria-selected='true'] {
+        background: var(--surface-paper);
+        color: var(--ink);
+        font-weight: 600;
+        box-shadow: 0 1px 2px rgba(17, 30, 25, 0.08);
+      }
+
+      /* Standing alerts (semantic left-bar hierarchy, no floating pill badges) */
+      .alert-strip {
+        padding: 16px 20px;
+        border-radius: var(--radius-md);
+        border-left: 4px solid var(--status-danger);
+        background: var(--status-danger-tint);
+        margin-bottom: 12px;
+      }
+
+      .alert-strip.care {
+        border-left-color: var(--status-warn);
+        background: var(--status-warn-tint);
+      }
+
+      .alert-strip.ok {
+        border-left-color: var(--status-ok);
+        background: var(--status-ok-tint);
+      }
+
+      .alert-kind {
+        font-size: var(--text-sm);
+        font-weight: 700;
+        color: var(--status-danger);
+        margin-bottom: 4px;
+      }
+
+      .alert-strip.care .alert-kind {
+        color: var(--status-warn);
+      }
+
+      .alert-strip.ok .alert-kind {
+        color: var(--status-ok);
+      }
+
+      /* Shift checklist glove-friendly rows */
+      .boss-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 18px;
+        border-radius: var(--radius-md);
+        background: var(--surface-tint);
+        border: 1px solid var(--rule);
+        margin-bottom: 20px;
+      }
+
+      .check-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 14px;
+        padding: 14px 0;
+        border-bottom: 1px solid var(--rule);
+        cursor: pointer;
+      }
+
+      .check-row:last-child {
+        border-bottom: 0;
+        padding-bottom: 0;
+      }
+
+      .check-row input[type='checkbox'] {
+        width: 26px;
+        height: 26px;
+        margin-top: 2px;
+        accent-color: var(--surface-pine);
+        flex: none;
+        cursor: pointer;
+      }
+
+      .check-row.done .check-label {
+        text-decoration: line-through;
+        color: var(--ink-muted);
+      }
+
+      .kind-med {
+        color: var(--status-danger);
+        font-weight: 600;
+      }
+
+      .kind-supp {
+        color: var(--status-ok);
+        font-weight: 600;
+      }
+
+      .kind-topical {
+        color: var(--status-topical);
+        font-weight: 600;
+      }
+
+      /* Horse profile */
+      .horse-hero {
+        display: grid;
+        grid-template-columns: 148px minmax(0, 1fr);
+        gap: 24px;
+        align-items: center;
+        margin-bottom: 24px;
+      }
+
+      .horse-avatar {
+        width: 148px;
+        height: 148px;
+        border-radius: var(--radius-lg);
+        object-fit: cover;
+        border: 1px solid var(--rule);
+      }
+
+      .horse-thumb {
+        width: 48px;
+        height: 48px;
+        border-radius: var(--radius-sm);
+        object-fit: cover;
+        flex: none;
+      }
+
+      .horse-link-row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        color: var(--ink);
+      }
+
+      /* Feed Board (always light, scannable across a room) */
+      .board-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px 24px;
+        padding: 18px 24px;
+        background: #0f2920;
+        color: #f7faf8;
+        border-radius: var(--radius-lg);
+        margin-bottom: 18px;
+      }
+
+      .board-weather {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 8px 24px;
+        font-size: var(--text-body);
+      }
+
+      .board-table-wrap {
+        overflow-x: auto;
+        background: #ffffff;
+        border: 1px solid #d3ddd8;
+        border-radius: var(--radius-lg);
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: var(--text-table);
+      }
+
+      th,
+      td {
+        padding: 12px 14px;
+        text-align: left;
+        vertical-align: top;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      th {
+        font-weight: 600;
+        color: var(--ink-muted);
+        background: var(--surface-ground);
+        white-space: nowrap;
+      }
+
+      .board-table th {
+        background: #f2f4f2;
+        color: #44564f;
+        border-bottom: 1px solid #d3ddd8;
+        border-right: 1px solid #d3ddd8;
+      }
+
+      .board-table td {
+        border-right: 1px solid #d3ddd8;
+        border-bottom: 1px solid #d3ddd8;
+        color: #111e19;
+      }
+
+      .board-table th:last-child,
+      .board-table td:last-child {
+        border-right: 0;
+      }
+
+      .board-table tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .table-status {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-size: var(--text-table);
+        font-weight: 600;
+      }
+
+      .table-status.ok {
+        background: var(--status-ok-tint);
+        color: var(--status-ok);
+      }
+
+      .table-status.warn {
+        background: var(--status-warn-tint);
+        color: var(--status-warn);
+      }
+
+      /* Guided Organisation Setup */
+      .progress-track {
+        height: 8px;
+        border-radius: 999px;
+        background: var(--surface-tint);
+        overflow: hidden;
+        margin: 14px 0 8px;
+      }
+
+      .progress-fill {
+        height: 100%;
+        background: var(--surface-pine);
+        border-radius: 999px;
+        transition: width 260ms var(--ease);
+      }
+
+      .step-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px 20px;
+        padding: 16px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .step-row:last-child {
+        border-bottom: 0;
+        padding-bottom: 0;
+      }
+
+      .step-state {
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        display: grid;
+        place-items: center;
+        flex: none;
+        font-size: var(--text-sm);
+        font-weight: 700;
+      }
+
+      .step-state.done {
+        background: var(--status-ok);
+        color: #ffffff;
+      }
+
+      .step-state.open {
+        border: 2px solid var(--accent);
+        color: var(--accent);
+      }
+
+      .step-state.locked {
+        border: 2px solid var(--rule-strong);
+        color: var(--ink-muted);
+      }
+
+      /* Admin toolbar & Record Modal */
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+
+      .search-input {
+        min-height: 40px;
+        min-width: 240px;
+        padding: 0 14px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--rule-strong);
+        background: var(--surface-paper);
+        color: var(--ink);
+        font-size: var(--text-sm);
+      }
+
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 60;
+        background: rgba(9, 27, 21, 0.56);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+
+      .modal-backdrop.open {
+        display: flex;
+      }
+
+      .modal-card {
+        width: 100%;
+        max-width: 640px;
+        max-height: 680px;
+        overflow-y: auto;
+        background: var(--surface-paper);
+        border-radius: var(--radius-lg);
+        border: 1px solid var(--rule);
+        padding: 24px 28px;
+      }
+
+      .field-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+        margin-top: 16px;
+      }
+
+      .field label {
+        display: block;
+        margin-bottom: 6px;
+        font-size: var(--text-sm);
+        font-weight: 600;
+      }
+
+      .field input,
+      .field textarea {
+        width: 100%;
+        min-height: 42px;
+        padding: 8px 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--rule-strong);
+        background: var(--surface-paper);
+        color: var(--ink);
+        font-family: var(--font-body);
+        font-size: var(--text-body);
+      }
+
+      .supply-warn {
+        border-left: 3px solid var(--status-warn);
+        padding-left: 14px;
+      }
+
+      /* Mobile drawer overlay */
+      .drawer-backdrop {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        background: rgba(9, 27, 21, 0.5);
+      }
+
+      .drawer-backdrop.open {
+        display: block;
+      }
+
+      @media (max-width: 900px) {
+        .app-shell {
+          grid-template-columns: 1fr;
+        }
+
+        .sidebar {
+          position: fixed;
+          top: 0;
+          left: 0;
+          bottom: 0;
+          width: 272px;
+          z-index: 55;
+          transform: translateX(-100%);
+          transition: transform 200ms var(--ease);
+        }
+
+        .sidebar.open {
+          transform: translateX(0);
+        }
+
+        .mobile-header {
+          display: flex;
+        }
+
+        .mobile-tabs {
+          display: grid;
+        }
+
+        .workspace {
+          padding: 20px 16px 32px;
+        }
+
+        .split-2,
+        .field-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .horse-hero {
+          grid-template-columns: 88px minmax(0, 1fr);
+          gap: 16px;
+        }
+
+        .horse-avatar {
+          width: 88px;
+          height: 88px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+
+    <div class="app-shell" id="appShell">
+      <aside class="sidebar" id="sidebar" aria-label="Application navigation">
+        <button class="wordmark" type="button" data-screen="home">
+          <span class="wordmark-mark" aria-hidden="true">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M18 6a8 8 0 1 0 0 12" />
+              <path d="M15 9.5a3.5 3.5 0 1 0 0 5" />
+            </svg>
+          </span>
+          <span>Caballus</span>
+        </button>
+
+        <div class="nav-section-label">General</div>
+        <ul class="nav-list">
+          <li>
+            <button class="nav-btn" type="button" data-screen="home" aria-current="page">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 10.5 12 3l9 7.5" />
+                <path d="M5 9.5V20h14V9.5" />
+              </svg>
+              <span>Home</span>
+            </button>
+          </li>
+          <li>
+            <button class="nav-btn" type="button" data-screen="shifts">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="4" width="18" height="18" rx="2" />
+                <path d="M16 2v4M8 2v4M3 10h18" />
+              </svg>
+              <span>Shifts</span>
+            </button>
+          </li>
+          <li>
+            <button class="nav-btn" type="button" data-screen="checklist">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m9 11 3 3L22 4" />
+                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+              </svg>
+              <span>Shift checklist</span>
+            </button>
+          </li>
+          <li>
+            <button class="nav-btn" type="button" data-screen="horses">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="4" r="2" />
+                <circle cx="18" cy="8" r="2" />
+                <circle cx="20" cy="16" r="2" />
+                <path
+                  d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z"
+                />
+              </svg>
+              <span>Horses</span>
+            </button>
+          </li>
+          <li>
+            <button class="nav-btn" type="button" data-screen="board">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <path d="M3 9h18M9 21V9" />
+              </svg>
+              <span>Feed board</span>
+            </button>
+          </li>
+          <li>
+            <button class="nav-btn" type="button" data-screen="supplies">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m7.5 4.27 9 5.15" />
+                <path
+                  d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"
+                />
+                <path d="m3.3 7 8.7 5 8.7-5M12 22V12" />
+              </svg>
+              <span>Supplies</span>
+            </button>
+          </li>
+          <li>
+            <button class="nav-btn" type="button" data-screen="contacts">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.8 19.8 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"
+                />
+              </svg>
+              <span>Contacts</span>
+            </button>
+          </li>
+        </ul>
+
+        <div class="nav-section-label">Admin</div>
+        <ul class="nav-list">
+          <li>
+            <button class="nav-btn" type="button" data-screen="setup">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M11 6h9M11 12h9M11 18h9" />
+                <path d="m3 6 1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17" />
+              </svg>
+              <span>Organisation Setup</span>
+            </button>
+          </li>
+          <li>
+            <button class="nav-btn" type="button" data-screen="admin-volunteers">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+              <span>Volunteers</span>
+            </button>
+          </li>
+          <li>
+            <button class="nav-btn" type="button" data-screen="admin-horses">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"
+                />
+              </svg>
+              <span>Horse records</span>
+            </button>
+          </li>
+        </ul>
+
+        <div class="sidebar-footer">
+          <div class="account-row">
+            Beth Ann
+            <span class="account-sub">Volunteer Coordinator</span>
+          </div>
+          <button class="nav-btn" type="button" id="themeToggle">Switch to dark mode</button>
+        </div>
+      </aside>
+
+      <div>
+        <header class="mobile-header">
+          <button class="btn btn-outline btn-sm" type="button" id="menuToggle">Menu</button>
+          <strong style="font-family: var(--font-display); font-size: 1.125rem">Caballus</strong>
+          <button class="btn btn-outline btn-sm" type="button" id="mobileThemeToggle">Dark</button>
+        </header>
+
+        <main class="workspace">
+          <div class="stage">
+            <!-- SCREEN 1: HOME (/) -->
+            <section class="screen active" id="screen-home">
+              <div class="page-head">
+                <h1>Days End Farm Horse Rescue</h1>
+                <span class="page-date">Tuesday, 18 August 2026</span>
+              </div>
+
+              <div class="pine-command">
+                <div>
+                  <div class="pine-meta">Today · Underway</div>
+                  <h2>Morning Feed at 07:00</h2>
+                  <div class="pine-meta">
+                    Lead: Beth Ann · 3 of 3 rostered · 14 of 22 items ticked
+                  </div>
+                </div>
+                <button class="btn btn-primary btn-lg" type="button" data-screen="checklist">
+                  Open the checklist
+                </button>
+              </div>
+
+              <div
+                class="panel"
+                style="
+                  display: flex;
+                  flex-wrap: wrap;
+                  align-items: center;
+                  justify-content: space-between;
+                  gap: 12px;
+                "
+              >
+                <div>
+                  <strong>5 of 7 setup steps complete</strong>
+                  <span class="muted">
+                    · Finish Organisation Setup before adding autumn shift patterns.</span
+                  >
+                </div>
+                <button class="btn btn-outline btn-sm" type="button" data-screen="setup">
+                  Finish setup
+                </button>
+              </div>
+
+              <div class="split-2">
+                <div>
+                  <h2 style="margin-top: 8px">Announcements</h2>
+                  <div class="panel">
+                    <ul class="row-list">
+                      <li class="row-item">
+                        <div>
+                          <p>
+                            The hay delivery arrives Thursday at 10:00. Keep the main aisle clear
+                            from Stall 1 to the west doors.
+                          </p>
+                          <span class="small muted">Expires 25 Aug · Posted by Grace</span>
+                        </div>
+                      </li>
+                      <li class="row-item">
+                        <div>
+                          <p>
+                            Farrier is in the Small Barn Friday morning for Dawson, Clover, and
+                            Blue.
+                          </p>
+                          <span class="small muted">Expires 22 Aug · Posted by Rob</span>
+                        </div>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+
+                <div>
+                  <h2 style="margin-top: 8px">Shifts needing cover</h2>
+                  <div class="panel">
+                    <ul class="row-list">
+                      <li class="row-item">
+                        <div>
+                          <a href="#shifts" data-screen="shifts"
+                            >Tomorrow · Evening Feed at 16:00</a
+                          >
+                          <div class="small muted">Needs: no Lead, 1 of 3 wanted</div>
+                        </div>
+                        <button class="btn btn-outline btn-sm" type="button" data-screen="shifts">
+                          Cover
+                        </button>
+                      </li>
+                      <li class="row-item">
+                        <div>
+                          <a href="#shifts" data-screen="shifts"
+                            >Thursday · Morning Feed at 07:00</a
+                          >
+                          <div class="small muted">Needs: nobody who can give medication</div>
+                        </div>
+                        <button class="btn btn-outline btn-sm" type="button" data-screen="shifts">
+                          Cover
+                        </button>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+              <h2>Your open escalations</h2>
+              <div class="panel">
+                <ul class="row-list">
+                  <li class="row-item">
+                    <div>
+                      <a href="#horse-dawson" data-screen="horse-dawson"
+                        >Dawson is favouring the near hind</a
+                      >
+                      <div class="small muted">
+                        He would not put weight on it coming in from North Pasture. 2 replies in the
+                        thread.
+                      </div>
+                    </div>
+                    <span class="small muted">Horse care · Today 07:14</span>
+                  </li>
+                </ul>
+              </div>
+            </section>
+
+            <!-- SCREEN 2: SHIFTS (/shifts) -->
+            <section class="screen" id="screen-shifts">
+              <div class="page-head">
+                <h1>Shifts</h1>
+                <span class="page-date">Next 14 days</span>
+              </div>
+
+              <h2 style="margin-top: 0">Your shifts</h2>
+              <div class="panel">
+                <ul class="row-list">
+                  <li class="row-item">
+                    <div>
+                      <strong>Today · Morning Feed at 07:00</strong>
+                      <div class="small muted">Lead · Signed in at 06:54</div>
+                    </div>
+                    <div style="display: flex; gap: 10px">
+                      <button class="btn btn-primary btn-sm" type="button" data-screen="checklist">
+                        Open checklist
+                      </button>
+                    </div>
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>Friday · Morning Feed at 07:00</strong>
+                      <div class="small muted">Volunteer · 3 of 3 rostered</div>
+                    </div>
+                    <button
+                      class="btn btn-outline btn-sm"
+                      type="button"
+                      onclick="this.textContent = 'Dropped'"
+                    >
+                      Drop shift
+                    </button>
+                  </li>
+                </ul>
+              </div>
+
+              <h2>Open to sign up</h2>
+              <div class="panel">
+                <ul class="row-list">
+                  <li class="row-item">
+                    <div>
+                      <strong>Tomorrow · Evening Feed at 16:00</strong>
+                      <div class="small muted">Needs: no Lead, 1 of 3 wanted</div>
+                    </div>
+                    <button
+                      class="btn btn-primary btn-sm"
+                      type="button"
+                      onclick="
+                        this.textContent = 'Covered'
+                        this.disabled = true
+                      "
+                    >
+                      Cover this shift
+                    </button>
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>Thursday · Morning Feed at 07:00</strong>
+                      <div class="small muted">
+                        Needs: nobody who can give medication · 2 of 3 wanted
+                      </div>
+                    </div>
+                    <button
+                      class="btn btn-primary btn-sm"
+                      type="button"
+                      onclick="
+                        this.textContent = 'Covered'
+                        this.disabled = true
+                      "
+                    >
+                      Cover this shift
+                    </button>
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>Saturday · Turnout at 08:30</strong>
+                      <div class="small muted">Somebody has called this shift short</div>
+                    </div>
+                    <button
+                      class="btn btn-primary btn-sm"
+                      type="button"
+                      onclick="
+                        this.textContent = 'Covered'
+                        this.disabled = true
+                      "
+                    >
+                      Cover this shift
+                    </button>
+                  </li>
+                </ul>
+              </div>
+            </section>
+
+            <!-- SCREEN 3: SHIFT CHECKLIST (/shifts/$shiftId) -->
+            <section class="screen" id="screen-checklist">
+              <div class="page-head">
+                <h1>Morning Feed at 07:00</h1>
+                <span class="page-date" id="tickSummary">3 of 6 items done · Saved on device</span>
+              </div>
+
+              <div class="boss-bar">
+                <div>
+                  <strong>Grace Miller (Barn Manager)</strong>
+                  <div class="small muted">
+                    Answers 06:00 to 21:00 · Call first for urgent horse care
+                  </div>
+                </div>
+                <div style="display: flex; gap: 8px">
+                  <a class="btn btn-outline btn-sm" href="tel:+13015550199">Call Grace</a>
+                  <a class="btn btn-outline btn-sm" href="sms:+13015550199">Text Grace</a>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div
+                  style="
+                    display: flex;
+                    align-items: baseline;
+                    justify-content: space-between;
+                    margin-bottom: 12px;
+                  "
+                >
+                  <h3>Stall 1 · Dawson</h3>
+                  <a class="small" href="#horse-dawson" data-screen="horse-dawson"
+                    >Open horse profile</a
+                  >
+                </div>
+
+                <div class="alert-strip">
+                  <div class="alert-kind">Prohibition</div>
+                  <p>No grain treats by hand. Drops his shoulder when crowding the latch.</p>
+                </div>
+
+                <label class="check-row done">
+                  <input type="checkbox" checked class="tick-box" />
+                  <span class="check-label">
+                    <strong>Feed:</strong> 2 scoops Senior Complete, soaked 15 min in warm water
+                  </span>
+                </label>
+                <label class="check-row">
+                  <input type="checkbox" class="tick-box" />
+                  <span class="check-label">
+                    <span class="kind-med">Medicate:</span> Bute paste 1g, oral syringe (Medication
+                    Authority required)
+                  </span>
+                </label>
+                <label class="check-row done">
+                  <input type="checkbox" checked class="tick-box" />
+                  <span class="check-label">
+                    <span class="kind-supp">Supplement:</span> 1 scoop joint powder, in feed
+                  </span>
+                </label>
+              </div>
+
+              <div class="panel">
+                <div
+                  style="
+                    display: flex;
+                    align-items: baseline;
+                    justify-content: space-between;
+                    margin-bottom: 12px;
+                  "
+                >
+                  <h3>Stall 2 · Clover</h3>
+                  <span class="small muted">North Pasture turnout</span>
+                </div>
+
+                <label class="check-row done">
+                  <input type="checkbox" checked class="tick-box" />
+                  <span class="check-label">
+                    <strong>Feed:</strong> 1 scoop ration balancer and 2 flakes orchard grass hay
+                  </span>
+                </label>
+                <label class="check-row">
+                  <input type="checkbox" class="tick-box" />
+                  <span class="check-label">
+                    <span class="kind-topical">Topical:</span> Apply hoof dressing to both fronts
+                    before turnout
+                  </span>
+                </label>
+              </div>
+
+              <div class="panel">
+                <h3 style="margin-bottom: 12px">Small Barn tasks</h3>
+                <label class="check-row">
+                  <input type="checkbox" class="tick-box" />
+                  <span class="check-label">
+                    <strong>Task:</strong> Scrub and refill south pasture water trough
+                  </span>
+                </label>
+              </div>
+            </section>
+
+            <!-- SCREEN 4: HORSES (/horses) -->
+            <section class="screen" id="screen-horses">
+              <div class="page-head">
+                <h1>Horses</h1>
+                <span class="page-date">18 horses in care</span>
+              </div>
+
+              <div class="segmented" role="tablist" aria-label="Horse list filter">
+                <button type="button" role="tab" aria-selected="true" data-horse-tab="all">
+                  All horses
+                </button>
+                <button type="button" role="tab" aria-selected="false" data-horse-tab="attention">
+                  Something going on (2)
+                </button>
+              </div>
+
+              <div class="panel" id="horsesAll">
+                <ul class="row-list">
+                  <li class="row-item">
+                    <a class="horse-link-row" href="#horse-dawson" data-screen="horse-dawson">
+                      <img class="horse-thumb" src="./images/horse-dawson.jpg" alt="Dawson" />
+                      <span>
+                        <strong>Dawson</strong>
+                        <span class="small muted" style="display: block"
+                          >Stall 1 · North Pasture · 16 yr Chestnut Gelding</span
+                        >
+                      </span>
+                    </a>
+                    <span class="small muted">Open profile</span>
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>Clover</strong>
+                      <div class="small muted">Stall 2 · North Pasture · 11 yr Bay Mare</div>
+                    </div>
+                    <span class="small muted">Standing care</span>
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>Blue</strong>
+                      <div class="small muted">Stall 3 · East Paddock · 19 yr Grey Gelding</div>
+                    </div>
+                    <span class="small muted">Standing care</span>
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>Marigold</strong>
+                      <div class="small muted">Stall 5 · South Pasture · 9 yr Palomino Mare</div>
+                    </div>
+                    <span class="small muted">Standing care</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div class="panel" id="horsesAttention" style="display: none">
+                <ul class="row-list">
+                  <li class="row-item">
+                    <div>
+                      <a href="#horse-dawson" data-screen="horse-dawson"><strong>Dawson</strong></a>
+                      <div class="small muted">
+                        Open escalation: Favouring the near hind coming in from North Pasture.
+                      </div>
+                    </div>
+                    <span class="small" style="color: var(--status-danger); font-weight: 600"
+                      >Prohibition + Escalation</span
+                    >
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>Blue</strong>
+                      <div class="small muted">
+                        Care alert: Rain sheet required when forecast falls below 50°F with rain.
+                      </div>
+                    </div>
+                    <span class="small" style="color: var(--status-warn); font-weight: 600"
+                      >Care alert</span
+                    >
+                  </li>
+                </ul>
+              </div>
+            </section>
+
+            <!-- SCREEN 5: HORSE PROFILE (/horses/$horseId) -->
+            <section class="screen" id="screen-horse-dawson">
+              <div style="margin-bottom: 16px">
+                <a class="small" href="#horses" data-screen="horses">Back to Horses</a>
+              </div>
+
+              <div class="horse-hero">
+                <img
+                  class="horse-avatar"
+                  src="./images/horse-dawson.jpg"
+                  alt="Portrait of Dawson"
+                />
+                <div>
+                  <h1
+                    style="
+                      margin: 0 0 6px;
+                      font-family: var(--font-display);
+                      font-size: clamp(1.75rem, 3vw, 2.25rem);
+                    "
+                  >
+                    Dawson
+                  </h1>
+                  <p class="muted" style="margin-bottom: 4px">
+                    Chestnut Gelding · Born 2010 · Arrived March 2024
+                  </p>
+                  <p class="small muted">Stall 1 (Main Barn) · North Pasture · Paddock B</p>
+                </div>
+              </div>
+
+              <div class="alert-strip">
+                <div class="alert-kind">Prohibition</div>
+                <p>No grain treats by hand. Drops his shoulder when crowding the latch.</p>
+              </div>
+              <div class="alert-strip care">
+                <div class="alert-kind">Care</div>
+                <p>
+                  Soak Senior Complete 15 minutes in warm water before feeding. History of choke on
+                  dry pellets.
+                </p>
+              </div>
+
+              <h2>Current feeding</h2>
+              <div class="panel">
+                <ul class="row-list">
+                  <li class="row-item">
+                    <div>
+                      <strong>Morning Feed</strong>
+                      <div class="small">
+                        2 scoops Senior Complete (soaked) ·
+                        <span class="kind-med">Bute paste 1g, oral syringe</span> ·
+                        <span class="kind-supp">1 scoop joint powder, in feed</span>
+                      </div>
+                    </div>
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>Evening Feed</strong>
+                      <div class="small">
+                        2 scoops Senior Complete (soaked) · 3 flakes orchard grass hay
+                      </div>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+
+              <h2>Weight and body condition</h2>
+              <div class="panel">
+                <ul class="row-list">
+                  <li class="row-item">
+                    <div><strong>1,140 lb</strong> <span class="muted">· Weight tape</span></div>
+                    <span class="small muted">10 August 2026 · Recorded by Grace</span>
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>BCS 5.5 / 9</strong> <span class="muted">· Henneke score</span>
+                    </div>
+                    <span class="small muted">10 August 2026 · Recorded by Grace</span>
+                  </li>
+                </ul>
+              </div>
+            </section>
+
+            <!-- SCREEN 6: FEED BOARD (/board) — Always Light Wall Display -->
+            <section class="screen" id="screen-board">
+              <div class="board-top">
+                <div>
+                  <div
+                    style="
+                      font-family: var(--font-display);
+                      font-size: 1.5rem;
+                      font-weight: 700;
+                      letter-spacing: -0.025em;
+                    "
+                  >
+                    Main Barn Feed Board
+                  </div>
+                  <div class="small" style="color: #c2d4cc">
+                    Days End Farm Horse Rescue · Updated 18 seconds ago · Forecast: National Weather
+                    Service
+                  </div>
+                </div>
+                <div class="board-weather">
+                  <span><strong>54°F</strong> Light rain</span>
+                  <span><strong>Staying in</strong> · Rain sheets on</span>
+                  <button
+                    class="btn btn-outline btn-sm"
+                    type="button"
+                    data-screen="home"
+                    style="background: #ffffff; color: #111e19"
+                  >
+                    Exit wall view
+                  </button>
+                </div>
+              </div>
+
+              <div class="board-table-wrap">
+                <table class="board-table">
+                  <thead>
+                    <tr>
+                      <th>Stall</th>
+                      <th>Horse</th>
+                      <th>Morning Feed</th>
+                      <th>Lunch</th>
+                      <th>Evening Feed</th>
+                      <th>Alerts and turnout</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><strong>1</strong></td>
+                      <td><strong>Dawson</strong></td>
+                      <td>
+                        2 scoops Senior Complete (soaked)<br />
+                        <span class="kind-med">Bute paste 1g (oral syringe)</span><br />
+                        <span class="kind-supp">1 scoop joint powder (in feed)</span>
+                      </td>
+                      <td style="color: #44564f">None</td>
+                      <td>2 scoops Senior Complete (soaked)<br />3 flakes orchard grass</td>
+                      <td>
+                        <span class="kind-med">PROHIBITION:</span> No hand treats.<br />North
+                        Pasture
+                      </td>
+                    </tr>
+                    <tr>
+                      <td><strong>2</strong></td>
+                      <td><strong>Clover</strong></td>
+                      <td>
+                        1 scoop ration balancer<br />
+                        2 flakes orchard grass<br />
+                        <span class="kind-topical">Hoof dressing (topical)</span>
+                      </td>
+                      <td style="color: #44564f">None</td>
+                      <td>1 scoop ration balancer<br />2 flakes orchard grass</td>
+                      <td>North Pasture</td>
+                    </tr>
+                    <tr>
+                      <td><strong>3</strong></td>
+                      <td><strong>Blue</strong></td>
+                      <td>
+                        1.5 scoops Low-Starch Pellet<br />
+                        <span class="kind-supp">Vitamin E 1 pump (in feed)</span>
+                      </td>
+                      <td>1 flake timothy</td>
+                      <td>1.5 scoops Low-Starch Pellet<br />2 flakes timothy</td>
+                      <td>
+                        <strong style="color: #9a5706">CARE:</strong> Rain sheet today.<br />East
+                        Paddock
+                      </td>
+                    </tr>
+                    <tr>
+                      <td><strong>4</strong></td>
+                      <td style="color: #44564f">OPEN</td>
+                      <td style="color: #44564f">No horse assigned</td>
+                      <td style="color: #44564f">No horse assigned</td>
+                      <td style="color: #44564f">No horse assigned</td>
+                      <td style="color: #44564f">Clean and bedded</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- SCREEN 7: SUPPLIES (/supplies) -->
+            <section class="screen" id="screen-supplies">
+              <div class="page-head">
+                <h1>Supplies</h1>
+                <span class="page-date">Days of supply forecast</span>
+              </div>
+
+              <div class="panel">
+                <ul class="row-list">
+                  <li class="row-item supply-warn">
+                    <div>
+                      <strong>Senior Complete (50 lb bags)</strong>
+                      <div class="small muted">Reorder at 7 days · Reorder point reached</div>
+                      <div style="margin-top: 4px">
+                        <strong>5 days left</strong>
+                        <span class="small muted">· Last counted 16 Aug by Grace</span>
+                      </div>
+                    </div>
+                    <button
+                      class="btn btn-primary btn-sm"
+                      type="button"
+                      onclick="this.textContent = 'Reorder opened'"
+                    >
+                      Open a Reorder
+                    </button>
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>Orchard grass hay (bales)</strong>
+                      <div class="small muted">Reorder at 10 days</div>
+                      <div style="margin-top: 4px">
+                        <strong>18 days left</strong>
+                        <span class="small muted">· Last counted 15 Aug by Beth Ann</span>
+                      </div>
+                    </div>
+                    <button class="btn btn-outline btn-sm" type="button">Record count</button>
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>Ration balancer (50 lb bags)</strong>
+                      <div class="small muted">Reorder at 7 days</div>
+                      <div style="margin-top: 4px">
+                        <strong>14 days left</strong>
+                        <span class="small muted">· Last counted 16 Aug by Grace</span>
+                      </div>
+                    </div>
+                    <button class="btn btn-outline btn-sm" type="button">Record count</button>
+                  </li>
+                </ul>
+              </div>
+            </section>
+
+            <!-- SCREEN 8: CONTACTS (/contacts) -->
+            <section class="screen" id="screen-contacts">
+              <div class="page-head">
+                <h1>Contacts</h1>
+                <span class="page-date">Barn directory</span>
+              </div>
+
+              <div class="panel">
+                <ul class="row-list">
+                  <li class="row-item">
+                    <div>
+                      <strong>Grace Miller · Barn Manager</strong>
+                      <div class="small muted">
+                        06:00 to 21:00 · Call first for urgent horse care or shift emergencies
+                      </div>
+                    </div>
+                    <a class="btn btn-outline btn-sm" href="tel:+13015550199">(301) 555-0199</a>
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>Dr. Hannah Patel · Equine Veterinarian</strong>
+                      <div class="small muted">
+                        24-hour on-call · Colic, lacerations, non-weight-bearing lameness
+                      </div>
+                    </div>
+                    <a class="btn btn-outline btn-sm" href="tel:+13015550148">(301) 555-0148</a>
+                  </li>
+                  <li class="row-item">
+                    <div>
+                      <strong>Samir Reyes · Farrier</strong>
+                      <div class="small muted">
+                        Monday to Friday · Loose shoes and hoof abscesses
+                      </div>
+                    </div>
+                    <a class="btn btn-outline btn-sm" href="tel:+13015550177">(301) 555-0177</a>
+                  </li>
+                </ul>
+              </div>
+
+              <h2>Standing rules</h2>
+              <div class="panel">
+                <ul class="row-list">
+                  <li class="row-item">
+                    Never turn out a horse alone in North Pasture. Bring pairs in together.
+                  </li>
+                  <li class="row-item">
+                    A real emergency is a phone call to Grace or the vet, never a note in the app.
+                  </li>
+                  <li class="row-item">
+                    Latch both the upper pin and chain on Stall 1 after feeding Dawson.
+                  </li>
+                </ul>
+              </div>
+            </section>
+
+            <!-- SCREEN 9: ORGANISATION SETUP (/setup) -->
+            <section class="screen" id="screen-setup">
+              <div class="page-head">
+                <h1>Organisation Setup</h1>
+                <span class="page-date">5 of 7 steps complete</span>
+              </div>
+
+              <div class="panel">
+                <div style="display: flex; justify-content: space-between; align-items: baseline">
+                  <strong>Operationally ready</strong>
+                  <span class="small muted">71% complete</span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill" style="width: 71%"></div>
+                </div>
+                <p class="small muted">
+                  Your rescue can already run shifts. Finish the remaining steps below whenever you
+                  are ready.
+                </p>
+              </div>
+
+              <h2 style="margin-top: 24px">Basics</h2>
+              <div class="panel">
+                <div class="step-row">
+                  <div style="display: flex; align-items: center; gap: 14px">
+                    <span class="step-state done" aria-hidden="true">✓</span>
+                    <div>
+                      <strong>Name your Shift Types</strong>
+                      <div class="small muted">Morning Feed, Lunch, Evening Feed configured</div>
+                    </div>
+                  </div>
+                  <span class="small muted">Complete</span>
+                </div>
+
+                <div class="step-row">
+                  <div style="display: flex; align-items: center; gap: 14px">
+                    <span class="step-state done" aria-hidden="true">✓</span>
+                    <div>
+                      <strong>Add your Spaces</strong>
+                      <div class="small muted">Main Barn, Small Barn, 3 pastures, 2 paddocks</div>
+                    </div>
+                  </div>
+                  <span class="small muted">Complete</span>
+                </div>
+
+                <div class="step-row">
+                  <div style="display: flex; align-items: center; gap: 14px">
+                    <span class="step-state open" aria-hidden="true">6</span>
+                    <div>
+                      <strong>Set Weather Thresholds</strong>
+                      <div class="small muted">
+                        Define rain-sheet, blanket, and staying-in rules for the Feed Board
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    class="btn btn-primary btn-sm"
+                    type="button"
+                    onclick="this.textContent = 'Saved'"
+                  >
+                    Set thresholds
+                  </button>
+                </div>
+
+                <div class="step-row">
+                  <div style="display: flex; align-items: center; gap: 14px">
+                    <span class="step-state locked" aria-hidden="true">7</span>
+                    <div>
+                      <strong>Publish a current Release Version</strong>
+                      <div class="small muted">
+                        Requires Volunteer Coordinator scope to publish new paperwork
+                      </div>
+                    </div>
+                  </div>
+                  <button class="btn btn-outline btn-sm" type="button" disabled>
+                    Waiting on scope
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- SCREEN 10: ADMIN VOLUNTEERS (/admin/volunteers) -->
+            <section class="screen" id="screen-admin-volunteers">
+              <div class="page-head">
+                <h1>Volunteers</h1>
+                <span class="page-date">Coordinator desk · 42 active workers</span>
+              </div>
+
+              <div class="toolbar">
+                <input
+                  class="search-input"
+                  type="search"
+                  id="volSearch"
+                  placeholder="Filter by name, email, or gap..."
+                />
+                <button class="btn btn-primary btn-sm" type="button" id="openRecordModal">
+                  Add volunteer
+                </button>
+              </div>
+
+              <div class="panel" style="padding: 0; overflow-x: auto">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Worker</th>
+                      <th>Roles</th>
+                      <th>Roster status</th>
+                      <th>SMS Consent</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="volTableBody">
+                    <tr data-name="beth ann">
+                      <td>
+                        <strong>Beth Ann</strong><br />
+                        <span class="muted">beth@rescue.org · (301) 555-0142</span>
+                      </td>
+                      <td>Volunteer Coordinator, Medication Authority</td>
+                      <td><span class="table-status ok">Rosterable</span></td>
+                      <td>Yes · 14 Mar 2026</td>
+                      <td>
+                        <button class="btn btn-outline btn-sm edit-vol" type="button">Edit</button>
+                      </td>
+                    </tr>
+                    <tr data-name="marcus chen">
+                      <td>
+                        <strong>Marcus Chen</strong><br />
+                        <span class="muted">marcus@example.com · (240) 555-0188</span>
+                      </td>
+                      <td>Volunteer</td>
+                      <td><span class="table-status warn">No current release on file</span></td>
+                      <td>Yes · 02 Aug 2026</td>
+                      <td>
+                        <button class="btn btn-outline btn-sm edit-vol" type="button">Edit</button>
+                      </td>
+                    </tr>
+                    <tr data-name="elena ortiz">
+                      <td>
+                        <strong>Elena Ortiz</strong> (Under 18)<br />
+                        <span class="muted">elena@example.com</span>
+                      </td>
+                      <td>Candidate</td>
+                      <td>
+                        <span class="table-status warn"
+                          >No orientation recorded · No parental consent</span
+                        >
+                      </td>
+                      <td>No</td>
+                      <td>
+                        <button class="btn btn-outline btn-sm edit-vol" type="button">Edit</button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- SCREEN 11: ADMIN HORSES (/admin/horses) -->
+            <section class="screen" id="screen-admin-horses">
+              <div class="page-head">
+                <h1>Horse records</h1>
+                <span class="page-date">Horse care desk · 18 in care</span>
+              </div>
+
+              <div class="panel" style="padding: 0; overflow-x: auto">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Horse</th>
+                      <th>Spaces</th>
+                      <th>Standing alerts</th>
+                      <th>Feed schedule</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><strong>Dawson</strong></td>
+                      <td>Stall 1 · North Pasture</td>
+                      <td><span class="table-status warn">2 active</span></td>
+                      <td>Version 4 · Updated 12 Aug</td>
+                      <td>
+                        <button
+                          class="btn btn-outline btn-sm"
+                          type="button"
+                          data-screen="horse-dawson"
+                        >
+                          Open
+                        </button>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td><strong>Clover</strong></td>
+                      <td>Stall 2 · North Pasture</td>
+                      <td><span class="table-status ok">None</span></td>
+                      <td>Version 2 · Updated 01 Jul</td>
+                      <td>
+                        <button class="btn btn-outline btn-sm" type="button" data-screen="horses">
+                          Open
+                        </button>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td><strong>Blue</strong></td>
+                      <td>Stall 3 · East Paddock</td>
+                      <td><span class="table-status warn">1 active</span></td>
+                      <td>Version 3 · Updated 29 Jul</td>
+                      <td>
+                        <button class="btn btn-outline btn-sm" type="button" data-screen="horses">
+                          Open
+                        </button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- Mobile bottom tab bar (fixed 5 barn destinations) -->
+    <nav class="mobile-tabs" aria-label="Main barn tabs">
+      <button class="tab-btn" type="button" data-screen="home" aria-current="page">
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 10.5 12 3l9 7.5" />
+          <path d="M5 9.5V20h14V9.5" />
+        </svg>
+        <span>Home</span>
+      </button>
+      <button class="tab-btn" type="button" data-screen="shifts">
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <path d="M16 2v4M8 2v4M3 10h18" />
+        </svg>
+        <span>Shifts</span>
+      </button>
+      <button class="tab-btn" type="button" data-screen="horses">
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="11" cy="4" r="2" />
+          <circle cx="18" cy="8" r="2" />
+          <circle cx="20" cy="16" r="2" />
+          <path
+            d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z"
+          />
+        </svg>
+        <span>Horses</span>
+      </button>
+      <button class="tab-btn" type="button" data-screen="supplies">
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m7.5 4.27 9 5.15" />
+          <path
+            d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"
+          />
+          <path d="m3.3 7 8.7 5 8.7-5M12 22V12" />
+        </svg>
+        <span>Supplies</span>
+      </button>
+      <button class="tab-btn" type="button" data-screen="contacts">
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path
+            d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.8 19.8 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"
+          />
+        </svg>
+        <span>Contacts</span>
+      </button>
+    </nav>
+
+    <!-- Admin 4-tab Record Modal -->
+    <div
+      class="modal-backdrop"
+      id="recordModal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modalTitle"
+    >
+      <div class="modal-card">
+        <div
+          style="
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 16px;
+          "
+        >
+          <h2 id="modalTitle" style="margin: 0">Marcus Chen</h2>
+          <button class="btn btn-outline btn-sm" type="button" id="closeModal">Close</button>
+        </div>
+
+        <div class="segmented" role="tablist" aria-label="Worker record tabs" style="width: 100%">
+          <button type="button" role="tab" aria-selected="true" data-modal-tab="core">
+            Core Details
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-modal-tab="paperwork">
+            Paperwork
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-modal-tab="roles">
+            Roles
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-modal-tab="departure">
+            Departure
+          </button>
+        </div>
+
+        <div id="modalTab-core">
+          <div class="field-grid">
+            <div class="field">
+              <label for="mName">Name</label>
+              <input id="mName" value="Marcus Chen" />
+            </div>
+            <div class="field">
+              <label for="mEmail">Email address</label>
+              <input id="mEmail" value="marcus@example.com" />
+            </div>
+            <div class="field">
+              <label for="mMobile">Mobile number</label>
+              <input id="mMobile" value="(240) 555-0188" />
+            </div>
+            <div class="field">
+              <label for="mEnrolled">Enrolled on</label>
+              <input id="mEnrolled" value="2026-08-02" />
+            </div>
+          </div>
+          <div style="margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--rule)">
+            <label
+              style="display: flex; align-items: flex-start; gap: 10px; font-size: var(--text-sm)"
+            >
+              <input
+                type="checkbox"
+                checked
+                style="
+                  width: 20px;
+                  height: 20px;
+                  margin-top: 2px;
+                  accent-color: var(--surface-pine);
+                "
+              />
+              <span>
+                Caballus will text you when a shift you could work is short, or when there is rescue
+                news that will not keep. Message frequency varies. Message and data rates may apply.
+                Reply STOP to stop and HELP for help. Your sign-in codes are separate, and STOP
+                never stops those.
+              </span>
+            </label>
+          </div>
+          <div style="margin-top: 20px; display: flex; justify-content: flex-end; gap: 10px">
+            <button class="btn btn-primary btn-sm" type="button" id="saveModal">
+              Save Core Details
+            </button>
+          </div>
+        </div>
+
+        <div id="modalTab-paperwork" style="display: none">
+          <div class="alert-strip care">
+            <div class="alert-kind">Missing gate</div>
+            <p>No current release on file (Updated 2020 version required before rostering).</p>
+          </div>
+          <p class="small muted">Orientation recorded on 02 August 2026 by Beth Ann.</p>
+          <button
+            class="btn btn-primary btn-sm"
+            type="button"
+            onclick="this.textContent = 'Release recorded'"
+          >
+            Record signed Release
+          </button>
+        </div>
+
+        <div id="modalTab-roles" style="display: none">
+          <p class="small muted">Roles grant Domain Scopes. Leave all unchecked for a Volunteer.</p>
+          <label class="check-row"
+            ><input type="checkbox" /> <span>Volunteer Coordinator (roster)</span></label
+          >
+          <label class="check-row"
+            ><input type="checkbox" /> <span>Head of Horse Welfare (horse_care)</span></label
+          >
+          <label class="check-row"
+            ><input type="checkbox" /> <span>Barn Manager (horse_care, supplies)</span></label
+          >
+        </div>
+
+        <div id="modalTab-departure" style="display: none">
+          <p class="small muted">
+            Recording a departure revokes sign-in access and stops texts while preserving historical
+            shift records.
+          </p>
+          <button
+            class="btn btn-outline btn-sm"
+            type="button"
+            style="border-color: var(--status-danger); color: var(--status-danger)"
+          >
+            Record departure
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const appShell = document.getElementById('appShell')
+      const sidebar = document.getElementById('sidebar')
+      const drawerBackdrop = document.getElementById('drawerBackdrop')
+      const screens = Array.from(document.querySelectorAll('.screen'))
+
+      function showScreen(name) {
+        screens.forEach((s) => s.classList.toggle('active', s.id === `screen-${name}`))
+        document.querySelectorAll('[data-screen]').forEach((el) => {
+          if (el.classList.contains('nav-btn') || el.classList.contains('tab-btn')) {
+            const match =
+              el.dataset.screen === name ||
+              (name === 'horse-dawson' && el.dataset.screen === 'horses')
+            if (match) el.setAttribute('aria-current', 'page')
+            else el.removeAttribute('aria-current')
+          }
+        })
+        const isBoard = name === 'board'
+        appShell.classList.toggle('board-mode', isBoard)
+        document.documentElement.classList.toggle('board-light', isBoard)
+        sidebar.classList.remove('open')
+        drawerBackdrop.classList.remove('open')
+        window.scrollTo({ top: 0, behavior: 'instant' })
+      }
+
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-screen]')
+        if (!btn) return
+        e.preventDefault()
+        showScreen(btn.dataset.screen)
+      })
+
+      // Mobile drawer
+      document.getElementById('menuToggle').addEventListener('click', () => {
+        sidebar.classList.toggle('open')
+        drawerBackdrop.classList.toggle('open')
+      })
+      drawerBackdrop.addEventListener('click', () => {
+        sidebar.classList.remove('open')
+        drawerBackdrop.classList.remove('open')
+      })
+
+      // Dark mode toggle (skipped on /board per ADR 0022)
+      function toggleTheme() {
+        const dark = document.documentElement.classList.toggle('dark')
+        document.getElementById('themeToggle').textContent = dark
+          ? 'Switch to light mode'
+          : 'Switch to dark mode'
+        document.getElementById('mobileThemeToggle').textContent = dark ? 'Light' : 'Dark'
+      }
+      document.getElementById('themeToggle').addEventListener('click', toggleTheme)
+      document.getElementById('mobileThemeToggle').addEventListener('click', toggleTheme)
+
+      // Interactive checklist counter
+      const tickBoxes = Array.from(document.querySelectorAll('.tick-box'))
+      const tickSummary = document.getElementById('tickSummary')
+      function syncTicks() {
+        let done = 0
+        tickBoxes.forEach((box) => {
+          const row = box.closest('.check-row')
+          row.classList.toggle('done', box.checked)
+          if (box.checked) done += 1
+        })
+        tickSummary.textContent = `${done} of ${tickBoxes.length} items done · Saved on device`
+      }
+      tickBoxes.forEach((b) => b.addEventListener('change', syncTicks))
+
+      // Horses segmented filter
+      document.querySelectorAll('[data-horse-tab]').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const val = tab.dataset.horseTab
+          document.querySelectorAll('[data-horse-tab]').forEach((t) => {
+            t.setAttribute('aria-selected', t === tab ? 'true' : 'false')
+          })
+          document.getElementById('horsesAll').style.display = val === 'all' ? 'block' : 'none'
+          document.getElementById('horsesAttention').style.display =
+            val === 'attention' ? 'block' : 'none'
+        })
+      })
+
+      // Volunteer search filter
+      document.getElementById('volSearch').addEventListener('input', (e) => {
+        const q = e.target.value.trim().toLowerCase()
+        document.querySelectorAll('#volTableBody tr').forEach((row) => {
+          row.style.display = row.textContent.toLowerCase().includes(q) ? '' : 'none'
+        })
+      })
+
+      // Record modal
+      const modal = document.getElementById('recordModal')
+      function openModal() {
+        modal.classList.add('open')
+      }
+      function closeModal() {
+        modal.classList.remove('open')
+      }
+      document.getElementById('openRecordModal').addEventListener('click', openModal)
+      document.querySelectorAll('.edit-vol').forEach((b) => b.addEventListener('click', openModal))
+      document.getElementById('closeModal').addEventListener('click', closeModal)
+      document.getElementById('saveModal').addEventListener('click', closeModal)
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal()
+      })
+
+      document.querySelectorAll('[data-modal-tab]').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const key = tab.dataset.modalTab
+          document.querySelectorAll('[data-modal-tab]').forEach((t) => {
+            t.setAttribute('aria-selected', t === tab ? 'true' : 'false')
+          })
+          ;['core', 'paperwork', 'roles', 'departure'].forEach((pane) => {
+            document.getElementById(`modalTab-${pane}`).style.display =
+              pane === key ? 'block' : 'none'
+          })
+        })
+      })
+
+      const hash = window.location.hash.replace('#', '')
+      if (hash && document.getElementById(`screen-${hash}`)) showScreen(hash)
+    </script>
+  </body>
+</html>

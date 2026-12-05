@@ -1,73 +1,67 @@
 ---
-version: alpha
-name: Field-Signal
+version: beta
+name: Pasture-and-Limestone
 description: >
-  Field Signal is the visual direction Caballus carries, drawn on the canvas in
-  `design/` and picked out of three. It is built for the surface it is read on —
-  a phone held in a barn, outdoors, in sunlight, with a glove on — and it makes
-  four commitments. Space Grotesk carries everything a person reads and DM Mono
-  carries anything countable, because a figure set in the text face has to be
-  found before it can be read. Signal orange is the one primary action and the
-  one warning, and teal is the second action and every link, so a screen never
-  has two things shouting. A status is a fully rounded pill in the mono face and
-  a control is a 12px-radius rectangle in the text face, which is the whole of
-  how a reader tells one from the other. And a hit target never goes under 44px
-  on the phone, where the primary action is 52px, while at the desk a control is
-  40px because it is pressed with a mouse.
-
-  This file replaced a scrape of Notion's marketing site, which #61-#63 built
-  the token layer against. The token *names* survived that change and the values
-  did not: `src/styles/tailwind.css` is the live system and this file is its
-  description, so the two are edited together. `design/build.py` draws the same
-  tokens onto the twenty-eight artboards in `design/`.
+  Pasture & Limestone is the visual direction Caballus carries across both the
+  horse rescue application and Caballus.tech. Built for a phone held outdoors in
+  sunlight with work gloves on, it pairs Deep Hunter Pine (`#0f2920`) dark
+  surfaces with Architectural Stone (`#f2f4f2`) ground, Gallery White
+  (`#ffffff`) panels, Weather Slate (`#44564f`) muted ink, and Tack Cobalt
+  (`#1850b8`) as the single deliberate action accent. Bricolage Grotesque
+  carries display headings and wordmarks; Instrument Sans carries body copy,
+  controls, and tabular figures (`tabular-nums`) without a third monospace font.
+  Semantic crimson, amber, emerald, and saddle brown stay strictly reserved for
+  medications, standing alerts, reorder points, supplements, and topicals. Hit
+  targets never go under 44px on the phone (52px for primary barn actions), and
+  40px at the desk.
 colors:
-  primary: '#ff5a1f'
-  primary-pressed: '#e04a12'
-  primary-deep: '#b8380a'
+  primary: '#1850b8'
+  primary-pressed: '#123e91'
+  primary-deep: '#0d3072'
   on-primary: '#ffffff'
-  brand-navy: '#101418'
-  brand-navy-deep: '#0a0d10'
-  brand-navy-mid: '#1e262d'
-  link-blue: '#0e7c7b'
-  link-blue-pressed: '#0a5f5e'
-  brand-orange: '#ff5a1f'
-  brand-orange-deep: '#a8320a'
-  brand-pink: '#d94f7d'
-  brand-pink-deep: '#8f2f4f'
-  brand-purple: '#0e7c7b'
-  brand-purple-300: '#7cc9c5'
-  brand-purple-800: '#0a5f5e'
-  brand-teal: '#0e7c7b'
-  brand-green: '#1f7a4d'
-  brand-yellow: '#d9a520'
-  brand-brown: '#6b4a2f'
-  card-tint-peach: '#ffe4d9'
-  card-tint-rose: '#ffe0da'
-  card-tint-mint: '#dcefe4'
-  card-tint-lavender: '#dbeeed'
-  card-tint-sky: '#dbeeed'
-  card-tint-yellow: '#fff2e0'
-  card-tint-yellow-bold: '#ffe4d9'
-  card-tint-cream: '#f7f9fa'
-  card-tint-gray: '#e6edf1'
+  brand-navy: '#0f2920'
+  brand-navy-deep: '#091b15'
+  brand-navy-mid: '#17372c'
+  link-blue: '#1850b8'
+  link-blue-pressed: '#123e91'
+  brand-orange: '#9a5706'
+  brand-orange-deep: '#784203'
+  brand-pink: '#b42318'
+  brand-pink-deep: '#8a1a12'
+  brand-purple: '#1850b8'
+  brand-purple-300: '#9ec0ff'
+  brand-purple-800: '#123e91'
+  brand-teal: '#146c43'
+  brand-green: '#146c43'
+  brand-yellow: '#c48a14'
+  brand-brown: '#6b4829'
+  card-tint-peach: '#fdf4e3'
+  card-tint-rose: '#fdeceb'
+  card-tint-mint: '#e8f6ee'
+  card-tint-lavender: '#e7effb'
+  card-tint-sky: '#e7effb'
+  card-tint-yellow: '#fdf4e3'
+  card-tint-yellow-bold: '#f9e6be'
+  card-tint-cream: '#f7faf8'
+  card-tint-gray: '#e7ece9'
   canvas: '#ffffff'
-  surface: '#e6edf1'
-  surface-soft: '#f7f9fa'
-  hairline: '#dce3e8'
-  hairline-soft: '#e6edf1'
-  hairline-strong: '#b9c4cc'
-  ink-deep: '#000000'
-  ink: '#101418'
-  charcoal: '#1c242b'
-  slate: '#41505a'
-  steel: '#5b6b76'
-  stone: '#8b99a3'
-  muted: '#b0bcc4'
-  on-dark: '#ffffff'
-  on-dark-muted: '#b7c2ca'
-  semantic-success: '#1f7a4d'
-  semantic-warning: '#a8320a'
-  semantic-error: '#c8321a'
+  surface: '#e7ece9'
+  surface-soft: '#f2f4f2'
+  hairline: '#d3ddd8'
+  hairline-soft: '#e7ece9'
+  hairline-strong: '#aebfb7'
+  ink-deep: '#091b15'
+  ink: '#111e19'
+  charcoal: '#1e2e28'
+  slate: '#354740'
+  steel: '#44564f'
+  stone: '#6f827a'
+  muted: '#9eb3aa'
+  on-dark: '#f7faf8'
+  on-dark-muted: '#bfd2ca'
+  semantic-success: '#146c43'
+  semantic-warning: '#9a5706'
+  semantic-error: '#b42318'
 
 typography:
   hero-display:

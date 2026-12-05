@@ -132,11 +132,10 @@ type State =
  * the text face: the dashboard is a stack of four unrelated lists, and what
  * separates them has to read as furniture rather than as something to read.
  */
-const SECTION_HEADING =
-  'mb-3 mt-6 font-mono text-xs font-medium uppercase tracking-[0.15em] text-muted-foreground'
-const PANEL = 'mb-4 rounded-lg border border-border bg-background p-4 sm:p-6'
+const SECTION_HEADING = 'mb-3 mt-7 font-display text-2xl font-bold tracking-tight text-foreground'
+const PANEL = 'mb-4 rounded-lg border border-border bg-background p-5 sm:p-6'
 const ROW =
-  'flex items-center justify-between gap-4 border-b border-border py-3 first:pt-0 last:border-b-0 last:pb-0'
+  'flex items-center justify-between gap-4 border-b border-border py-3.5 first:pt-0 last:border-b-0 last:pb-0'
 
 /**
  * **The one thing to do now.** First on the screen, because everything below it
@@ -160,31 +159,29 @@ function NextShiftCard({
 
   return (
     <section
-      className="mb-5 rounded-lg bg-brand-navy p-5 text-on-dark"
+      className="mb-6 flex flex-wrap items-center justify-between gap-5 rounded-lg bg-brand-navy p-6 text-on-dark sm:p-7"
       aria-label="Your next shift"
     >
-      <p className="m-0 mb-2 flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-[0.15em] text-on-dark-muted">
-        <span className="rounded-full bg-primary px-2.5 py-0.5 text-primary-foreground">
+      <div>
+        <p className="m-0 mb-1.5 text-sm font-medium text-on-dark-muted">
           {when(today, shift.day)}
-        </span>
-        {started && (
-          <span className="rounded-full border border-brand-navy-mid px-2.5 py-0.5">Underway</span>
+          {started && ' · Underway'}
+        </p>
+        <h2 className="m-0 font-display text-2xl font-bold leading-tight tracking-tight text-on-dark sm:text-3xl">
+          {shiftTypeLabel(types, shift.shiftType)} at {shift.startTime}
+        </h2>
+        {shift.purpose !== null && (
+          <p className="m-0 mt-1.5 text-sm text-on-dark-muted">{shift.purpose}</p>
         )}
-      </p>
-      <h2 className="m-0 text-[28px] font-bold leading-tight tracking-tight text-on-dark">
-        {shiftTypeLabel(types, shift.shiftType)} at {shift.startTime}
-      </h2>
-      {shift.purpose !== null && (
-        <p className="m-0 mt-1 text-sm text-on-dark-muted">{shift.purpose}</p>
-      )}
-      <div className="mt-4 flex flex-wrap items-center gap-3">
+      </div>
+      <div className="flex flex-wrap items-center gap-4">
         <Button asChild size="lg">
           <Link to="/shifts/$shiftId" params={{ shiftId: shift.id }}>
             {started ? 'Open the checklist' : 'Open the Shift'}
           </Link>
         </Button>
         {shift.more > 0 && (
-          <Link to="/shifts" className="text-sm text-on-dark-muted">
+          <Link to="/shifts" className="text-sm text-on-dark-muted hover:text-on-dark">
             {shift.more} more after this
           </Link>
         )}
@@ -358,19 +355,11 @@ function Home() {
           they opened, and what this screen can say that the sidebar cannot is
           whose barn it is. */}
       {page !== null && (
-        <div className="mb-6 mt-2 min-[600px]:mb-8 min-[600px]:mt-4">
-          {/* The day, in the mono face, above the name. It is the one fact on
-              this screen that everything else is relative to — *tomorrow*,
-              *Thu 4 Sep*, *in a fortnight* are all read against it — and the
-              server already resolved it in the organisation's own timezone
-              (ADR 0007, ADR 0016), so putting it here costs nothing and stops
-              a volunteer working out which *today* the page means. */}
-          <p className="m-0 mb-1 font-mono text-xs font-medium uppercase tracking-[0.15em] text-muted-foreground">
-            {page.today}
-          </p>
-          <h1 className="m-0 text-4xl leading-tight tracking-tight text-foreground min-[600px]:text-5xl">
+        <div className="mb-6 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+          <h1 className="m-0 text-3xl leading-tight tracking-tight text-foreground min-[600px]:text-4xl">
             {page.organisation}
           </h1>
+          <p className="m-0 text-sm font-medium text-muted-foreground">{page.today}</p>
         </div>
       )}
 

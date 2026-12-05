@@ -1,0 +1,1534 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Caballus.tech · Software Applications and AI Security Consulting</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=Instrument+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --surface-ground: #f2f4f2;
+        --surface-paper: #ffffff;
+        --surface-tint: #e7ece9;
+        --surface-pine: #0f2920;
+        --surface-pine-deep: #091b15;
+        --surface-pine-mid: #17372c;
+
+        --ink: #111e19;
+        --ink-muted: #44564f;
+        --ink-on-pine: #f7faf8;
+        --ink-on-pine-muted: #bfd2ca;
+
+        --rule: #d3ddd8;
+        --rule-strong: #aebfb7;
+        --rule-on-pine: rgba(247, 250, 248, 0.16);
+
+        --accent: #1850b8;
+        --accent-hover: #123e91;
+        --accent-on-pine: #2566e0;
+        --accent-on-pine-hover: #1b53bd;
+
+        --font-display: 'Bricolage Grotesque', -apple-system, BlinkMacSystemFont, sans-serif;
+        --font-body: 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+
+        /* Strict 3-size body scale below hero (+ 4th compact table step) */
+        --text-heading: 1.5rem;
+        --text-body: 1rem;
+        --text-sm: 0.875rem;
+        --text-table: 0.8125rem;
+
+        --radius-sm: 8px;
+        --radius-md: 12px;
+        --radius-lg: 18px;
+        --measure: 1180px;
+        --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        -webkit-text-size-adjust: 100%;
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        font-family: var(--font-body);
+        font-size: var(--text-body);
+        line-height: 1.6;
+        color: var(--ink);
+        background: var(--surface-ground);
+        font-variant-numeric: tabular-nums;
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+        font-weight: 500;
+        transition: color 160ms var(--ease);
+      }
+
+      a:hover {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      button {
+        font-family: inherit;
+        cursor: pointer;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      /* Single-line top navigation bar */
+      .site-header {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 40;
+        border-bottom: 1px solid transparent;
+        transition:
+          background-color 180ms var(--ease),
+          border-color 180ms var(--ease),
+          color 180ms var(--ease);
+      }
+
+      .site-header.over-hero {
+        background: linear-gradient(180deg, rgba(9, 27, 21, 0.72) 0%, rgba(9, 27, 21, 0) 100%);
+        color: var(--ink-on-pine);
+      }
+
+      .site-header.solid,
+      .site-header.scrolled {
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border-bottom-color: var(--rule);
+        color: var(--ink);
+      }
+
+      .nav-inner {
+        max-width: var(--measure);
+        margin: 0 auto;
+        padding: 0 24px;
+        height: 68px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 11px;
+        font-family: var(--font-display);
+        font-size: 1.375rem;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        color: inherit;
+        background: none;
+        border: 0;
+        padding: 4px 0;
+        white-space: nowrap;
+      }
+
+      .brand-mark {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        display: grid;
+        place-items: center;
+        background: var(--surface-pine);
+        color: var(--ink-on-pine);
+        flex: none;
+        transition:
+          background-color 180ms var(--ease),
+          color 180ms var(--ease);
+      }
+
+      .site-header.over-hero:not(.scrolled) .brand-mark {
+        background: var(--ink-on-pine);
+        color: var(--surface-pine);
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+      }
+
+      .nav-link {
+        background: none;
+        border: 0;
+        padding: 8px 12px;
+        border-radius: var(--radius-sm);
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: inherit;
+        opacity: 0.88;
+        transition:
+          background-color 160ms var(--ease),
+          opacity 160ms var(--ease);
+      }
+
+      .nav-link:hover,
+      .nav-link[aria-current='page'] {
+        opacity: 1;
+        background: rgba(15, 41, 32, 0.08);
+      }
+
+      .site-header.over-hero:not(.scrolled) .nav-link:hover,
+      .site-header.over-hero:not(.scrolled) .nav-link[aria-current='page'] {
+        background: rgba(247, 250, 248, 0.14);
+      }
+
+      .nav-action {
+        margin-left: 6px;
+        padding: 9px 16px;
+        border-radius: var(--radius-sm);
+        border: 0;
+        font-size: var(--text-sm);
+        font-weight: 600;
+        background: var(--accent-on-pine);
+        color: #ffffff;
+        transition: background-color 160ms var(--ease);
+      }
+
+      .nav-action:hover {
+        background: var(--accent-on-pine-hover);
+      }
+
+      .view {
+        display: none;
+      }
+
+      .view.active {
+        display: block;
+      }
+
+      /* Full-bleed photographic equine hero bleeding to y = 0 */
+      .hero {
+        position: relative;
+        min-height: 740px;
+        display: flex;
+        align-items: flex-end;
+        overflow: hidden;
+        background: var(--surface-pine-deep);
+        color: var(--ink-on-pine);
+      }
+
+      .hero-media {
+        position: absolute;
+        inset: 0;
+      }
+
+      .hero-media img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: 66% 32%;
+      }
+
+      /* Feather the left and bottom so the misty pine & thoroughbred stay luminous */
+      .hero-media::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background:
+          linear-gradient(
+            90deg,
+            rgba(9, 27, 21, 0.86) 0%,
+            rgba(9, 27, 21, 0.56) 42%,
+            rgba(9, 27, 21, 0.08) 68%,
+            rgba(9, 27, 21, 0.04) 100%
+          ),
+          linear-gradient(
+            180deg,
+            rgba(9, 27, 21, 0.38) 0%,
+            rgba(9, 27, 21, 0) 32%,
+            rgba(9, 27, 21, 0.78) 100%
+          );
+      }
+
+      .hero-content {
+        position: relative;
+        z-index: 2;
+        width: 100%;
+        max-width: var(--measure);
+        margin: 0 auto;
+        padding: 136px 24px 80px;
+      }
+
+      .hero-title {
+        margin: 0;
+        max-width: 15ch;
+        font-family: var(--font-display);
+        font-size: clamp(2.85rem, 6.6vw, 5.4rem);
+        font-weight: 700;
+        line-height: 0.96;
+        letter-spacing: -0.04em;
+        color: var(--ink-on-pine);
+      }
+
+      .hero-copy {
+        margin: 24px 0 0;
+        max-width: 48ch;
+        font-size: var(--text-body);
+        line-height: 1.55;
+        color: var(--ink-on-pine-muted);
+      }
+
+      .hero-cta-row {
+        margin-top: 34px;
+      }
+
+      .btn-primary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        min-height: 50px;
+        padding: 0 24px;
+        border-radius: var(--radius-md);
+        border: 0;
+        background: var(--accent);
+        color: #ffffff;
+        font-size: var(--text-body);
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        transition:
+          background-color 160ms var(--ease),
+          transform 160ms var(--ease);
+      }
+
+      .btn-primary:hover {
+        background: var(--accent-hover);
+        text-decoration: none;
+      }
+
+      .btn-primary:active {
+        transform: translateY(1px);
+      }
+
+      .hero .btn-primary,
+      .band-pine .btn-primary {
+        background: var(--accent-on-pine);
+      }
+
+      .hero .btn-primary:hover,
+      .band-pine .btn-primary:hover {
+        background: var(--accent-on-pine-hover);
+      }
+
+      /* Section bands */
+      .band {
+        padding: 88px 24px;
+      }
+
+      .band-paper {
+        background: var(--surface-paper);
+      }
+
+      .band-pine {
+        background: var(--surface-pine);
+        color: var(--ink-on-pine);
+      }
+
+      .band-pine a {
+        color: #9ec0ff;
+      }
+
+      .container {
+        max-width: var(--measure);
+        margin: 0 auto;
+      }
+
+      h2 {
+        margin: 0 0 14px;
+        font-family: var(--font-display);
+        font-size: var(--text-heading);
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: -0.025em;
+      }
+
+      h3 {
+        margin: 0 0 6px;
+        font-family: var(--font-display);
+        font-size: var(--text-body);
+        font-weight: 600;
+        line-height: 1.35;
+        letter-spacing: -0.01em;
+      }
+
+      p {
+        margin: 0 0 14px;
+        max-width: 62ch;
+      }
+
+      p:last-child {
+        margin-bottom: 0;
+      }
+
+      .muted {
+        color: var(--ink-muted);
+      }
+
+      .band-pine .muted {
+        color: var(--ink-on-pine-muted);
+      }
+
+      .small {
+        font-size: var(--text-sm);
+      }
+
+      /* Connected segmented control */
+      .segmented {
+        display: inline-grid;
+        grid-auto-flow: column;
+        grid-auto-columns: 1fr;
+        padding: 4px;
+        border-radius: var(--radius-md);
+        background: var(--surface-tint);
+        border: 1px solid var(--rule);
+        max-width: 660px;
+        width: 100%;
+      }
+
+      .segmented button {
+        min-height: 42px;
+        padding: 0 14px;
+        border: 0;
+        border-radius: var(--radius-sm);
+        background: transparent;
+        color: var(--ink-muted);
+        font-size: var(--text-sm);
+        font-weight: 500;
+        transition:
+          background-color 160ms var(--ease),
+          color 160ms var(--ease);
+      }
+
+      .segmented button[aria-selected='true'] {
+        background: var(--surface-paper);
+        color: var(--ink);
+        font-weight: 600;
+        box-shadow: 0 1px 2px rgba(17, 30, 25, 0.08);
+      }
+
+      .band-pine .segmented {
+        background: var(--surface-pine-deep);
+        border-color: var(--rule-on-pine);
+      }
+
+      .band-pine .segmented button {
+        color: var(--ink-on-pine-muted);
+      }
+
+      .band-pine .segmented button[aria-selected='true'] {
+        background: var(--surface-pine-mid);
+        color: var(--ink-on-pine);
+        box-shadow: none;
+      }
+
+      /* Interactive product stage */
+      .product-stage {
+        margin-top: 28px;
+        display: grid;
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+        gap: 48px;
+        align-items: start;
+        padding: 36px;
+        border-radius: var(--radius-lg);
+        background: var(--surface-ground);
+        border: 1px solid var(--rule);
+      }
+
+      .feature-list {
+        margin: 20px 0 24px;
+        padding: 0;
+        list-style: none;
+        border-top: 1px solid var(--rule);
+      }
+
+      .feature-list li {
+        padding: 12px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .pricing-sheet {
+        border-left: 1px solid var(--rule);
+        padding-left: 40px;
+      }
+
+      .price-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 12px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .price-row:last-child {
+        border-bottom: 0;
+        padding-bottom: 0;
+      }
+
+      .price-row:first-of-type {
+        padding-top: 8px;
+      }
+
+      /* Asymmetric consulting split */
+      .asymmetric-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr);
+        gap: 56px;
+        align-items: start;
+      }
+
+      .practice-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        border-top: 1px solid var(--rule);
+      }
+
+      .practice-list > li {
+        padding: 26px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .practice-bullets {
+        margin: 12px 0 0;
+        padding-left: 18px;
+        color: var(--ink-muted);
+      }
+
+      .practice-bullets li {
+        margin-bottom: 6px;
+      }
+
+      /* Engagement stage on pine */
+      .engage-stage {
+        margin-top: 28px;
+        display: grid;
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+        gap: 48px;
+        padding: 32px;
+        border-radius: var(--radius-lg);
+        background: var(--surface-pine-mid);
+        border: 1px solid var(--rule-on-pine);
+      }
+
+      .engage-bullets {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        border-top: 1px solid var(--rule-on-pine);
+      }
+
+      .engage-bullets li {
+        padding: 14px 0;
+        border-bottom: 1px solid var(--rule-on-pine);
+        color: var(--ink-on-pine-muted);
+      }
+
+      /* Protection & support split */
+      .split-rule {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 56px;
+      }
+
+      .closing-cta {
+        margin-top: 56px;
+        padding: 36px 40px;
+        border-radius: var(--radius-lg);
+        background: var(--surface-pine);
+        color: var(--ink-on-pine);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px 40px;
+      }
+
+      .closing-cta h2 {
+        color: var(--ink-on-pine);
+        margin-bottom: 8px;
+      }
+
+      .closing-cta .muted {
+        color: var(--ink-on-pine-muted);
+      }
+
+      /* Subpage document header */
+      .subpage-shell {
+        padding: 108px 24px 80px;
+      }
+
+      .subpage-head {
+        max-width: var(--measure);
+        margin: 0 auto 36px;
+        padding-bottom: 24px;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .subpage-head h1 {
+        margin: 0 0 12px;
+        font-family: var(--font-display);
+        font-size: clamp(2.15rem, 4.4vw, 3.25rem);
+        font-weight: 700;
+        line-height: 1.08;
+        letter-spacing: -0.035em;
+      }
+
+      /* Catalog table */
+      .table-wrap {
+        overflow-x: auto;
+        background: var(--surface-paper);
+        border: 1px solid var(--rule);
+        border-radius: var(--radius-lg);
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: var(--text-table);
+      }
+
+      th,
+      td {
+        padding: 14px 16px;
+        text-align: left;
+        vertical-align: top;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      th {
+        font-weight: 600;
+        color: var(--ink-muted);
+        background: var(--surface-ground);
+      }
+
+      tr:last-child td {
+        border-bottom: 0;
+      }
+
+      /* Footer */
+      .site-footer {
+        background: var(--surface-pine-deep);
+        color: var(--ink-on-pine-muted);
+        padding: 48px 24px 40px;
+      }
+
+      .footer-grid {
+        max-width: var(--measure);
+        margin: 0 auto;
+        display: grid;
+        grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 0.85fr));
+        gap: 32px;
+        padding-bottom: 32px;
+        border-bottom: 1px solid var(--rule-on-pine);
+      }
+
+      .footer-col h3 {
+        color: var(--ink-on-pine);
+        margin-bottom: 10px;
+      }
+
+      .footer-col ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        font-size: var(--text-sm);
+      }
+
+      .footer-col a,
+      .footer-col button {
+        background: none;
+        border: 0;
+        padding: 0;
+        color: var(--ink-on-pine-muted);
+        font-size: var(--text-sm);
+        font-weight: 500;
+        text-align: left;
+      }
+
+      .footer-col a:hover,
+      .footer-col button:hover {
+        color: var(--ink-on-pine);
+        text-decoration: underline;
+      }
+
+      .footer-bottom {
+        max-width: var(--measure);
+        margin: 24px auto 0;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px 24px;
+        font-size: var(--text-sm);
+      }
+
+      @media (max-width: 900px) {
+        .product-stage,
+        .asymmetric-grid,
+        .engage-stage,
+        .split-rule,
+        .footer-grid {
+          grid-template-columns: 1fr;
+          gap: 32px;
+        }
+
+        .pricing-sheet {
+          border-left: 0;
+          padding-left: 0;
+          border-top: 1px solid var(--rule);
+          padding-top: 24px;
+        }
+
+        .product-stage,
+        .engage-stage,
+        .closing-cta {
+          padding: 24px;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .nav-inner {
+          padding: 0 16px;
+          gap: 6px;
+        }
+
+        .brand {
+          font-size: 1.125rem;
+          gap: 8px;
+        }
+
+        .brand-mark {
+          width: 26px;
+          height: 26px;
+        }
+
+        .nav-link {
+          padding: 6px 7px;
+        }
+
+        .nav-link.hide-xs {
+          display: none;
+        }
+
+        .nav-action {
+          margin-left: 2px;
+          padding: 8px 11px;
+        }
+
+        .hero {
+          min-height: 540px;
+        }
+
+        .hero-media img {
+          object-position: 70% 28%;
+        }
+
+        .hero-media::after {
+          background: linear-gradient(
+            180deg,
+            rgba(9, 27, 21, 0.54) 0%,
+            rgba(9, 27, 21, 0.24) 36%,
+            rgba(9, 27, 21, 0.9) 100%
+          );
+        }
+
+        .hero-content {
+          padding: 112px 16px 52px;
+        }
+
+        .band {
+          padding: 56px 16px;
+        }
+
+        .segmented {
+          grid-auto-flow: row;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          transition: none !important;
+          scroll-behavior: auto !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="site-header over-hero" id="siteHeader">
+      <div class="nav-inner">
+        <button class="brand" type="button" data-page="home" aria-label="Caballus.tech home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M18 6a8 8 0 1 0 0 12" />
+              <path d="M15 9.5a3.5 3.5 0 1 0 0 5" />
+            </svg>
+          </span>
+          <span>Caballus.tech</span>
+        </button>
+
+        <nav class="nav-links" aria-label="Primary navigation">
+          <button class="nav-link" type="button" data-page="products">Products</button>
+          <button class="nav-link" type="button" data-page="consulting">Consulting</button>
+          <button class="nav-action" type="button" data-page="contact">Contact</button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- PAGE 1: HOME (/) -->
+    <div class="view active" id="page-home">
+      <main>
+        <section class="hero" aria-label="Caballus.tech">
+          <div class="hero-media">
+            <img
+              src="./images/caballus-tech-hero.jpg"
+              alt="A dark thoroughbred horse standing calmly beside a dark wooden paddock fence in misty early morning light"
+            />
+          </div>
+
+          <div class="hero-content">
+            <h1 class="hero-title">Focused software and secure AI architecture.</h1>
+            <p class="hero-copy">
+              Caballus.tech builds focused B2B and B2C web applications and advises organizations on
+              secure application design and practical AI adoption.
+            </p>
+            <div class="hero-cta-row">
+              <button class="btn-primary" type="button" data-scroll="#products">
+                Explore live products
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5 12h14" />
+                  <path d="m13 6 6 6-6 6" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Interactive Software Portfolio -->
+        <section class="band band-paper" id="products">
+          <div class="container">
+            <h2>Live web applications built and operated by Caballus.tech</h2>
+            <p class="muted">
+              Focused software with free core tools, transparent USD pricing processed through
+              Stripe, and direct human support.
+            </p>
+
+            <div
+              class="segmented"
+              role="tablist"
+              aria-label="Live software products"
+              style="margin-top: 24px"
+            >
+              <button type="button" role="tab" aria-selected="true" data-product="charge">
+                What Should I Charge?
+              </button>
+              <button type="button" role="tab" aria-selected="false" data-product="timezone">
+                TimeZoneMeetingPlanner
+              </button>
+              <button type="button" role="tab" aria-selected="false" data-product="operations">
+                Caballus Operations
+              </button>
+            </div>
+
+            <div class="product-stage" id="productStage" aria-live="polite">
+              <div>
+                <h2 id="prodTitle" style="margin-bottom: 10px">What Should I Charge?</h2>
+                <p id="prodDesc" class="muted">
+                  Freelance rate calculator, market percentile benchmarks across 8 industries, and a
+                  3-tier client proposal builder with white-label PDF export and negotiation
+                  scripts.
+                </p>
+                <ul class="feature-list" id="prodBullets">
+                  <li>2026 market percentile benchmarks across 8 industries</li>
+                  <li>White-label PDF proposal exports with custom logo and accent color</li>
+                  <li>Rate-increase scripts and scope-creep contract clauses</li>
+                </ul>
+                <a
+                  class="btn-primary"
+                  id="prodLink"
+                  href="https://whatshouldicharge.biz"
+                  rel="noopener"
+                >
+                  Visit whatshouldicharge.biz
+                </a>
+              </div>
+
+              <div class="pricing-sheet">
+                <h3 id="prodPriceHeading">Plans and USD pricing</h3>
+                <p class="small muted" id="prodAudience">
+                  For freelancers, independent consultants, and boutique studios
+                </p>
+                <div id="prodPrices" style="margin-top: 14px">
+                  <div class="price-row">
+                    <span>Rate calculator and builder</span>
+                    <strong>Free</strong>
+                  </div>
+                  <div class="price-row">
+                    <span>Freelance Pricing and Proposal Kit</span>
+                    <strong>$19 one-time</strong>
+                  </div>
+                  <div class="price-row">
+                    <span>Agency / Pro Bundle</span>
+                    <strong>$29 one-time</strong>
+                  </div>
+                </div>
+                <p
+                  class="small muted"
+                  id="prodFulfillment"
+                  style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--rule)"
+                >
+                  Instant digital license key via email and immediate browser unlock. 14-day full
+                  refund policy.
+                </p>
+              </div>
+            </div>
+
+            <div style="margin-top: 24px">
+              <button
+                type="button"
+                data-page="products"
+                style="
+                  background: none;
+                  border: 0;
+                  padding: 0;
+                  color: var(--accent);
+                  font-size: var(--text-body);
+                  font-weight: 600;
+                "
+              >
+                Compare all products and pricing in one table →
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Consulting Practice -->
+        <section class="band" id="consulting">
+          <div class="container asymmetric-grid">
+            <div>
+              <h2>AI and security consulting for growing companies</h2>
+              <p class="muted">
+                Direct principal-engineer guidance to help organizations ship secure software
+                architectures and adopt AI where it delivers measurable operational value without
+                hype or unnecessary risk.
+              </p>
+              <p class="small muted" style="margin-top: 20px">
+                Every engagement starts with a short discovery call and a written Statement of Work
+                specifying deliverables, timeline, and fees in USD.
+              </p>
+            </div>
+
+            <ul class="practice-list">
+              <li>
+                <h3>Secure application architecture</h3>
+                <p class="muted">
+                  Pre-launch security reviews, threat modeling, authentication and authorization
+                  design, multi-tenant data isolation, and least-privilege container and server
+                  hardening.
+                </p>
+                <ul class="practice-bullets">
+                  <li>Architecture and threat model reviews</li>
+                  <li>Authentication, session, and RBAC boundary audits</li>
+                  <li>Docker, Traefik, and Linux VPS hardening</li>
+                </ul>
+              </li>
+
+              <li>
+                <h3>Practical AI adoption</h3>
+                <p class="muted">
+                  Identify high-ROI workflows, design safe LLM integrations that protect sensitive
+                  business data, and upskill engineering teams with reliable evaluation harnesses.
+                </p>
+                <ul class="practice-bullets">
+                  <li>AI readiness and workflow opportunity audits</li>
+                  <li>Guardrails, prompt security, and evaluation pipelines</li>
+                  <li>AI-assisted software engineering practices</li>
+                </ul>
+              </li>
+
+              <li>
+                <h3>Custom B2B and B2C software delivery</h3>
+                <p class="muted">
+                  End-to-end architecture and implementation of fast, maintainable web applications
+                  delivered with automated tests, clear runbooks, and full code ownership.
+                </p>
+                <ul class="practice-bullets">
+                  <li>TypeScript, Node.js, React, .NET, PostgreSQL, and Cloudflare edge stacks</li>
+                  <li>Stripe billing and licensing integration</li>
+                  <li>Automated CI/CD, backups, and observability</li>
+                </ul>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <!-- Engagement Models on Deep Hunter Pine -->
+        <section class="band band-pine">
+          <div class="container">
+            <h2>Clear scope, written deliverables, zero surprise billing</h2>
+            <p class="muted">Choose the engagement shape that fits your team and timeline.</p>
+
+            <div
+              class="segmented"
+              role="tablist"
+              aria-label="Consulting engagement models"
+              style="margin-top: 24px"
+            >
+              <button type="button" role="tab" aria-selected="true" data-engage="sprint">
+                Security review
+              </button>
+              <button type="button" role="tab" aria-selected="false" data-engage="retainer">
+                Fractional advisor
+              </button>
+              <button type="button" role="tab" aria-selected="false" data-engage="build">
+                Custom build
+              </button>
+            </div>
+
+            <div class="engage-stage" aria-live="polite">
+              <div>
+                <h2 id="engTitle" style="color: var(--ink-on-pine); margin-bottom: 10px">
+                  Security and architecture review
+                </h2>
+                <p id="engTime" class="small muted">Fixed-scope sprint · 1 to 2 weeks</p>
+                <p id="engDesc" class="muted" style="margin-top: 12px">
+                  Deep review of an existing or planned web application, cloud or VPS deployment, or
+                  AI feature before launch.
+                </p>
+              </div>
+
+              <ul class="engage-bullets" id="engBullets">
+                <li>Written threat model and prioritized findings report</li>
+                <li>Concrete remediation patches or architecture diagrams</li>
+                <li>Live walkthrough with your engineering team</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- Billing, Support & Closing CTA -->
+        <section class="band band-paper">
+          <div class="container">
+            <div class="split-rule">
+              <div>
+                <h2>Transparent pricing and 14-day refund guarantee</h2>
+                <p class="muted">
+                  All paid software kits and SaaS subscriptions across Caballus.tech products are
+                  billed in USD via <strong>Stripe</strong> with instant license delivery. Digital
+                  kits and new subscriptions carry a straightforward
+                  <strong>14-day refund guarantee</strong>, and recurring plans can be canceled
+                  anytime.
+                </p>
+              </div>
+
+              <div>
+                <h2>Direct human support within 1 to 2 business days</h2>
+                <p class="muted">
+                  Whether you have a billing question about a Caballus.tech software product or want
+                  to scope a security review or AI consulting engagement, write directly to
+                  <a href="mailto:hello@caballus.tech">hello@caballus.tech</a>.
+                </p>
+              </div>
+            </div>
+
+            <div class="closing-cta">
+              <div>
+                <h2>Planning a secure application or AI rollout?</h2>
+                <p class="muted">
+                  Send a brief overview of your goals, timeline, and stack. Expect clear next steps
+                  and fixed-scope options within 1 to 2 business days.
+                </p>
+              </div>
+              <a
+                class="btn-primary"
+                href="mailto:hello@caballus.tech?subject=Caballus.tech%20Consulting%20Inquiry"
+              >
+                Email hello@caballus.tech
+              </a>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- PAGE 2: PRODUCTS & PRICING (/products) -->
+    <div class="view" id="page-products">
+      <main class="subpage-shell">
+        <header class="subpage-head">
+          <h1>Products and transparent pricing</h1>
+          <p class="muted">
+            All paid digital products and SaaS subscriptions are priced in USD, processed securely
+            via Stripe, and delivered immediately upon purchase.
+          </p>
+        </header>
+
+        <div class="container">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>Audience</th>
+                  <th>Plans and pricing (USD)</th>
+                  <th>Fulfillment and billing</th>
+                  <th>Portal</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>What Should I Charge?</strong></td>
+                  <td>Freelancers, independent consultants, boutique studios</td>
+                  <td>
+                    Free calculator and builder<br />
+                    Pricing and Proposal Kit: <strong>$19 one-time</strong><br />
+                    Agency / Pro Bundle: <strong>$29 one-time</strong>
+                  </td>
+                  <td>
+                    Instant digital license key via email and immediate browser unlock. 14-day full
+                    refund policy.
+                  </td>
+                  <td>
+                    <a href="https://whatshouldicharge.biz" rel="noopener">whatshouldicharge.biz</a>
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>TimeZoneMeetingPlanner</strong></td>
+                  <td>Distributed teams and remote managers</td>
+                  <td>
+                    Free overlap planner<br />
+                    Team Pro Monthly: <strong>$7 / month</strong><br />
+                    Team Pro Annual: <strong>$49 / year</strong><br />
+                    Early-Bird Lifetime: <strong>$29 one-time</strong>
+                  </td>
+                  <td>
+                    Instant license activation via Stripe checkout. Cancel anytime via Stripe
+                    Customer Portal. 14-day refund on initial purchase.
+                  </td>
+                  <td>
+                    <a href="https://timezonemeetingplanner.biz" rel="noopener"
+                      >timezonemeetingplanner.biz</a
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Caballus Operations</strong></td>
+                  <td>Equine rescues and volunteer-run barns</td>
+                  <td>Hosted multi-tenant platform with dedicated rescue subdomains</td>
+                  <td>
+                    Managed cloud hosting with daily encrypted backups and dedicated rescue
+                    onboarding.
+                  </td>
+                  <td><a href="./landing.html">Open rescue prototype</a></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- PAGE 3: CONSULTING (/consulting) -->
+    <div class="view" id="page-consulting">
+      <main class="subpage-shell">
+        <header class="subpage-head">
+          <h1>AI adoption and secure application design</h1>
+          <p class="muted">
+            Working directly with founders, engineering leaders, and small-to-midsize businesses to
+            design secure systems and integrate AI safely into real company workflows.
+          </p>
+        </header>
+
+        <div class="container">
+          <div class="asymmetric-grid">
+            <div>
+              <h2>How engagements work</h2>
+              <p class="muted">
+                Every consulting engagement begins with a brief discovery call followed by a written
+                Statement of Work specifying exact deliverables, timeline, and USD fees.
+              </p>
+              <div style="margin-top: 24px">
+                <a
+                  class="btn-primary"
+                  href="mailto:hello@caballus.tech?subject=Consulting%20Inquiry"
+                >
+                  Request a discovery call
+                </a>
+              </div>
+            </div>
+
+            <ul class="practice-list">
+              <li>
+                <h3>Security and architecture review (1 to 2 weeks)</h3>
+                <p class="muted">
+                  Threat modeling, auth and multi-tenant boundary audits, container and VPS
+                  hardening, and a live remediation walkthrough with your team.
+                </p>
+              </li>
+              <li>
+                <h3>AI and security fractional advisor (monthly)</h3>
+                <p class="muted">
+                  Weekly or bi-weekly strategy sessions, async architecture and PR security reviews,
+                  and flexible 30-day notice terms.
+                </p>
+              </li>
+              <li>
+                <h3>Custom application build (milestone-based)</h3>
+                <p class="muted">
+                  Scoped design and implementation of a B2B/B2C web application or AI workflow with
+                  automated tests, Stripe billing, and full source ownership.
+                </p>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- PAGE 4: CONTACT (/contact) -->
+    <div class="view" id="page-contact">
+      <main class="subpage-shell">
+        <header class="subpage-head">
+          <h1>Get in touch with Caballus.tech</h1>
+          <p class="muted">
+            Direct email support for all software products, billing or refund requests, and
+            consulting inquiries. Typical response within 1 to 2 business days (Monday to Friday, US
+            Eastern Time).
+          </p>
+        </header>
+
+        <div class="container split-rule">
+          <div>
+            <h2>Email support and inquiries</h2>
+            <p>
+              Write directly to
+              <a href="mailto:hello@caballus.tech"><strong>hello@caballus.tech</strong></a
+              >. For billing or refund requests, include your Stripe receipt email or license key
+              for fastest service.
+            </p>
+            <p class="small muted">Based in Maryland, United States.</p>
+          </div>
+
+          <div>
+            <h2>Direct product portals</h2>
+            <ul class="feature-list">
+              <li>
+                <strong>What Should I Charge?</strong> ·
+                <a href="https://whatshouldicharge.biz/contact.html" rel="noopener">Support</a> ·
+                <a href="https://whatshouldicharge.biz/kit.html#unlock" rel="noopener"
+                  >Unlock license key</a
+                >
+              </li>
+              <li>
+                <strong>TimeZoneMeetingPlanner</strong> ·
+                <a href="https://timezonemeetingplanner.biz/contact.html" rel="noopener">Support</a>
+                ·
+                <a href="https://timezonemeetingplanner.biz/pro.html" rel="noopener"
+                  >Manage Team Pro billing</a
+                >
+              </li>
+              <li>
+                <strong>Caballus Operations</strong> ·
+                <a href="./landing.html">Public rescue prototype</a> ·
+                <a href="./app.html">Inside-the-app prototype</a>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <footer class="site-footer">
+      <div class="footer-grid">
+        <div>
+          <strong
+            style="font-family: var(--font-display); font-size: 1.25rem; color: var(--ink-on-pine)"
+          >
+            Caballus.tech
+          </strong>
+          <p class="small" style="margin-top: 10px">
+            Multi-application B2B and B2C software studio and AI and security engineering
+            consultancy based in Maryland, United States.
+          </p>
+        </div>
+
+        <div class="footer-col">
+          <h3>Products</h3>
+          <ul>
+            <li>
+              <a href="https://whatshouldicharge.biz" rel="noopener">What Should I Charge?</a>
+            </li>
+            <li>
+              <a href="https://timezonemeetingplanner.biz" rel="noopener">TimeZoneMeetingPlanner</a>
+            </li>
+            <li><a href="./landing.html">Caballus Operations</a></li>
+            <li><button type="button" data-page="products">All products and pricing</button></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Company</h3>
+          <ul>
+            <li>
+              <button type="button" data-page="consulting">AI and security consulting</button>
+            </li>
+            <li><button type="button" data-page="contact">Contact and support</button></li>
+            <li><a href="mailto:hello@caballus.tech">hello@caballus.tech</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Legal and billing</h3>
+          <ul>
+            <li><a href="https://caballus.tech/privacy">Privacy policy</a></li>
+            <li><a href="https://caballus.tech/terms">Terms of service</a></li>
+            <li><a href="https://caballus.tech/terms#refunds">14-day refund policy</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>© 2026 Caballus.tech · Maryland, United States</span>
+        <span
+          >Payments processed by Stripe · Support:
+          <a href="mailto:hello@caballus.tech" style="color: var(--ink-on-pine)"
+            >hello@caballus.tech</a
+          ></span
+        >
+      </div>
+    </footer>
+
+    <script>
+      const header = document.getElementById('siteHeader')
+      const pages = {
+        home: document.getElementById('page-home'),
+        products: document.getElementById('page-products'),
+        consulting: document.getElementById('page-consulting'),
+        contact: document.getElementById('page-contact'),
+      }
+      let activePage = 'home'
+
+      function syncHeader() {
+        if (activePage === 'home') {
+          header.classList.add('over-hero')
+          header.classList.remove('solid')
+          header.classList.toggle('scrolled', window.scrollY > 40)
+        } else {
+          header.classList.remove('over-hero', 'scrolled')
+          header.classList.add('solid')
+        }
+      }
+
+      function showPage(name) {
+        if (!pages[name]) return
+        activePage = name
+        Object.entries(pages).forEach(([k, el]) => el.classList.toggle('active', k === name))
+        document.querySelectorAll('.nav-link[data-page]').forEach((b) => {
+          if (b.dataset.page === name) b.setAttribute('aria-current', 'page')
+          else b.removeAttribute('aria-current')
+        })
+        window.scrollTo({ top: 0, behavior: 'instant' })
+        syncHeader()
+      }
+
+      document.addEventListener('click', (e) => {
+        const pageTrigger = e.target.closest('[data-page]')
+        if (pageTrigger) {
+          e.preventDefault()
+          showPage(pageTrigger.dataset.page)
+          return
+        }
+        const scrollTrigger = e.target.closest('[data-scroll]')
+        if (scrollTrigger) {
+          const target = document.querySelector(scrollTrigger.dataset.scroll)
+          if (target) target.scrollIntoView({ behavior: 'smooth' })
+        }
+      })
+
+      window.addEventListener('scroll', syncHeader, { passive: true })
+
+      // Product showcase tabs
+      const productData = {
+        charge: {
+          title: 'What Should I Charge?',
+          desc: 'Freelance rate calculator, market percentile benchmarks across 8 industries, and a 3-tier client proposal builder with white-label PDF export and negotiation scripts.',
+          bullets: [
+            '2026 market percentile benchmarks across 8 industries',
+            'White-label PDF proposal exports with custom logo and accent color',
+            'Rate-increase scripts and scope-creep contract clauses',
+          ],
+          ctaLabel: 'Visit whatshouldicharge.biz',
+          ctaHref: 'https://whatshouldicharge.biz',
+          audience: 'For freelancers, independent consultants, and boutique studios',
+          prices: [
+            ['Rate calculator and builder', 'Free'],
+            ['Freelance Pricing and Proposal Kit', '$19 one-time'],
+            ['Agency / Pro Bundle', '$29 one-time'],
+          ],
+          fulfillment:
+            'Instant digital license key via email and immediate browser unlock. 14-day full refund policy.',
+        },
+        timezone: {
+          title: 'TimeZoneMeetingPlanner',
+          desc: 'Visual global meeting overlap finder for distributed teams, with shareable scheduling views, calendar exports, and Team Pro workspaces for recurring coordination.',
+          bullets: [
+            'Interactive working-hours overlap matrix and city pair guides',
+            'Unlimited recurring team presets with fairness rotation scoring',
+            'Clean calendar exports and self-serve Stripe billing portal',
+          ],
+          ctaLabel: 'Visit timezonemeetingplanner.biz',
+          ctaHref: 'https://timezonemeetingplanner.biz',
+          audience: 'For distributed and international teams and remote managers',
+          prices: [
+            ['Overlap planner', 'Free'],
+            ['Team Pro Monthly', '$7 / month'],
+            ['Team Pro Annual', '$49 / year'],
+            ['Early-Bird Lifetime', '$29 one-time'],
+          ],
+          fulfillment:
+            'Instant activation via Stripe checkout. Cancel anytime in the Stripe Customer Portal. 14-day full refund on initial purchase.',
+        },
+        operations: {
+          title: 'Caballus Operations',
+          desc: 'Mobile-first volunteer shift coordination, horse care audit trails, barn feed boards, and urgent SMS and email alerts purpose-built for equine rescues.',
+          bullets: [
+            'Per-organisation host isolation and role-based access control',
+            'Offline-ready shift checklists, horse profiles, and always-light Feed Board',
+            'Compliance-vetted urgent SMS and email shift coverage notifications',
+          ],
+          ctaLabel: 'Preview horse rescue prototype',
+          ctaHref: './landing.html',
+          audience: 'For equine rescues and volunteer-run working barns',
+          prices: [
+            ['Deployment model', 'Dedicated rescue subdomain'],
+            ['Hosting and backups', 'Daily encrypted backups'],
+          ],
+          fulfillment: 'Managed hosting with dedicated organisation onboarding and guided setup.',
+        },
+      }
+
+      document.querySelectorAll('[data-product]').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const item = productData[tab.dataset.product]
+          if (!item) return
+          document.querySelectorAll('[data-product]').forEach((t) => {
+            t.setAttribute('aria-selected', t === tab ? 'true' : 'false')
+          })
+          document.getElementById('prodTitle').textContent = item.title
+          document.getElementById('prodDesc').textContent = item.desc
+          document.getElementById('prodBullets').innerHTML = item.bullets
+            .map((b) => `<li>${b}</li>`)
+            .join('')
+          const link = document.getElementById('prodLink')
+          link.textContent = item.ctaLabel
+          link.href = item.ctaHref
+          document.getElementById('prodAudience').textContent = item.audience
+          document.getElementById('prodPrices').innerHTML = item.prices
+            .map(
+              ([label, price]) =>
+                `<div class="price-row"><span>${label}</span><strong>${price}</strong></div>`,
+            )
+            .join('')
+          document.getElementById('prodFulfillment').textContent = item.fulfillment
+        })
+      })
+
+      // Engagement model tabs
+      const engageData = {
+        sprint: {
+          title: 'Security and architecture review',
+          time: 'Fixed-scope sprint · 1 to 2 weeks',
+          desc: 'Deep review of an existing or planned web application, cloud or VPS deployment, or AI feature before launch.',
+          bullets: [
+            'Written threat model and prioritized findings report',
+            'Concrete remediation patches or architecture diagrams',
+            'Live walkthrough with your engineering team',
+          ],
+        },
+        retainer: {
+          title: 'AI and security fractional advisor',
+          time: 'Monthly advisory retainer · 30-day notice',
+          desc: 'Ongoing principal-level guidance as your organization adopts AI tooling, ships new software features, or matures its security posture.',
+          bullets: [
+            'Weekly or bi-weekly architecture and AI strategy sessions',
+            'Async design-doc and pull request security reviews',
+            'Direct guidance on safe LLM rollout and team enablement',
+          ],
+        },
+        build: {
+          title: 'Custom application build',
+          time: 'Milestone-based delivery · Stripe or ACH',
+          desc: 'Scoped design and implementation of a new B2B or B2C web application, internal operations platform, or AI-assisted workflow.',
+          bullets: [
+            'Production-hardened deployment and automated test suite',
+            'Milestone-based invoicing with transparent written scope',
+            'Full source code and operational documentation handoff',
+          ],
+        },
+      }
+
+      document.querySelectorAll('[data-engage]').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const item = engageData[tab.dataset.engage]
+          if (!item) return
+          document.querySelectorAll('[data-engage]').forEach((t) => {
+            t.setAttribute('aria-selected', t === tab ? 'true' : 'false')
+          })
+          document.getElementById('engTitle').textContent = item.title
+          document.getElementById('engTime').textContent = item.time
+          document.getElementById('engDesc').textContent = item.desc
+          document.getElementById('engBullets').innerHTML = item.bullets
+            .map((b) => `<li>${b}</li>`)
+            .join('')
+        })
+      })
+    </script>
+  </body>
+</html>
